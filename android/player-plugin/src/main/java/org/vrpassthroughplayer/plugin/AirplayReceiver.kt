@@ -40,8 +40,10 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
     @Volatile private var generation = 0L
     private var registeredServices = 0
     // Keep multicast reception enabled when onMainPause releases DLNA's foreground multicast lock.
-    // Own this lease for the complete receiver lifetime, including idle/background discovery.
+    // Own this lease while the receiver runs, which includes a mirror that goes on in the background.
     private var multicast: WifiManager.MulticastLock? = null
+    private val standby = AirplayStandby()
+    private val idle = Runnable { standDown() }
     private val discovery = AirplayDiscoveryDiagnostics()
     fun discoveryDiagnostics(): String = discovery.snapshot()
     private val trail = CastTrail.shared
@@ -54,6 +56,7 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
             handle != 0L, registeredServices, code, failure, foreground, multicast?.isHeld == true))
     }
     @Synchronized private fun beginMirror(): Long {
+        if (!accepting) return 0
         val ticket = leases.claim("AirPlay") ?: return 0
         mirror.begin(ticket.epoch, !foreground, "AirPlay")
         mirror.size(airplayWidth, airplayHeight); mirror.audioFormat(airplayCodec, airplaySamples)
@@ -66,23 +69,45 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         trail.add("airplay mirror ended $summary")
         captions.configure("")
         mirror.detach(epoch)
-        context()?.let { AirplayReceiverService.active(it, leases.current != null) }
+        // In the background the locks stay for the short wait, or a sleeping headset would never finish it.
+        context()?.let { AirplayReceiverService.active(it, leases.current != null || !foreground) }
+        if (!foreground) { worker.removeCallbacks(idle); worker.postDelayed(idle, AirplayStandby.LINGER_MS) }
     }
-    private fun haltMirror() {
+    @Synchronized private fun haltMirror() {
         accepting = false
         leases.current?.let { endMirror(it.protocol, it.epoch) }
     }
     fun enable(value: Boolean) { if (!value) haltMirror(); worker.post {
         if (wanted == value && (!value || handle != 0L)) return@post
         val app = context() ?: return@post
-        if (value) try { AirplayReceiverService.begin(app) { enable(false) } }
+        if (!value) AirplayReceiverService.end(app) else if (!serve(app)) return@post
+        standby.reset()
+        wanted = value; Log.i("Thru3D-Airplay", "Receiver enabled=$value"); trail.add(if (value) "receive on" else "receive off"); restart()
+        standDown()
+    } }
+    private fun serve(app: Context): Boolean = try { AirplayReceiverService.begin(app) { enable(false) }; true }
         catch (failure: Exception) {
             state = "failed"; error = "AirPlay receiver unavailable"
-            discoveryEvent("foreground_start_failed", failure = failure); return@post
+            discoveryEvent("foreground_start_failed", failure = failure); false
         }
-        else AirplayReceiverService.end(app)
-        wanted = value; Log.i("Thru3D-Airplay", "Receiver enabled=$value"); trail.add(if (value) "receive on" else "receive off"); restart()
-    } }
+    /** Worker thread. Does nothing while the app is in front or somebody is mirroring. */
+    private fun standDown() {
+        synchronized(this) {
+            if (!standby.park(wanted, foreground, active > 0, state)) return
+            accepting = false
+        }
+        context()?.let { AirplayReceiverService.end(it) }
+        stop()
+        trail.add("airplay stopped waiting: app in background")
+    }
+    /** Worker thread. A service that is refused leaves the receiver parked, so the next return tries again. */
+    private fun comeBack() {
+        worker.removeCallbacks(idle)
+        val app = context() ?: return
+        if (!standby.due(wanted, foreground)) { AirplayReceiverService.active(app, active > 0); return }
+        if (!serve(app)) return
+        standby.back(); restart()
+    }
     /** Godot's global configuration is the only persistent owner of this option. */
     fun requirePassword(value: Boolean) { worker.post {
         if (requirePassword == value) return@post
@@ -94,12 +119,12 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         if (foreground == value) return
         foreground = value
         if (!value) { captions.configure(""); mirror.detachAndWait(active, keepSession = true) }
-        Log.i("Thru3D-Airplay", "Receiver foreground=$value (transport retained)")
-        worker.post { discoveryEvent("foreground_changed") }
+        Log.i("Thru3D-Airplay", "Receiver foreground=$value")
+        worker.post { discoveryEvent("foreground_changed"); if (value) comeBack() else standDown() }
     }
     private fun restart() {
         stop()
-        if (!wanted) return
+        if (!wanted || standby.parked) return
         discoveryEvent("native_load_begin")
         if (!AirplayNative.available) {
             state = "unavailable"; error = "AirPlay receiver unavailable"
@@ -150,7 +175,8 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
                     }
                     "mirror_start" -> if (leases.current?.protocol != "AirPlay") {
                         val epoch = beginMirror()
-                        if (epoch == 0L) { trail.add("airplay mirror refused: another mirror is open"); worker.post { restart() } }
+                        if (epoch == 0L && !accepting) return
+                        else if (epoch == 0L) { trail.add("airplay mirror refused: another mirror is open"); worker.post { restart() } }
                         else { pin = ""; error = ""; trail.add("airplay mirror started"); Log.i("Thru3D-Airplay", "Mirror started epoch=$epoch") }
                     }
                     "mirror_stop" -> { trail.add("airplay transport stopped: ${CastTrail.plain(value, 32)}"); leases.current?.takeIf { it.protocol == "AirPlay" }?.let { endMirror(it.protocol, it.epoch) } }
@@ -180,7 +206,7 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         register(app, "Thru3D", "_airplay._tcp.", airplayTxt, session)
         register(app, raopName, "_raop._tcp.", raopTxt, session)
         worker.postDelayed({
-            if (session == generation && registeredServices < 2) discoveryEvent("nsd_incomplete_after_10s")
+            if (session == generation && registeredServices < 2) { standby.settled(); discoveryEvent("nsd_incomplete_after_10s") }
         }, 10_000)
     }
     private fun register(app: Context, name: String, type: String, txt: Map<String, String>, session: Long) {
@@ -191,7 +217,7 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
                 worker.post {
                     if (session != generation) runCatching { nsd.unregisterService(registration) }
                     else {
-                        if (++registeredServices == 2) state = "ready"
+                        if (++registeredServices == 2) { state = "ready"; standby.settled() }
                         discoveryEvent("${type}_registered")
                     }
                 }
@@ -216,7 +242,7 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         }
     }
     fun poll(): String = mirror.frame().put("active", active).put("protocol", leases.current?.protocol ?: "AirPlay")
-        .put("state", state).put("pin", pin).put("receiver_error", error).put("foreground", foreground).put("player_active", mirror.playerActive()).toString()
+        .put("state", standby.shown(state)).put("pin", pin).put("receiver_error", error).put("foreground", foreground).put("player_active", mirror.playerActive()).toString()
     fun openPlayer(epoch: Long): Boolean = foreground && active == epoch && mirror.openPlayer(epoch)
     fun claimPlayer(uri: String): android.os.ParcelFileDescriptor? =
         if (uri == "airplayvideo://$active" && active > 0) mirror.claimPlayer() else null

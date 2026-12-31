@@ -48,7 +48,7 @@ const PASSTHROUGH_WINDOW := -1021
 const PASSTHROUGH_REDRAW := -1022
 const EYE_SWITCH := -1023
 const SWITCH_QUEST_MODE := -1024
-const VIEW_TILT := -1025 # The next target belongs to the reset button.
+const VIEW_TILT := -1031 # The next target belongs to the reset button: keep both free.
 var _tilt_fields := preload("res://scripts/choice_fields.gd").new(self, VIEW_TILT)
 const PASSTHROUGH_CHOICES := [PASSTHROUGH_FULL, PASSTHROUGH_WINDOW, PASSTHROUGH_REDRAW]
 const PASSTHROUGH_DWELL_MS := 450
@@ -144,9 +144,20 @@ static func text_width(text: String, logical_size: int) -> float:
 var _buttons: Array[Dictionary] = []
 var _labels: Array[Label3D] = []
 var _hover: Dictionary = {}
-## Keep hit testing, holds and tips immediate. Only the paint pass waits for a steady gaze.
-const EYE_HIGHLIGHT_MS := 80
-var _eye_highlight_due := {}
+## Hit testing, holds and tips stay immediate: a pinch takes what the eyes are on, lit or not. Only the
+## paint waits for a steady gaze, and what was lit stays lit meanwhile: going dark between two buttons
+## was one more flash for every glance, and a sample astray for one frame put the button out.
+const EYE_HIGHLIGHT_MS := 150
+## The lit button's time left once the eyes are over others, too quick for any of them to light.
+const EYE_KEEP_MS := 250
+## And once they are over nothing: short, since a pinch there does not take the lit button.
+const EYE_KEEP_EMPTY_MS := 100
+## Hand -> what the eyes lit for it: `lit`, the button they are on (`wanted`) and when they came to it
+## (`since`), when they were last on `lit` (`left`), whether the hand pinches, and whether the pinch
+## lit it before they had rested there (`quick`).
+var _eye_lights := {}
+## Set while a button's colour at rest is asked for (_rest_color).
+var _highlights_off := false
 ## Hands whose ray comes from the head (external keyboard/gamepad): no beam, only the dot,
 ## which stays at the menu's depth as the gaze reticle when nothing is hit.
 var head_pointers: Dictionary = {}
@@ -325,7 +336,7 @@ func _refresh_theme() -> void:
 	_theme_pending = false
 	var pose := transform
 	var hover := _hover.duplicate()
-	var pending := _eye_highlight_due.duplicate()
+	var lights := _eye_lights.duplicate(true)
 	# The tooltip and footer outlive ordinary layouts, so refresh them explicitly.
 	if is_instance_valid(_tooltip): _tooltip.free()
 	_tooltip = null
@@ -336,7 +347,7 @@ func _refresh_theme() -> void:
 	_redraw_theme()
 	transform = pose
 	_hover = hover
-	_eye_highlight_due = pending
+	_eye_lights = lights
 	_update_highlights()
 	if is_instance_valid(device_status): device_status.refresh(true)
 	composition_layout_changed.emit()
@@ -363,7 +374,7 @@ func clear_pointer_visuals() -> void:
 	app_actions.reset()
 	if footer_captured(): _tilt_fields.reset()
 	_hover.clear()
-	_eye_highlight_due.clear()
+	_eye_lights.clear()
 	_hide_tooltip()
 	for pointer in _pointers.values():
 		pointer.line.visible = false
@@ -563,21 +574,80 @@ func grab_hit(origin: Vector3, direction: Vector3) -> Dictionary:
 	if distance > ray_max_distance or (not hit.is_empty() and float(hit.distance) <= distance): return hit
 	return {"target": NONE, "point": to_local(world), "distance": distance, "enabled": false}
 
-func _update_hover(hand: String, target: int, now: int) -> void:
-	if target == NONE or not eye_pointers.get(hand, false) or (press_held.is_valid() and press_held.call(hand)):
-		_eye_highlight_due.erase(hand)
-	elif _hover.get(hand, NONE) != target:
-		_eye_highlight_due[hand] = now + EYE_HIGHLIGHT_MS
-	elif now >= int(_eye_highlight_due.get(hand, 0)):
-		_eye_highlight_due.erase(hand)
-	_hover[hand] = target
+## Whether this hand's ray is the eyes'. main.gd tells every menu through eye_rays, the active one and
+## its side menus through eye_pointers too.
+func _eyes_aim(hand: String) -> bool: return eye_pointers.get(hand, false) or eye_rays.has(hand)
 
-func highlighted_targets() -> Array:
+func _pressing(hand: String) -> bool: return press_held.is_valid() and press_held.call(hand)
+
+func _update_hover(hand: String, target: int, now: int, tracked := true) -> void:
+	var light: Dictionary = _eye_lights.get(hand, {})
+	# The layout was redrawn, or the button taken out of it, since the last update.
+	var redrawn: bool = not light.is_empty() and (not _hover.has(hand) or int(_hover[hand]) != int(light.wanted))
+	_hover[hand] = target
+	if not tracked or not _eyes_aim(hand):
+		_eye_lights.erase(hand); return
+	if light.is_empty():
+		light = {"lit": NONE, "wanted": NONE, "since": now, "left": now, "pressed": false, "quick": false}
+		_eye_lights[hand] = light
+	if target != int(light.wanted):
+		light.wanted = target; light.since = now
+	var pressing := _pressing(hand)
+	if pressing and not light.pressed: _light_press(hand, now)
+	light.pressed = pressing
+	if pressing and int(light.lit) != target:
+		light.lit = target; light.quick = true
+	elif redrawn and int(light.lit) != target: light.lit = NONE
+	var rested: bool = now - int(light.since) >= EYE_HIGHLIGHT_MS
+	if target == int(light.lit):
+		light.left = now
+		if rested and not pressing: light.quick = false
+	elif target != NONE and rested:
+		light.lit = target; light.left = now; light.quick = false
+	elif now - int(light.left) >= (EYE_KEEP_EMPTY_MS if target == NONE else EYE_KEEP_MS): light.lit = NONE
+
+## A pinch answers at once: what it takes lights for both hands (one pair of eyes aims them), and what
+## was still lit goes out, so nothing the pinch missed is left looking chosen.
+func _light_press(hand: String, now: int) -> void:
+	if not _eye_lights.has(hand): return
+	var target := int(_hover.get(hand, NONE))
+	for light: Dictionary in _eye_lights.values():
+		if int(light.lit) != target: light.lit = target; light.quick = true
+		light.left = now
+
+func _lit_target(hand: String, settled := false) -> int:
+	var light: Dictionary = _eye_lights.get(hand, {})
+	if light.is_empty(): return int(_hover[hand])
+	return int(light.lit) if int(_hover[hand]) == int(light.wanted) and not (settled and light.quick) else NONE
+
+## What is painted as hovered. [settled] leaves out what only a quick pinch lit: a control that comes
+## up under a hover must not come up under the pinch that is already on its way.
+func highlighted_targets(settled := false) -> Array:
 	var targets := []
+	if _highlights_off: return targets
 	for hand in _hover:
-		if _hover[hand] != NONE and not _eye_highlight_due.has(hand):
-			targets.append(_hover[hand])
+		var target := _lit_target(hand, settled)
+		if target != NONE: targets.append(target)
 	return targets
+
+## Lit by the eyes alone: a controller or a hand on the same button gives it the full fill.
+func _eyes_only(target: int) -> bool:
+	var eyes := false
+	for hand in _hover:
+		if _lit_target(hand) != target: continue
+		if not _eye_lights.has(hand): return false
+		eyes = true
+	return eyes
+
+func _rest_color(button: Dictionary) -> Color:
+	_highlights_off = true
+	var color := _surface_color(button, button.base_color)
+	_highlights_off = false
+	return color
+
+## [fill] as this button's hover: quieter under the eyes (UiTheme.eye_hover).
+func _hover_fill(button: Dictionary, fill: Color) -> Color:
+	return UiTheme.eye_hover(_rest_color(button), fill, button.get("hover_frame", false)) if _eyes_only(button.target) else fill
 
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if not visible:
@@ -595,7 +665,7 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		if generation != _buttons_generation and tracked: button_hit = _gaze_button_hit(hand, origin, direction)
 	var hit := _pointer_hit_over(origin, direction, button_hit) if tracked else {}
 	var now := Time.get_ticks_msec()
-	_update_hover(hand, int(hit.get("target", NONE)), now)
+	_update_hover(hand, int(hit.get("target", NONE)), now, tracked)
 	_sync_passthrough_choices()
 	var valid := tracked and origin.is_finite() and direction.is_finite() and direction.length_squared() > 0.000001
 	var endpoint := Vector3.ZERO
@@ -638,7 +708,7 @@ func _tooltip_gaze_hit(hand: String, origin: Vector3, direction: Vector3) -> Dic
 	return hit
 
 func update_move_pointer(hand: String, origin: Vector3, point: Vector3, tracked: bool) -> void:
-	_update_hover(hand, NONE, 0)
+	_update_hover(hand, NONE, 0, false)
 	_draw_pointer(hand, origin, point, tracked and visible and origin.is_finite() and point.is_finite(), true)
 	_update_highlights()
 
@@ -697,6 +767,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 	# Decided before the update: a held trigger hides the tip.
 	var reading: bool = tracked and _gaze_button_hit(hand, origin, direction).get("tooltip", false)
 	update_pointer(hand, origin, direction, tracked)
+	_light_press(hand, Time.get_ticks_msec())
 	if reading: return true
 	var hit := ray_hit(origin, direction) if tracked else {}
 	if hit.is_empty():
@@ -839,8 +910,7 @@ func _clear_layout() -> void:
 	_footer_state.clear()
 	if _tooltip:
 		_tooltip.visible = false
-	_hover.clear()
-	_eye_highlight_due.clear()
+	_hover.clear() # _update_hover sees it: what stays under the eyes stays lit in the new layout.
 	for pointer in _pointers.values():
 		pointer.dot.visible = false
 
@@ -1609,7 +1679,8 @@ func _update_highlights() -> void:
 			if button.select_arrow.material_override.albedo_color != ink:
 				button.select_arrow.material_override.albedo_color = ink; changed.append(button.select_arrow)
 		if button.has("select_surface"):
-			var fill: Color = UiTheme.color("hover") if hovered else TILE
+			var fill: Color = TILE
+			if hovered: fill = UiTheme.eye_hover(TILE, UiTheme.color("hover")) if _eyes_only(button.target) else UiTheme.color("hover")
 			if not button.enabled: fill = UiTheme.color("disabled")
 			if button.select_surface.material_override.get_shader_parameter("surface_color") != fill:
 				button.select_surface.material_override.set_shader_parameter("surface_color", fill); changed.append(button.select_surface)
@@ -1624,7 +1695,7 @@ func _update_highlights() -> void:
 		# Classify its final surface exactly as before; palette accents stay distinct.
 		var primary: bool = button.base_color == ACCENT
 		if not button.enabled: color = UiTheme.color("primary_disabled") if button.get("hover_disabled", false) and primary else Color(UiTheme.color("disabled"), button.base_color.a)
-		elif hovered: color = button.get("hover_color", UiTheme.color("primary_hover") if primary else UiTheme.color("hover"))
+		elif hovered: color = _hover_fill(button, button.get("hover_color", UiTheme.color("primary_hover") if primary else UiTheme.color("hover")))
 		color = _surface_color(button, color)
 		var filled: bool = button.node.material_override.get_shader_parameter("surface_color") != color
 		if filled:

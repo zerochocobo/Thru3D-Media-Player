@@ -45,6 +45,9 @@ var picture_changed_target := false
 var _picture_bridge: JavaClass
 var _enhanced: RefCounted
 var _enhanced_attached := false
+## False from the start of a stream until its first frame. A PS5 takes about 7 s to send that one.
+var frames_arrived := true
+const PICTURE_WAIT_MS := 6000
 var _enhanced_shown := false
 var _enhanced_pair := false
 var _enhanced_sent := PackedFloat32Array()
@@ -98,6 +101,11 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 	## to its left, the other four to its right. Target, icon, place in the row, name.
 	const CONSOLE := [[7,"ps_left",-4,""],[8,"ps_up",-3,""],[9,"ps_down",-2,""],[10,"ps_right",-1,""],
 		[3,"ps_create",1,"Create"],[4,"ps_touchpad",2,""],[5,"ps_logo",3,""],[6,"ps_options",4,"Options"]]
+	## A gamepad on the headset has every other key itself.
+	const PAD_CONSOLE := [[5,"ps_logo",-1,""],[4,"ps_touchpad",1,""]]
+	## The same row while the VR controllers are a computer's Xbox gamepad. The keyboard key ends it.
+	const COMPUTER := [[7,"ps_left",-4,""],[8,"ps_up",-3,""],[9,"ps_down",-2,""],[10,"ps_right",-1,""],
+		[3,"pad_back",1,"Back"],[5,"pad_xbox",2,""],[6,"ps_options",3,"Start"]]
 	const CONSOLE_PITCH := .078
 	const CREATE := 3
 	const TOUCHPAD := 4
@@ -107,7 +115,8 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 	const UP := 8
 	const DOWN := 9
 	const RIGHT := 10
-	var console := false
+	## The gamepad's keys in the row, none while a computer has the mouse.
+	var console := []
 	var _until := 0
 	var _keyboard_enabled := true
 	var _keyboard_open := false
@@ -125,18 +134,18 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 	func _draw() -> void:
 		_clear_layout()
 		_backdrop.hide()
-		_backdrop.mesh.size = Vector2(.8 if console else .55,.11)
+		_backdrop.mesh.size = Vector2(.8 if console.size() > 2 else .55,.11)
 		for target in [MENU,KEYBOARD]:
 			if target == KEYBOARD and not _keyboard_enabled: continue
-			var centre := Vector2.ZERO if target == MENU else Vector2(KEYBOARD_X,0)
+			var centre := Vector2.ZERO if target == MENU else Vector2(4*CONSOLE_PITCH if console else KEYBOARD_X,0)
 			_round(target,"",centre,.036,true,target == KEYBOARD and _keyboard_open)
 			var button: Dictionary = _buttons.back()
 			_icon("menu" if target == MENU else "keyboard",Vector3(0,0,.004),.032,button.foreground,button.node)
 			button.rect = Rect2(centre-Vector2(.04,.04),Vector2(.08,.08))
 		if console:
 			var reach := Vector2(CONSOLE_PITCH,.08)
-			_buttons[0].rect = Rect2(-reach*.5,reach)
-			for key in CONSOLE:
+			for button in _buttons: button.rect = Rect2(button.rect.get_center()-reach*.5,reach)
+			for key in console:
 				var centre := Vector2(key[2]*CONSOLE_PITCH,0)
 				_round(key[0],"",centre,.036,true)
 				var button: Dictionary = _buttons.back()
@@ -151,7 +160,7 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 
 	## The key under this hand's ray, 0 for none.
 	func pointed(hand: String) -> int:
-		return int(_hover.get(hand,0)) if visible else 0
+		return maxi(0,int(_hover.get(hand,0))) if visible else 0 # NONE is -1
 
 	func _activate(target: int) -> void:
 		_pressed = target
@@ -161,7 +170,7 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 		press_pointer(hand,ray[0],ray[1],true)
 		return _pressed
 
-	func sync(y: float, distance: float, right: Variant, left: Variant, now: int, keyboard_enabled: bool, keyboard_open: bool, console_keys := false) -> void:
+	func sync(y: float, distance: float, right: Variant, left: Variant, now: int, keyboard_enabled: bool, keyboard_open: bool, console_keys := []) -> void:
 		if right != null or left != null: _until = now + KEEP_MS
 		elif not visible: return
 		elif now >= _until:
@@ -580,7 +589,7 @@ func _begin_picture(target: Vector2i) -> bool:
 	_set_pair(output)
 	_enhanced_poll = 0
 	_enhanced_ready = false
-	_enhanced_deadline = Time.get_ticks_msec() + 6000
+	_enhanced_deadline = Time.get_ticks_msec() + PICTURE_WAIT_MS
 	DiagnosticLog.record("pc_picture", {"width":target.x,"height":target.y,"pair":_enhanced_pair,"layer":output is Layer})
 	return true
 
@@ -629,6 +638,8 @@ func _present_picture() -> String:
 			if JavaClassWrapper.get_exception() or not _enhanced_attached: return _picture_failed()
 			picture_changed_target = true
 		if _enhanced_attached and status.get("enhanced",0) > 0: _enhanced_ready = true
+	# Nothing to enhance yet says nothing about the enhancement.
+	if not frames_arrived: _enhanced_deadline = now + PICTURE_WAIT_MS
 	# Keep presenting the last desktop until a processed frame has arrived.
 	if not _enhanced_ready: return _picture_failed() if now > _enhanced_deadline else ""
 	if not _enhanced.present(global_transform,size,crop,shape):

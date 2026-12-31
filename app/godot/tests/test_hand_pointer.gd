@@ -89,6 +89,30 @@ func frames(main: Node3D, tracker: XRHandTracker, center: Vector3, ratio: float)
 		main._update_menu_pointer("right_hand")
 		main._update_grab()
 
+func settled_seeks() -> void:
+	const HOUR := 3_600_000
+	var trail := func(value: Callable, until: int = 1000) -> Array[Vector2i]:
+		var result: Array[Vector2i] = []
+		for t in range(maxi(0, until - 378), until + 1, 14): result.append(Vector2i(t, int(value.call(t))))
+		return result
+	var still: Array[Vector2i] = trail.call(func(t): return 600_000 + (0 if t < 900 else (t - 900) * 400))
+	check(Player.settled_seek(still, 1000, still[-1].y, HOUR) == 600_000, "A jerk on letting go falls back to the time rested on")
+	var shaky: Array[Vector2i] = trail.call(func(t): return 600_000 + (t / 14 % 3) * 9_000)
+	check(absi(Player.settled_seek(shaky, 1000, 0, HOUR) - 609_000) <= 9_000, "A trembling hand still counts as resting")
+	var sweep: Array[Vector2i] = trail.call(func(t): return t * 1_000)
+	check(Player.settled_seek(sweep, 1000, sweep[-1].y, HOUR) == sweep[-1].y, "Letting go in mid-sweep keeps the last time")
+	var tap: Array[Vector2i] = [Vector2i(900, 600_000), Vector2i(960, 640_000)]
+	check(Player.settled_seek(tap, 1000, 640_000, HOUR) == 640_000, "A press too short to judge keeps the last time")
+	var short_hold: Array[Vector2i] = [Vector2i(800, 600_000), Vector2i(860, 600_000), Vector2i(960, 640_000)]
+	check(Player.settled_seek(short_hold, 1000, 640_000, HOUR) == 600_000, "A short hold keeps the time it was pressed on")
+	for began in [860, 840, 820]:
+		var late: Array[Vector2i] = trail.call(func(t): return 600_000 + maxi(0, t - began) * 700)
+		check(Player.settled_seek(late, 1000, late[-1].y, HOUR) == 600_000, "A pinch reported open late still falls back to the time rested on")
+	var flick: Array[Vector2i] = [Vector2i(800, 600_000), Vector2i(814, 600_000), Vector2i(828, 640_000), Vector2i(870, 900_000), Vector2i(990, 1_500_000)]
+	check(Player.settled_seek(flick, 1000, 1_500_000, HOUR) == 1_500_000, "A quick press and flick goes where it was thrown")
+	var moved_on: Array[Vector2i] = trail.call(func(t): return 600_000 + maxi(0, t - 700) * 700)
+	check(Player.settled_seek(moved_on, 1000, moved_on[-1].y, HOUR) == moved_on[-1].y, "A rest left 0.3 s ago is not where it was let go")
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -233,6 +257,19 @@ func _run() -> void:
 	player.update_pointer("right_hand", seek_origin + Vector3(0.3, 0, 0), Vector3.FORWARD, true)
 	player.cancel_pointer("right_hand")
 	check(seeks.size() == before and player._seek_hand.is_empty(), "Loss cancels pending seek")
+	# Opening the pinch swings the ray; the time it rested on is the one that was chosen.
+	player.press_pointer("right_hand", seek_origin, Vector3.FORWARD, true)
+	for i in 24:
+		player.update_pointer("right_hand", seek_origin + Vector3(minf(0.2, i * 0.05), 0, 0), Vector3.FORWARD, true)
+		OS.delay_msec(14)
+	var rested := player._seek_preview
+	for i in 4:
+		player.update_pointer("right_hand", seek_origin + Vector3(0.2 + i * 0.01, 0, 0), Vector3.FORWARD, true)
+		OS.delay_msec(14)
+	check(player._seek_preview != rested, "The opening pinch did move the preview")
+	player.release_pointer("right_hand", seek_origin, Vector3.FORWARD, true)
+	check(seeks.back() == rested, "Opening the pinch does not move the chosen time: %d vs %d" % [seeks.back(), rested])
+	settled_seeks()
 	var main := Main.new()
 	main.recent_menu = library
 	main.player_menu = player

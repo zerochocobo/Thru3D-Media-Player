@@ -338,6 +338,7 @@ func run() -> void:
 			var value := Video.ScreenPresets.slider_value(fraction, span)
 			check(value >= span.x and value <= span.y and absf(Video.ScreenPresets.slider_fraction(value, span) - fraction) < 0.02, "Wide-range slider mapping stays bounded and reversible")
 	check_free_exit(main, video, camera, menu)
+	check_turned_size()
 	check_grid_scenes(main, video)
 	menu.free(); main.recent_menu.free(); video.free(); camera.free(); main.free()
 	for failure in failures: push_error(failure)
@@ -392,6 +393,67 @@ func check_grid_scenes(main: Node3D, video: Node3D) -> void:
 	check(main.adjustment_grid.mesh.global_position.y > main.head_pose.origin.y - 1.12, "The grid stays above the cinema's seated floor")
 	main.cinema_environment.free()
 	main.background.free()
+
+func shape(video: Node3D, width: int, height: int, angle: float) -> void:
+	video.media.format = {"width": width, "height": height}
+	video.screen_rotation = angle
+	video._apply_geometry()
+
+## What the viewer sees of the picture: its extent across and up, and its centre.
+func seen(video: Node3D) -> AABB:
+	var inverse: Transform3D = (video.global_transform * Transform3D(video.flat_pose.basis, Vector3.ZERO)).affine_inverse()
+	var box := AABB(inverse * video.panel.to_global(video.screen_corner(0)), Vector3.ZERO)
+	for corner in range(1, 4): box = box.expand(inverse * video.panel.to_global(video.screen_corner(corner)))
+	return box
+
+func same(a: AABB, b: AABB) -> bool:
+	return a.position.distance_to(b.position) < 0.0005 and a.size.distance_to(b.size) < 0.0005
+
+## A film recorded sideways and turned by hand stands exactly where a true portrait film stands.
+func check_turned_size() -> void:
+	var video := Video.new(); video.history_enabled = false; root.add_child(video); video.set_process(false)
+	video.local_uri = "file:///turned.mp4"
+	for upright in [false, true]:
+		for preset in (["", "giant22"] if upright else [""]):
+			for curve in [0.0, 60.0]:
+				var label := " upright=%s preset=%s curve=%s" % [upright, preset, curve]
+				video.cinema.enabled = upright
+				video.cinema.bottom = Transform3D(Basis.IDENTITY, Vector3(0, 0.9, -2)) if upright else null
+				video.flat_pose = Transform3D(Basis.IDENTITY, Vector3(0, 1.5, -2))
+				video.screen_curve = curve; video.screen_scale = 1.7; video.screen_preset = preset
+				for size in [Vector2i(1920, 1080), Vector2i(2390, 1000), Vector2i(1440, 1080), Vector2i(1080, 1920)]:
+					shape(video, size.y, size.x, 0.0)
+					var stored := seen(video)
+					for angle in [90.0, -90.0]:
+						shape(video, size.x, size.y, angle)
+						check(same(seen(video), stored), "A turned %s fills the same place as one stored that way: %s, %s" % [size, seen(video), stored] + label)
+					shape(video, size.x, size.y, 0.0)
+					var level: Vector2 = video._flat.size
+					if preset.is_empty(): check(level == video._upright_base * 1.7, "An unturned picture keeps its size to the bit" + label)
+					shape(video, size.x, size.y, 180.0)
+					check(video._flat.size.is_equal_approx(level), "A half turn keeps the size" + label)
+	video.screen_preset = ""; video.cinema.enabled = false; video.screen_curve = 0.0; video.screen_scale = 1.7
+	shape(video, 1920, 1080, 0.0)
+	var before: float = video._flat.size.y
+	for angle in range(5, 95, 5):
+		video.set_screen_rotation(angle)
+		check(video._flat.size.y < before and before - video._flat.size.y < 0.08, "The size follows a drag without a jump: " + str(angle))
+		before = video._flat.size.y
+	video.set_screen_rotation(0); before = video._flat.size.y
+	video.set_wrist_tilt(40); video._apply_geometry()
+	check(video._flat.size.y == before, "A wrist tilt never changes the size")
+	# A room that levels the picture reads its size for that angle, not for the one being left.
+	var room := preload("res://scripts/environments/cinema_free_screen.gd").new()
+	room.attach(room.VHS, {"position": [0, 1.2, 0.1], "width": 2.0, "height": 1.5}, ConfigFile.new(), video._screen_base, 1.0, 0.7, 0.0)
+	shape(video, 1920, 1080, 90.0); room.sync(video)
+	check(video.screen_rotation == 0 and video._flat.size.is_equal_approx(Vector2(2.0, 1.125)), "The television levels and fits a turned film at once: " + str(video._flat.size))
+	var attic := preload("res://environments/magic_cottage/film_screen.gd").new()
+	shape(video, 1920, 1080, 0.0); attic.sync(video, Transform3D.IDENTITY, ConfigFile.new())
+	var hung: Vector2 = video._flat.size
+	attic = preload("res://environments/magic_cottage/film_screen.gd").new()
+	shape(video, 1920, 1080, 90.0); attic.sync(video, Transform3D.IDENTITY, ConfigFile.new())
+	check(video.screen_rotation == 0 and video._flat.size.is_equal_approx(hung), "The attic does too: %s, %s" % [video._flat.size, hung])
+	video.free()
 
 func check_free_exit(main: Node3D, video: Node3D, camera: Camera3D, menu: Node3D) -> void:
 	var locked: Vector2 = main._flat_video_defaults()

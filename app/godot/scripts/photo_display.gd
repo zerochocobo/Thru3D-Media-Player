@@ -321,8 +321,13 @@ var magnifier_on_layer := false
 var _hole_material: ShaderMaterial
 var _logged_key := ""
 
+## Pages on an arc around the reader: the vertical strip and the wrap-around layout.
+const Wrap := preload("res://scripts/comic_wrap.gd")
+var wrap := Wrap.new()
+
 func _init() -> void:
 	gallery.photo = self
+	wrap.photo = self; add_child(wrap)
 	add_child(gallery); add_child(directory); add_child(panorama_tiles)
 	add_child(portrait_model); add_child(panorama_model)
 	screen_curve = DEFAULT_CURVE
@@ -356,6 +361,7 @@ func restore_view_settings(settings: ConfigFile) -> void:
 	inspect_magnification = clampf(zoom, INSPECT_LIMITS.x, INSPECT_LIMITS.y) if is_finite(zoom) else DEFAULT_MAGNIFICATION
 	edge_feather_strength = clampf(feather, EDGE_FEATHER_LIMITS.x, EDGE_FEATHER_LIMITS.y) if is_finite(feather) else DEFAULT_EDGE_FEATHER
 	gallery.restore_settings(settings)
+	wrap.restore_settings(settings)
 
 func save_layout_settings(settings: ConfigFile) -> void:
 	settings.set_value("photo", "autoplay_interval", autoplay.interval)
@@ -364,8 +370,9 @@ func save_layout_settings(settings: ConfigFile) -> void:
 	settings.set_value("photo", "cache_each", cache_each)
 	settings.set_value("photo", "tap_turns", tap_turns)
 	gallery.save_settings(settings)
+	wrap.save_settings(settings)
 	# The temporary container layout must not replace the ordinary photo layout on disk.
-	if archive_mode: settings.set_value("photo_screen", "layout", _archive_previous_layout)
+	if archive_mode or gallery.wrapping(): settings.set_value("photo_screen", "layout", _archive_previous_layout)
 	if reading_layout in [Gallery.Layout.SINGLE, Gallery.Layout.MAGAZINE]:
 		settings.set_value("photo_screen", "reading_layout", reading_layout)
 
@@ -597,6 +604,7 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 	source_location = location.duplicate(true) if not location.is_empty() else preload("res://scripts/media_location.gd").infer(uri)
 	var retain_frame := not local_uri.is_empty() and geometry == Geometry.Geometry.FLAT and gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES] and not portrait_requested
 	close_image(true, uri if source_location.has("online_source") else "")
+	_archive_previous_layout = gallery.mode
 	_prepare_sample(uri)
 	_pdf_session = pdf_key
 	archive_mode = preload("res://scripts/pdf_pages.gd").container_page(uri)
@@ -606,7 +614,6 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 		if archive_entry.get("rtl","") in ["LEFT_TO_RIGHT","RIGHT_TO_LEFT"]:
 			_shelf_direction = magazine.right_to_left
 			magazine.right_to_left = archive_entry.rtl == "RIGHT_TO_LEFT"
-		_archive_previous_layout = gallery.mode
 		if reading_layout < 0:
 			reading_layout = Gallery.Layout.MAGAZINE if _archive_previous_layout == Gallery.Layout.MAGAZINE else Gallery.Layout.SINGLE
 		var resume: Dictionary = archive_entry.get("reading", {})
@@ -617,7 +624,15 @@ func open_image(uri: String, title: String, entries: Array = [], location: Dicti
 			if resume.has("rtl"):
 				if _shelf_direction == null: _shelf_direction = magazine.right_to_left
 				magazine.right_to_left = bool(resume.rtl)
+		# A server's word that a book is a strip counts until the reader has had it open once.
+		if resume.get("wrap") in WRAP_MODES or (not resume.has("page") and archive_entry.get("rtl","") in ["VERTICAL","WEBTOON"]):
+			_resume_layout = reading_layout
+			layout = WRAP_MODES[resume.get("wrap", "strip")]
+			_wrap_part = float(resume.get("at", 0.0))
+			_wrap_page = int(resume.get("page", 0)) - 1
 		gallery.set_mode(layout, "open_container")
+	elif wrap.folders.has(_wrap_folder(uri)):
+		gallery.set_mode(WRAP_MODES[wrap.folders[_wrap_folder(uri)]], "open_folder")
 	# Close clears a burst. Select the first model before native warm-up, once
 	# the new album layout is known.
 	if (auto_depth or not _sample_waits.is_empty()) and Methods.supports(platform, "warm_photo_depth_runtime"):
@@ -653,11 +668,20 @@ func reorder(entries: Array[Dictionary], context: Dictionary) -> void:
 	if not loading and not _thread: _replace_directory()
 
 func set_layout_mode(value: int) -> void:
-	if archive_mode and value not in [Gallery.Layout.SINGLE, Gallery.Layout.MAGAZINE]: return
+	if archive_mode and value not in gallery.READING: return
+	if value not in Gallery.Layout.values(): return
+	var was_wrap: bool = gallery.wrapping()
 	if archive_mode:
-		reading_layout = value
-		_resume_layout = -1
-	if value not in [0, 1, 2, 3, 4] or value == gallery.mode: return
+		# A strip or a ring is this book's own. The others open as they did before.
+		if value in Gallery.WRAPS:
+			if _resume_layout < 0: _resume_layout = reading_layout
+		else:
+			reading_layout = value
+			_resume_layout = -1
+	else: _remember_wrap_folder(value)
+	if value == gallery.mode: return
+	if value in Gallery.WRAPS or was_wrap:
+		_switch_wrap(value, was_wrap); return
 	var reload_spread: bool = magazine.active() or value == Gallery.Layout.MAGAZINE
 	_stop_portrait_splat()
 	magazine.cancel()
@@ -674,6 +698,57 @@ func set_layout_mode(value: int) -> void:
 		_select(index)
 	if value == Gallery.Layout.SINGLE and _texture != null: panel.visible = true
 	changed.emit()
+
+const WRAP_MODES := {"strip": Gallery.Layout.STRIP, "ring": Gallery.Layout.RING} # as the reading history has them
+var _wrap_part := 0.0 # where in its page a strip opens
+var _wrap_page := -1  # the page that belongs to
+
+func _switch_wrap(value: int, was_wrap: bool) -> void:
+	var at := pending_index if pending_index >= 0 else index
+	if at < 0: return
+	if not was_wrap:
+		_stop_portrait_splat()
+		magazine.cancel()
+		if spatial_requested: set_spatial(false, true)
+		if portrait_requested or auto_portrait: set_portrait(false)
+		autoplay.set_enabled(false)
+		if inspect: close_inspect()
+		_release_full_photo(false)
+	else: wrap.end()
+	gallery.set_mode(value, "layout_selection")
+	if value == Gallery.Layout.MAGAZINE: magazine.set_source_layout(-1, false)
+	_select(at)
+	changed.emit()
+
+## Folders of ordinary pictures keep the strip or the ring they were given. Only a hash of the folder is stored,
+## and not of one the history policy leaves out.
+func _wrap_folder(uri: String) -> String:
+	var folder := uri.get_base_dir()
+	return folder.sha256_text().left(32) if uri.contains("://") and not uri.begins_with("content://") and not folder.ends_with(":/") else ""
+
+func _remember_wrap_folder(value: int) -> void:
+	var key := _wrap_folder(local_uri)
+	if key.is_empty(): return
+	if value in Gallery.WRAPS:
+		if history_enabled and local_uri != ephemeral_uri and preload("res://scripts/media_privacy.gd").record_allowed(local_uri):
+			wrap.folders.erase(key); wrap.folders[key] = WRAP_MODES.find_key(value)
+			if wrap.folders.size() > 200: wrap.folders.erase(wrap.folders.keys()[0])
+	else: wrap.folders.erase(key)
+
+## Called by comic_wrap.gd: the reader has settled on this page. [ended]: also at its end, for the last page of a strip.
+func wrap_read(target: int, part: float, ended: bool) -> void:
+	if target < 0 or target >= queue.size(): return
+	if target != index: _select_gallery_item(target); geometry = Geometry.Geometry.FLAT; stereo_sbs = false
+	if catalog and history_enabled and local_uri != ephemeral_uri and not source_location.has("online_source"):
+		_record_page({}, -1, part, ended)
+	changed.emit()
+
+## A page's picture for comic_wrap.gd where no platform reads it: called back with an Image, or null.
+## [across]: the pixels wanted across the row of pages; [lying]: they follow one another downwards.
+func load_comic_page(uri: String, _across: int, _lying: bool, done: Callable) -> void:
+	var path := MediaUri.decode_path(uri.trim_prefix("file://"))
+	var image: Image = Image.load_from_file(path) if path.is_absolute_path() and FileAccess.file_exists(path) else null
+	done.call_deferred(image, Vector2(image.get_size()) if image else Vector2.ZERO)
 
 func _replace_directory() -> void:
 	var result := _directory_result; _directory_result = {}
@@ -720,7 +795,8 @@ func _space_pro_album() -> bool:
 		and not spatial_requested and not animation.available()
 
 func navigate(direction: int) -> bool:
-	if queue.size() <= 1 or direction == 0 or gallery._swap_phase != 0 or (_directory_reorder and directory.loading): return false
+	if (queue.size() <= 1 and not gallery.wrapping()) or direction == 0 or gallery._swap_phase != 0 or (_directory_reorder and directory.loading): return false
+	if gallery.wrapping(): return wrap.step(direction)
 	var manual_flat := geometry == Geometry.Geometry.FLAT and not autoplay.enabled
 	var target := (pending_index if pending_index >= 0 else index) + direction
 	if magazine.active(): target = magazine.target(direction)
@@ -733,11 +809,11 @@ func navigate(direction: int) -> bool:
 
 ## Pages read like a book: the magazine spread, and the single pages of an archive or a PDF.
 func reading() -> bool:
-	return geometry == Geometry.Geometry.FLAT and (magazine.active() or archive_mode)
+	return geometry == Geometry.Geometry.FLAT and (magazine.active() or archive_mode or gallery.wrapping())
 
 ## In a right-to-left book the next page lies on the left, whichever way it is turned.
 func turns_left() -> bool:
-	return reading() and magazine.right_to_left
+	return reading() and magazine.right_to_left and gallery.mode != Gallery.Layout.STRIP
 
 ## Queue direction of a turn toward one side of the picture: -1 is its left, 1 its right.
 func side_direction(side: int) -> int:
@@ -943,6 +1019,7 @@ func _keep_depth(id: int, uri: String) -> void:
 
 func select_image(target: int, direction: int = 0, turn_ms: int = -1) -> bool:
 	if target < 0 or target >= queue.size(): return false
+	if gallery.wrapping(): return wrap.jump(target)
 	# Manual switches use the chosen transition too; while autoplay runs they keep its window.
 	if not slideshow.begin(autoplay.effect, not autoplay.enabled): slideshow.clear(true)
 	if spatial_requested: set_spatial(false, true)
@@ -980,6 +1057,12 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null, t
 	if not current_render.is_empty(): _display_result = current_render.result
 	if gallery.overview() and not _portrait_switching:
 		_release_full_photo(false)
+		if gallery.wrapping():
+			_select_gallery_item(target)
+			geometry = Geometry.Geometry.FLAT; stereo_sbs = false
+			wrap.begin(gallery.mode, target, _wrap_part if target == _wrap_page else 0.0); _wrap_part = 0.0
+			changed.emit()
+			return true
 		_select_gallery_item(target)
 		changed.emit()
 		return true
@@ -1498,7 +1581,8 @@ func _process(delta: float) -> void:
 	_process_portrait()
 	if portrait_splat.requested or portrait_splat.worker: portrait_splat.tick(self)
 	if panorama_model.waiting: _tick_panorama_model()
-	_process_layer()
+	if gallery.wrapping(): wrap.tick(delta)
+	else: _process_layer()
 	if not _directory_result.is_empty() and not loading and not _thread: _replace_directory()
 	_process_depth_jobs()
 	_resume_merged_turn()
@@ -1610,7 +1694,7 @@ func _process(delta: float) -> void:
 		# Reading colour decodes on its own thread. Waiting for the current page's GPU copy held the
 		# next spread's colour back ~1.4 s after each turn on 115 comics.
 		if not uploading or reading_render.active(): _pump_prefetch()
-	reading_cache.sync(pending_index if loading else index, not loading and not _transition_active and _reveal_seconds == 0 \
+	if not gallery.wrapping(): reading_cache.sync(pending_index if loading else index, not loading and not _transition_active and _reveal_seconds == 0 \
 		and not _presentation_pending and not _depth_busy and not spatial_requested and not portrait_requested and not _foreground_thread())
 
 func _forward_depth_pending() -> bool:
@@ -2422,41 +2506,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		if stored: result["thumbnail_cached"] = true
 	mark = _mark("thumbnail", mark)
 	if catalog and history_enabled and local_uri != ephemeral_uri and not source_location.has("online_source"):
-		if archive_mode:
-			var book_at := str(queue[index].get("book_at",""))
-			if archive_entry.get("kind") == "book" and not book_at.is_empty():
-				# A MOBI page keeps its original location, never its temporary page URI.
-				if catalog.opened(archive_origin, archive_entry.title, archive_entry.get("persisted",false), "book"):
-					catalog.set_location(archive_origin, source_location)
-					catalog.set_book_position(archive_origin, book_at)
-			else:
-				catalog.opened_container(archive_entry)
-			var source := str(archive_entry.get("uri",archive_origin))
-			if archive_entry.has("cover_jpg"):
-				preload("res://scripts/reading_covers.gd").local_cover(source,archive_entry.cover_jpg,archive_entry.cover_generation)
-				archive_entry.erase("cover_jpg")
-			elif result.has("container_cover") and index == 0 and int(job.get("thumbnail_generation",-1)) == Thumbnails.generation and preload("res://scripts/reading_covers.gd").wanted(source):
-				Thumbnails.store_encoded(source,result.container_cover)
-			elif archive_entry.get("kind") == "archive" and _cover_request == 0 and preload("res://scripts/reading_covers.gd").wanted(source) and Methods.supports(platform,"archive_cover"):
-				_cover_generation = Thumbnails.generation
-				if not platform.is_connected("archive_ready",_archive_cover_ready): platform.connect("archive_ready",_archive_cover_ready)
-				_cover_request = platform.archive_cover(str(queue[0].uri))
-			if catalog.has_method("set_reading"):
-				catalog.set_reading(source, "magazine" if magazine.active() else "single", index+1, queue.size(),
-					bool(result.get("magazine",false)), magazine.right_to_left, "" if archive_entry.get("kind") != "archive" else str(queue[index].get("archive_path","")))
-			if archive_entry.get("kind") == "pdf" and catalog.has_method("set_book_position"):
-				catalog.set_book_position(source, "0/%d/0" % int(queue[index].get("pdf_page",index)))
-			if preload("res://scripts/pdf_pages.gd").komga(archive_origin):
-				# Only a new, displayed page counts. Opening, preloading and re-rendering are read-only.
-				if _shelf_last_page >= 0 and _shelf_last_page != index and preload("res://scripts/media_privacy.gd").cache_allowed(archive_origin) and Methods.supports(platform,"komga_page_turn"):
-					var shown := index + 1
-					if result.get("magazine",false) and shown + 1 == queue.size(): shown += 1
-					platform.komga_page_turn(_pdf_session,shown)
-				_shelf_last_page = index
-		else:
-			catalog.opened(local_uri, display_name, false, "image")
-			catalog.set_location(local_uri, source_location if not source_location.is_empty() else preload("res://scripts/media_location.gd").infer(local_uri))
-		_catalog_save_ms = Time.get_ticks_msec() + 1000 # not in the frame that shows the photo
+		_record_page(result, int(job.get("thumbnail_generation",-1)))
 	mark = _mark("catalog", mark)
 	_portrait_auto_due = auto_portrait and not depth_failed and not animation.available()
 	if job.get("render_ready", false):
@@ -2607,17 +2657,20 @@ func _apply_geometry() -> void:
 		target.set_shader_parameter("portrait_texture", _portrait_texture)
 		target.set_shader_parameter("portrait_native", _portrait_native)
 		target.set_shader_parameter("generated_size", Vector2(_stereo_texture.get_width() / 2.0, _stereo_texture.get_height()) if _stereo_texture else Vector2.ONE)
+	panorama_tiles.flip(active_mirror())
 	_update_inspect()
 
+## The same for every projection, as on a film. Flipped left to right the two eyes trade their pictures too, or near
+## and far would change places (video_coordinates.gdshaderinc, video_layer.gd).
 func active_mirror() -> Vector2i:
-	return _mirror_axes if geometry == Geometry.Geometry.FLAT else Vector2i.ZERO
+	return _mirror_axes
 
 func mirror_uv(uv: Vector2) -> Vector2:
 	var axes := active_mirror()
 	return Vector2(1.0 - uv.x if axes.x else uv.x, 1.0 - uv.y if axes.y else uv.y)
 
 func can_mirror() -> bool:
-	return geometry == Geometry.Geometry.FLAT and not local_uri.is_empty() and _texture != null and not loading and error.is_empty() and not gallery.overview()
+	return not local_uri.is_empty() and _texture != null and not loading and error.is_empty() and not gallery.overview()
 
 func restore_picture_mirror() -> void:
 	var saved := mirror_memory.lookup(local_uri)
@@ -2847,6 +2900,8 @@ func zoom_view(_amount: float) -> void:
 ## Inspect uses a separate detail window for both flat photos and panoramas.
 func zoom_picture(amount: float) -> void:
 	if inspect: return
+	if gallery.wrapping():
+		wrap.set_scale_factor(wrap.scale_factor() * exp(amount * 2.0)); changed.emit(); return
 	if gallery.overview():
 		gallery.set_view_scale(gallery.view_scale * exp(amount * 2.0)); changed.emit(); return
 	if geometry != Geometry.Geometry.FLAT:
@@ -3389,6 +3444,46 @@ func match_spatial_fov() -> bool:
 	changed.emit()
 	return true
 
+## What is kept of the page on show: the history, where to resume, the server's progress. [part]: how far down a
+## strip's page. [ended]: false for a last page only begun, which must not finish the book.
+func _record_page(result: Dictionary, generation: int, part: float = 0.0, ended: bool = true) -> void:
+	var wrapped := str(WRAP_MODES.find_key(gallery.mode)) if gallery.wrapping() else ""
+	if archive_mode:
+		var book_at := str(queue[index].get("book_at",""))
+		if archive_entry.get("kind") == "book" and not book_at.is_empty():
+			# A MOBI page keeps its original location, never its temporary page URI.
+			if catalog.opened(archive_origin, archive_entry.title, archive_entry.get("persisted",false), "book"):
+				catalog.set_location(archive_origin, source_location)
+				catalog.set_book_position(archive_origin, book_at)
+		else:
+			catalog.opened_container(archive_entry)
+		var source := str(archive_entry.get("uri",archive_origin))
+		if archive_entry.has("cover_jpg"):
+			preload("res://scripts/reading_covers.gd").local_cover(source,archive_entry.cover_jpg,archive_entry.cover_generation)
+			archive_entry.erase("cover_jpg")
+		elif result.has("container_cover") and index == 0 and generation == Thumbnails.generation and preload("res://scripts/reading_covers.gd").wanted(source):
+			Thumbnails.store_encoded(source,result.container_cover)
+		elif archive_entry.get("kind") == "archive" and _cover_request == 0 and preload("res://scripts/reading_covers.gd").wanted(source) and Methods.supports(platform,"archive_cover"):
+			_cover_generation = Thumbnails.generation
+			if not platform.is_connected("archive_ready",_archive_cover_ready): platform.connect("archive_ready",_archive_cover_ready)
+			_cover_request = platform.archive_cover(str(queue[0].uri))
+		if catalog.has_method("set_reading"):
+			catalog.set_reading(source, "magazine" if magazine.active() else "single", index+1, queue.size(),
+				bool(result.get("magazine",false)), magazine.right_to_left, "" if archive_entry.get("kind") != "archive" else str(queue[index].get("archive_path","")), "", wrapped, part)
+		if archive_entry.get("kind") == "pdf" and catalog.has_method("set_book_position"):
+			catalog.set_book_position(source, "0/%d/0" % int(queue[index].get("pdf_page",index)))
+		if preload("res://scripts/pdf_pages.gd").komga(archive_origin):
+			# Only a new, displayed page counts. Opening, preloading and re-rendering are read-only.
+			if _shelf_last_page >= 0 and _shelf_last_page != index and (ended or index < queue.size() - 1) and preload("res://scripts/media_privacy.gd").cache_allowed(archive_origin) and Methods.supports(platform,"komga_page_turn"):
+				var shown := index + 1
+				if result.get("magazine",false) and shown + 1 == queue.size(): shown += 1
+				platform.komga_page_turn(_pdf_session,shown)
+			if ended or index < queue.size() - 1 or _shelf_last_page < 0: _shelf_last_page = index
+	else:
+		catalog.opened(local_uri, display_name, false, "image")
+		catalog.set_location(local_uri, source_location if not source_location.is_empty() else preload("res://scripts/media_location.gd").infer(local_uri))
+	_catalog_save_ms = Time.get_ticks_msec() + 1000 # not in the frame that shows the photo
+
 func can_save_pictures() -> bool:
 	return _texture != null and not loading and local_uri.begins_with("file://") and source_location.has("online_source") and Methods.supports(platform,"panorama_save_pictures")
 func pictures_status() -> Dictionary:
@@ -3407,7 +3502,7 @@ func library_preview_idle() -> bool:
 func snapshot() -> Dictionary:
 	var position := pending_index if pending_index >= 0 else index
 	var title := str(queue[position].get("title", "")) if position >= 0 and position < queue.size() else display_name
-	var shown_size: Vector2=Vector2(panorama_tiles.dimensions) if panorama_tiles.active() else (_size if detail_parts.layout.is_empty() else Vector2(detail_parts.size()))
+	var shown_size: Vector2=wrap.size_of(index) if gallery.wrapping() else Vector2(panorama_tiles.dimensions) if panorama_tiles.active() else (_size if detail_parts.layout.is_empty() else Vector2(detail_parts.size()))
 	var progress: Dictionary = _loading_status.duplicate()
 	progress.elapsed_ms = Time.get_ticks_msec() - _loading_started_ms
 	# A ready autoplay picture held for one frame under the old one is not loading or preparing 3D.
@@ -3421,8 +3516,9 @@ func snapshot() -> Dictionary:
 		"archive_mode": archive_mode, "source_uri": local_uri, "layout": gallery.mode, "gallery_overview": gallery.overview(), "wall_rows": gallery.wall_rows, "gallery_scale": gallery.view_scale, "gallery_distance": gallery.view_distance, "gallery_swapping": gallery._swap_phase != 0, "gallery_focus": gallery.focus, "directory_loading": directory.loading, "directory_error": directory_error, "queue_complete": queue_complete,
 		"can_save_pictures":can_save_pictures(), "pictures_save":pictures_status(),
 		"can_background": can_background(), "background_issue":background_issue(), "panorama_detail_error": panorama_tiles.error,
-		"can_previous": (position > 0) if magazine.active() else queue.size() > 1 and (((geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete) or position > 0),
-		"can_next": (position >= 0 and magazine.target(1) < queue.size()) if magazine.active() else queue.size() > 1 and (((geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete) or (position >= 0 and position < queue.size() - 1)),
+		"wrap": wrap.state() if gallery.wrapping() else {},
+		"can_previous": wrap.can_step(-1) if gallery.wrapping() else (position > 0) if magazine.active() else queue.size() > 1 and (((geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete) or position > 0),
+		"can_next": wrap.can_step(1) if gallery.wrapping() else (position >= 0 and magazine.target(1) < queue.size()) if magazine.active() else queue.size() > 1 and (((geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete) or (position >= 0 and position < queue.size() - 1)),
 		"geometry": geometry, "stereo": stereo_sbs, "top_bottom": top_bottom, "swap_eyes": swap_eyes, "fisheye_fov": fisheye_fov, "mode_lock": mode_lock.duplicate(), "reuse_last_mode": reuse_last_mode,
 		"inspect": inspect, "zoom": magnification, "inspect_magnification": inspect_magnification,
 		"screen_distance": screen_distance, "screen_scale": screen_scale, "edge_feather_strength": edge_feather_strength,
@@ -3439,7 +3535,7 @@ func snapshot() -> Dictionary:
 		"spatial_metadata": spatial_metadata(), "spatial_fov_available": spatial_fov_scale() > 0.0,
 		"stereo_strategy":_display_depth_data.get("strategy", "inverse_shader"), "stereo_ready":_stereo_texture != null,
 		"render_strength":_display_depth_data.get("strength", shown_depth_strength()),
-		"source_size": "%d × %d" % [int(shown_size.x), int(shown_size.y)], "error": error, "screen_curve": screen_curve,
+		"source_size": "%d × %d" % [int(shown_size.x), int(shown_size.y)] if shown_size.x > 0 else "", "error": error, "screen_curve": screen_curve,
 		"reuse_last_grade": reuse_last_grade, "color_grade": color_grade.snapshot(), "grade_values": color_grade.values(), "grade_on_layer": video_layer != null and video_layer.color_scale_bias,
 		"layer_available": _layer_possible(geometry)}
 
@@ -3626,9 +3722,22 @@ func _process_spatial() -> void:
 	_spatial.visible=_spatial.visible and panel.visible
 	material.set_shader_parameter("spatial_hidden",_spatial.visible and _spatial.coverage>0.999)
 
+## The EXIF orientation of a file whose upright picture is flipped left to right, or upside down.
+const ORIENTATION_ACROSS := [0, 2, 1, 4, 3, 6, 5, 8, 7]
+const ORIENTATION_DOWN := [0, 4, 3, 2, 1, 8, 7, 6, 5]
+
+## The background is the picture as it is seen, flipped or not.
 func background_source() -> Dictionary:
-	return {"path": _metadata.get("background_original", _metadata.get("path", "")), "orientation": _metadata.get("orientation", 1),
-		"geometry": geometry, "stereo": stereo_sbs, "top_bottom": top_bottom, "swap_eyes": swap_eyes} if can_background() else {}
+	if not can_background(): return {}
+	var axes := active_mirror()
+	var orientation := clampi(int(_metadata.get("orientation", 1)), 1, 8)
+	if axes.x: orientation = ORIENTATION_ACROSS[orientation]
+	if axes.y: orientation = ORIENTATION_DOWN[orientation]
+	# Turning the whole file over moves the eyes only along the way they are packed.
+	var eyes_stay := axes.x != 0 and top_bottom
+	var eyes_trade := axes.y != 0 and top_bottom
+	return {"path": _metadata.get("background_original", _metadata.get("path", "")), "orientation": orientation,
+		"geometry": geometry, "stereo": stereo_sbs, "top_bottom": top_bottom, "swap_eyes": swap_eyes != (stereo_sbs and eyes_stay != eyes_trade)}
 
 ## Cancel queued/preloaded files from a removed volume while keeping an unrelated displayed photo.
 func release_storage(volume: Dictionary) -> bool:
@@ -3761,8 +3870,12 @@ func close_image(notify: bool = true, next_online_uri: String = "") -> void:
 	if _shelf_direction != null:
 		magazine.right_to_left = bool(_shelf_direction); _shelf_direction = null
 	var restore_archive_layout := archive_mode
+	if gallery.wrapping():
+		wrap.end()
+		restore_archive_layout = true
+	_wrap_part = 0.0
 	if archive_mode:
-		reading_layout = _resume_layout if _resume_layout >= 0 else gallery.mode
+		reading_layout = _resume_layout if _resume_layout >= 0 else gallery.mode if gallery.mode not in Gallery.WRAPS else Gallery.Layout.SINGLE
 		_resume_layout = -1
 		var key := local_uri.get_slice("/", 2)
 		if key.is_empty() and not queue.is_empty(): key = str(queue[0].uri).get_slice("/", 2)
@@ -3819,12 +3932,17 @@ func toggle_photo_splat(detail: bool = false) -> void:
 	changed.emit()
 
 func _selected_for_conversion() -> bool:
+	return not spatial_requested and _selected_photo()
+
+func _selected_photo() -> bool:
 	var selected: bool = gallery.mode in [Gallery.Layout.SINGLE, Gallery.Layout.SIDES, Gallery.Layout.MAGAZINE] or (gallery.focus == index and gallery.progress >= 1 and not gallery.returning)
-	return selected and not spatial_requested and not loading and _texture != null and _display_request > 0 \
+	return selected and not loading and _texture != null and _display_request > 0 \
 		and not _metadata.get("magazine_unregistered", false) and not _metadata.get("native_stereo",false)
 
+## Also from the spatial view: a cutout turns 2D to 3D on, so where that view is preferred every picture after
+## it is in it, and the button must not stay locked there. set_portrait() takes over from the view.
 func can_portrait() -> bool:
-	if not _selected_for_conversion(): return false
+	if not _selected_photo(): return false
 	if _native_portrait_source(): return Methods.supports(platform,"prepare_photo_portrait_native")
 	return Methods.supports(platform,"prepare_photo_3d") and Methods.supports(platform,"prepare_photo_portrait")
 
@@ -3880,6 +3998,10 @@ func set_portrait(enabled: bool, automatic: bool = false) -> bool:
 		if was_session != portrait_session_active(): changed.emit()
 		return true
 	if not enabled and not _portrait_pending_depth.is_empty(): _commit_depth_data(_portrait_pending_depth)
+	# Before the curve is noted below: the spatial view is flat and gives the screen's own curve back.
+	if enabled and spatial_requested:
+		set_spatial(false, true)
+		_spatial_auto_due = true # and is due again once the cutout is over
 	_invalidate_portrait_mask(); portrait_error = ""
 	if not enabled:
 		portrait_requested = false; portrait_enabled = false

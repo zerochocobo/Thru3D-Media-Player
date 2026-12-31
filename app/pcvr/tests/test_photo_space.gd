@@ -64,6 +64,12 @@ func run() -> void:
 		print("PCVR_PHOTO_SPACE photo ",at," ms=",took," bare frames=",bare.size())
 		await until(func(): return photo._pc_next.has("raw"),4000)
 	check(photo._pc_prefetch_hits>=2,"And used %d"%photo._pc_prefetch_hits)
+	# A cutout turns 3D on, so photos shown in space follow it: its button must not stay locked there.
+	check(in_space() and photo.snapshot().portrait_available,"A cutout is offered in space")
+	check(photo.set_portrait(true) and photo.portrait_requested and not photo.spatial_requested and photo.spatial_preferred,"It takes over from the space")
+	check(await until(func(): return photo.portrait_enabled or not photo.portrait_requested)>=0 and photo.portrait_error in ["","No person detected"],"It is looked for "+photo.portrait_error)
+	photo.set_portrait(false)
+	check(await until(in_space,20000)>=0,"The space returns after it")
 	photo._pc_wait_until = 0
 	photo._presentation_pending = true
 	photo._pc_waiting = photo._display_request

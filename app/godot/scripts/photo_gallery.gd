@@ -5,8 +5,10 @@ const PointerRay := preload("res://scripts/pointer_ray.gd")
 const HeadDot := preload("res://scripts/head_dot.gd")
 const SHADER := preload("res://shaders/photo_gallery.gdshader")
 const GLASS_RIM := preload("res://shaders/photo_fragment_rim.gdshader")
-enum Layout { SINGLE, SIDES, WALL, FRAGMENTS, MAGAZINE }
-const NAMES := ["Single image", "Side previews", "Photo wall", "Memory fragments", "Magazine / Comics"]
+enum Layout { SINGLE, SIDES, WALL, FRAGMENTS, MAGAZINE, STRIP, RING }
+const NAMES := ["Single image", "Side previews", "Photo wall", "Memory fragments", "Magazine / Comics", "Vertical strip", "Wrap-around"]
+const WRAPS := [Layout.STRIP, Layout.RING] # comic_wrap.gd shows them
+const READING := [Layout.SINGLE, Layout.MAGAZINE, Layout.STRIP, Layout.RING] # what a book can be opened in
 const RECT := [Vector2(-0.5, 0.5), Vector2(0.5, 0.5), Vector2(0.5, -0.5), Vector2(-0.5, -0.5)]
 const SHAPES := [
 	[Vector2(-0.5, 0.28), Vector2(0.3, 0.5), Vector2(0.5, -0.35), Vector2(-0.32, -0.5)],
@@ -17,7 +19,7 @@ const SHAPES := [
 const MAX_CARDS := 40
 const SCALE_LIMITS := Vector2(0.5, 2.0)
 const DISTANCE_LIMITS := Vector2(1.5, 8.0)
-const DEFAULT_DISTANCES := [3.0, 3.0, 4.0, 3.6, 3.0]
+const DEFAULT_DISTANCES := [3.0, 3.0, 4.0, 3.6, 3.0, 3.0, 3.0]
 const ANIMATION_SECONDS := 0.34
 const FOCUS_DRAG_START_METRES := 0.025
 const FOCUS_DRAG_START_RADIANS := deg_to_rad(1.0)
@@ -27,7 +29,7 @@ var mode := Layout.SINGLE
 var view_scale := 1.0
 var wall_rows := 1
 const WALL_FLOOR_MARGIN := 1.0
-var _scales := [1.0, 1.0, 1.0, 1.0, 1.0]
+var _scales := [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
 var view_distance := 3.0
 var _distances := DEFAULT_DISTANCES.duplicate()
 var _pool := {}
@@ -69,8 +71,8 @@ func _ready() -> void:
 	previews.preview_ready.connect(func(_uri): _refresh_textures())
 
 func set_mode(value: int, reason: String = "layout") -> void:
-	if photo and photo.archive_mode and value not in [Layout.SINGLE, Layout.MAGAZINE]: return
-	if value not in [0, 1, 2, 3, 4] or value == mode: return
+	if photo and photo.archive_mode and value not in READING: return
+	if value not in Layout.values() or value == mode: return
 	preload("res://scripts/diagnostic_log.gd").record("photo_layout_changed", {"from": mode, "to": value, "reason": reason,
 		"archive": photo.archive_mode if photo else false, "index": photo.index if photo else -1})
 	cancel_all(); focus = -1; progress = 0; returning = false; _swap_phase = 0; _swap_alpha = 1.0
@@ -154,8 +156,14 @@ func hide_pointer(hand: String) -> void:
 	if _pointers.has(hand):
 		_pointers[hand].line.visible = false; _pointers[hand].dot.visible = false
 
+## Many pictures at once and none of them opened: what needs the one full picture is not offered.
 func overview() -> bool:
+	return wrapping() or cards_only()
+
+func cards_only() -> bool:
 	return mode in [Layout.WALL, Layout.FRAGMENTS] and focus < 0 and not (photo and photo.portrait_presentation_active())
+
+func wrapping() -> bool: return mode in WRAPS
 
 func set_view_scale(value: float) -> void:
 	if not is_finite(value): return
@@ -208,14 +216,16 @@ func hand_zoom(inputs: Dictionary, enabled: bool) -> Dictionary:
 		elif not _dual_blocked:
 			var span: float = inputs.left_hand.position.distance_to(inputs.right_hand.position)
 			if span >= 0.05 and span <= 2.0:
-				if _dual.get("surface",false): photo.set_hand_scale(float(_dual.scale) * span / float(_dual.span))
+				if wrapping(): photo.wrap.set_scale_factor(float(_dual.scale) * span / float(_dual.span))
+				elif _dual.get("surface",false): photo.set_hand_scale(float(_dual.scale) * span / float(_dual.span))
 				else: set_view_scale(float(_dual.scale) * span / float(_dual.span))
 				photo.changed.emit()
 	elif enabled and both and inputs.values().any(func(input): return input.get("pressed", false)):
 		var span: float = inputs.left_hand.position.distance_to(inputs.right_hand.position)
 		if span >= 0.08 and span <= 2.0:
 			var surface: bool = focus >= 0 and photo.geometry == 0
-			capture = {}; hover.clear(); _dual = {"span": span, "scale": photo.screen_scale if surface else view_scale, "surface":surface}; _dual_blocked = false
+			capture = {}; hover.clear(); _dual = {"span": span, "scale": photo.wrap.scale_factor() if wrapping() else photo.screen_scale if surface else view_scale, "surface":surface}; _dual_blocked = false
+			if wrapping(): photo.wrap.stop()
 			consumed = ["left_hand", "right_hand"]
 	return {"consumed": consumed, "finished": finished}
 
@@ -223,7 +233,7 @@ func shuffle_fragments() -> bool:
 	return change_batch(1) if mode == Layout.FRAGMENTS else false
 
 func change_batch(direction: int = 1) -> bool:
-	if not overview() or _swap_phase != 0 or has_capture() or photo.queue.is_empty(): return false
+	if not cards_only() or _swap_phase != 0 or has_capture() or photo.queue.is_empty(): return false
 	_batch_direction = -1 if direction < 0 else 1
 	_swap_phase = 1; _swap_alpha = 1.0; hover.clear()
 	return true
@@ -356,7 +366,7 @@ func synchronize() -> void:
 	if not photo or photo.queue.is_empty() or (photo.local_uri.is_empty() and not photo.loading):
 		if not cards.is_empty(): clear()
 		visible = false; return
-	if mode in [Layout.SINGLE, Layout.MAGAZINE]:
+	if mode in READING:
 		if not cards.is_empty(): clear(false)
 		visible = false; return
 	visible = true

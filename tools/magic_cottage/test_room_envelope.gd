@@ -31,6 +31,9 @@ class VideoProbe extends Node3D:
 	var curve_radius := 0.
 	var _screen_base := Vector2.ONE
 
+	func screen_base_at(_degrees: float) -> Vector2:
+		return _screen_base
+
 	func set_screen_scale(value: float) -> void:
 		screen_scale = value
 

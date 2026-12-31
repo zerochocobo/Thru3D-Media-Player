@@ -56,4 +56,4 @@ Windows shares the surround filters and scene settings with standalone headsets.
 
 P512, P640 and P768 use square inputs of 512, 640 and 768 pixels respectively. Supply the weights separately. See `tools/pcvr/inference.py` for file names and checksums.
 
-The 0.20.15 Windows package predates the headset gaze highlight delay. The shared source includes this later change for standalone headsets. Windows does not use gaze highlighting.
+New screenshots, recordings and loop clips go to `user_data/Captures`. Existing files stay where they are. Mounted drives such as CloudDrive2 support previews and full-length transcription and translation. Saving subtitles alongside a video creates a new file and never overwrites an existing one.

@@ -137,7 +137,7 @@ func _dlna_sought() -> void:
 	for row in waiting:
 		if not _pending.has(row[0]): continue # cancelled meanwhile
 		var server := _dlna_server(row[2])
-		if server.is_empty(): _finish(row[0],{})
+		if server.is_empty(): _finish(row[0],{"failure":{"kind":"source","reason":"dlna_server_missing"}} if row[1]=="stream" else {})
 		else: _dispatch(row[1],server,row[3],row[4],row[0])
 
 const Files := preload("res://pcvr/files.gd")
@@ -295,6 +295,22 @@ func _flush_reports() -> void:
 		_sending = true
 		_dispatch("report",_saved[row.server_id],row)
 		return
+
+var _report_outcomes := {} # by server: {"last","failed","lines"}
+
+## "My progress does not reach the server": says so when it starts, changes and ends. In between only the 10th,
+## 100th... failure in a row (MediaServerPlayback.kt). Never an address, a title or an item.
+func _note_report(id: String,event: String,answer: Dictionary) -> void:
+	var status := int(answer.get("http_status",0))
+	var outcome := "ok" if answer.get("state")!="error" else "http_%d"%status if status>=100 and status<600 else "failed"
+	var seen: Dictionary = _report_outcomes.get_or_add(id,{"last":"","failed":0,"lines":0})
+	var before: int = seen.failed
+	seen.failed = 0 if outcome=="ok" else before+1
+	var worth: bool = outcome!=seen.last or seen.failed in [10,100,1000]
+	seen.last = outcome
+	if not worth or seen.lines>=40: return
+	seen.lines += 1
+	preload("res://scripts/diagnostic_log.gd").record("media_server_report",{"provider":str(_saved[id].get("provider","")),"operation":event,"outcome":outcome,"failed":maxi(before,seen.failed)})
 
 func media_cloud_page(path: String, offset: int, refresh: bool) -> int:
 	return media_cloud_page_options(path,offset,refresh,"source","",48,false)
@@ -1723,7 +1739,7 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 			else: result.address = Sources.smb_root(a,str(q.remote).trim_prefix("/"))
 		"report":
 			var suffix: String = {"start":"","progress":"/Progress","stop":"/Stopped"}[q.event]
-			_server_call(a,{"action":"report","suffix":suffix,"body":q.body},"media")
+			result = _server_call(a,{"action":"report","suffix":suffix,"body":q.body},"media")
 		"smb": result = _tidy(Sources.smb(a,q.path,q.subtitle))
 		"dav_search":
 			var page := _tidy(Sources.dav(a,q.path,q.kind=="subtitle"))
@@ -1936,6 +1952,7 @@ func _finish(id: int, result: Dictionary) -> void:
 	if job.op=="turn": return
 	if job.op == "report":
 		_sending = false
+		if _saved.has(job.owner): _note_report(job.owner,str(q.event),result)
 		_flush_reports()
 		return
 	if job.op == "smb_connect":
@@ -2139,7 +2156,7 @@ func media_server_request(raw: String) -> int:
 		"remove":
 			if _write_busy(id) or _saved.get(id,{}).get("kind") != "server" or not _store(id,{}):
 				response.merge(Sources.ERROR,true)
-		"home","home_latest","home_resume","detail","browse","cover","cover_animation","favorite","candidates","book_info","book_refresh","komga_stars","episode_group","folder_artwork","preview","preview_backdrops":
+		"home","home_latest","home_resume","detail","browse","cover","cover_animation","favorite","person","candidates","book_info","book_refresh","komga_stars","episode_group","folder_artwork","preview","preview_backdrops":
 			return _dispatch("server",_saved.get(id,{}),q)
 		"delete_file":
 			if not _editing or _write_busy(id) or str(q.get("token","")).is_empty(): return _reply(Sources.ERROR)

@@ -205,6 +205,7 @@ func run() -> void:
 		check(await wait_until(func(): return v.depth_ready() and not v.vision.held),"Restore after seek")
 		check(v.set_chroma_key(true) and v.chroma_active() and not v.depth_requested,"Key suspends depth")
 		check(v.panel.material_override == v.chroma.material_or_null(),"Chroma on display")
+		v.set_chroma_preset("green") # a film starts in the colour used last, blue in the second round
 		check(v.set_chroma_preset("blue") and v.chroma.material_or_null().get_shader_parameter("chroma_preset")==1,"Blue key")
 		check(v.preview_chroma_parameter("chroma_similarity",14.0),"Key preview")
 		check(v.set_chroma_key(false) and v.depth_requested and v.panel.material_override==v.material,"Key restores depth")

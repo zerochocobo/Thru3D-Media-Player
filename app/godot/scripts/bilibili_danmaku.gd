@@ -213,7 +213,7 @@ func tick(video: Node3D, delta: float) -> void:
 		else:
 			if playable and video.media.state == "playing" and not video.disc.menu_session:
 				_played += delta
-				if api.automatic and not api.attempted and not api.discreet:
+				if api.automatic and not api.attempted and not api.discreet and not api.excerpt:
 					if _sidecar and not api.has_selection(): api.attempted = true
 					elif _sidecar or _played >= SIDECAR_GRACE or not Methods.supports(video.platform, "mpv_danmaku_segment"): api.match_video()
 			if not _sidecar: return

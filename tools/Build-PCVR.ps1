@@ -14,6 +14,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+# build\p52 can be a link to the fast disk. The Python steps work on real paths and refuse others.
+$place = Get-Item -LiteralPath $root -Force
+if ($place.LinkType -eq 'Junction') { $root = [string]@($place.Target)[0] }
 $stage = Join-Path $root "build\pcvr\$RunId"
 $project = Join-Path $stage 'app\godot'
 $out = Join-Path $root "build\output\pcvr\$RunId"

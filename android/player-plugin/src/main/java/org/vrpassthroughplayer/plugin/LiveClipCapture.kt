@@ -7,9 +7,7 @@ import android.os.StatFs
 import android.provider.MediaStore
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -88,6 +86,7 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
             app=context() ?: error("Capture unavailable")
             require(StatFs(app.cacheDir.path).availableBytes>128L*1024*1024){"Not enough storage"}
             val mode=CaptureFormat.clean(job.request.getJSONObject("mode"), allowFlat = true)
+            val view=CaptureView.parse(job.request,mode)
             val key=owner(job.request.getInt("session_id"))
             check(key!=0L){"Capture source unavailable"}
             prefix=File.createTempFile("live-clip-","",app.cacheDir)
@@ -126,29 +125,39 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
             check(state.optLong("audio_duration_us")>0){"Recording is empty"}
             job.task.checkActive()
             val directory="Movies/Thru3D"
-            val name="recording_"+SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.ROOT).format(Date())+".mkv"
             val resolver=app.contentResolver
-            pending=resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),ContentValues().apply {
+            val collection=MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val now=Date();val from=state.optLong("start_us");val until=state.optLong("end_us")
+            fun named(kept: CaptureView?,film: String=job.request.optString("source_name"))=
+                CaptureName.free(CaptureName.base("recording",job.request,mode,kept,from,until,now,film)){CaptureName.taken(resolver,collection,directory,"$it.mkv")}+".mkv"
+            fun create(name: String)=resolver.insert(collection,ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME,name);put(MediaStore.MediaColumns.MIME_TYPE,"video/x-matroska")
                 put(MediaStore.MediaColumns.RELATIVE_PATH,directory);put(MediaStore.MediaColumns.IS_PENDING,1)
-            }) ?: error("Capture save failed")
+            })
+            // Eyes the file keeps apart cannot be cut, only drawn anew with the pictures over them.
+            val kept=if(view?.cut!=null||job.timeline.composed)view else null
+            // The recording is made and cannot be made again: a name the system refuses must not lose it.
+            pending=runCatching{create(named(kept))}.getOrNull() ?: create(named(null,"")) ?: error("Capture save failed")
             val saved=resolver.openFileDescriptor(pending,"rw")!!.use {fd->
-                val composed=job.timeline.composed
-                job.copyLimit=if(composed)20 else 99
-                job.copying=true
-                if(composed) {
+                val target="/proc/self/fd/${fd.fd}"
+                fun copy(path: String,kept: JSONObject,eye: IntArray?,limit: Int): JSONObject {
+                    job.copyLimit=limit;job.copying=true
+                    try {return JSONObject(LiveCaptureNative.export(nativeId,path,kept.toString(),eye))}finally {job.copying=false}
+                }
+                fun encode(): JSONObject {
                     val local=File(prefix.path+".source.mkv")
-                    val original=JSONObject(LiveCaptureNative.export(nativeId,local.path,mode.toString()))
-                    job.copying=false
+                    val original=copy(local.path,mode,null,20)
                     job.task.checkActive()
                     check(original.optString("state")=="saved"){original.optString("error","Capture save failed")}
                     advance(job,20)
-                    PipClipEncoder.encode(local,File(prefix.path+".pip.mp4"),"/proc/self/fd/${fd.fd}",
+                    return PipClipEncoder.encode(local,File(prefix.path+".pip.mp4"),target,
                         original.getLong("start_us"),mode,job.timeline,original.getLong("end_us")-original.getLong("start_us"),
-                        java.util.function.BooleanSupplier{closed||job.task.cancelled}) {percent->advance(job,20+percent.coerceIn(0,100)*79/100)}
+                        java.util.function.BooleanSupplier{closed||job.task.cancelled},view) {percent->advance(job,20+percent.coerceIn(0,100)*79/100)}
                         .put("start_us",original.getLong("start_us")).put("end_us",original.getLong("end_us"))
                         .put("capture_metrics",original.optJSONObject("capture_metrics"))
-                } else JSONObject(LiveCaptureNative.export(nativeId,"/proc/self/fd/${fd.fd}",mode.toString())).also {job.copying=false}
+                }
+                if(job.timeline.composed)encode()
+                else CaptureView.save(view,mode,{kept,eye->copy(target,kept,eye,99)},::encode){closed||job.task.cancelled}
             }
             job.task.checkActive()
             check(!closed){"Clip export cancelled"}
@@ -156,8 +165,13 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
             advance(job,99)
             val destination=checkNotNull(pending)
             job.task.commit {
+                // Both eyes after all: under the name that says so.
+                if(kept!=null&&saved.optBoolean("both_eyes"))runCatching{
+                    resolver.update(destination,ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,named(null))},null,null)
+                }
                 check(resolver.update(destination,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)==1){"Capture save failed"}
-                terminal=saved.put("uri",destination.toString()).put("directory",directory).put("name",name).put("audio_capture","live").put("progress",100)
+                terminal=saved.put("uri",destination.toString()).put("directory",directory)
+                    .put("name",CaptureName.published(resolver,destination).orEmpty()).put("audio_capture","live").put("progress",100)
                 pending=null
             }
         }catch(failure: Throwable){

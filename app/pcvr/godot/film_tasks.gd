@@ -3,6 +3,7 @@ extends "res://scripts/subtitle_tasks.gd"
 const Worker := preload("res://pcvr/inference.gd")
 const Sources := preload("res://pcvr/sources.gd")
 const OpenFailure := preload("res://pcvr/open_failure.gd")
+const Log := preload("res://scripts/diagnostic_log.gd")
 const INDEX := "user://pcvr-film-jobs.json"
 const MAX_CUES := 40000
 var worker := Worker.new()
@@ -69,8 +70,34 @@ func _path(uri: String) -> String:
 		if not uri.begins_with("file://") or not Privacy.is_local(uri): return ""
 		path = video._local_path(uri).replace("\\","/")
 		if path.length()<4 or path.substr(1,2)!=":/" or path.substr(2).contains(":") or path.contains("/../"): return ""
-	if path.get_extension().to_lower() not in preload("res://scripts/environments/cinema_desktop_files.gd").VIDEO_EXTENSIONS: return ""
+	if path.get_extension().to_lower() not in FILM_TYPES: return ""
 	return path
+
+## What a film is known by while it is read. A folder mounted as a drive, such as CloudDrive2's, has no file numbers:
+## its films go by date and size. Such a stamp opens a film for reading and lets add_subtitle() put a new file beside
+## it. Everything that deletes, renames, moves or replaces refuses it.
+const MOUNTED := "000000000000000000000000"
+func _stamp_of(path: String) -> String:
+	if not storage: storage = ClassDB.instantiate("PcvrStorage")
+	return storage.file_stamp(path) if path.begins_with("//") else str(storage.read_identity(path).get("stamp",""))
+
+## Never a name, a path or an address. What follows the last dot may be part of a name.
+const FILM_TYPES := preload("res://scripts/environments/cinema_desktop_files.gd").VIDEO_EXTENSIONS
+func _log(event: String, reason: String, uri: String, details := {}) -> void:
+	var type := uri.get_extension().to_lower()
+	Log.record(event,{"reason":reason,"source_type":uri.get_slice("://",0) if uri.contains("://") else "","file_type":type if type in FILM_TYPES else "other"}.merged(details))
+
+func _log_refused(reason: String, uri: String, live: bool) -> void:
+	var details := {"while_playing":live}
+	if reason=="source_unavailable" and not _remote(uri):
+		var path := _path(uri)
+		# A share that does not answer would hold the picture up.
+		var told: Dictionary = {"why":"place"} if path.is_empty() else {"why":"share"} if path.begins_with("//") else storage.read_identity(path)
+		details.merge({"why":str(told.get("why","mounted" if told.get("mounted",false) else "")),"code":int(told.get("code",0))})
+	_log("pcvr_film_refused",reason,uri,details)
+
+func _log_save(job: Dictionary, reason: String, code := 0) -> void:
+	_log("pcvr_film_not_saved",reason,job.uri,{"mounted":job.stamp.begins_with(MOUNTED),"code":code})
 
 func load_settings(config: ConfigFile) -> void:
 	super.load_settings(config)
@@ -221,9 +248,8 @@ func _find(id: String) -> Dictionary:
 func _same(job: Dictionary) -> bool:
 	# Asked before the job began, and again by the reader, which keeps the file from being written to.
 	if _remote(job.uri) or job.id==active_id and job.uri.begins_with("smb://"): return true
-	if not storage: storage = ClassDB.instantiate("PcvrStorage")
 	var path := _path(job.uri)
-	return not path.is_empty() and not job.stamp.is_empty() and storage.file_stamp(path)==job.stamp
+	return not path.is_empty() and not job.stamp.is_empty() and _stamp_of(path)==job.stamp
 
 ## Why it cannot be added, or nothing.
 func _enqueue(value: Dictionary) -> String:
@@ -237,7 +263,7 @@ func _enqueue(value: Dictionary) -> String:
 	# A file of a share was looked at when its folder was listed. One that is playing answers at once.
 	var stamp: String = str(video.sources.share_stamps.get(uri,"")) if uri.begins_with("smb://") else ""
 	if remote: stamp = "net"
-	elif stamp.is_empty() and (live or not uri.begins_with("smb://")): stamp = storage.file_stamp(path)
+	elif stamp.is_empty() and (live or not uri.begins_with("smb://")): stamp = _stamp_of(path)
 	if stamp.is_empty(): return "source_unavailable"
 	var track := maxi(0,int(video.media.playback.details.get("audio_track_id",0))) if live else 0
 	if track>=preload("res://pcvr/sidecars.gd").SOUND: track = 0 # a file beside the film: listen to the film's own
@@ -266,6 +292,9 @@ func _release() -> void:
 	pending_batch = {}
 
 func _finish(reason := "") -> void:
+	if not reason.is_empty():
+		_log("pcvr_film_stopped",reason,current.uri,{"stage":current.state,"progress":int(current.get("progress",0)),
+			"mounted":current.stamp.begins_with(MOUNTED),"model":_model(current)})
 	current.state = "complete" if reason.is_empty() else "error"
 	current.reason = reason
 	if reason.is_empty(): current.progress = 100
@@ -285,6 +314,7 @@ func command(value: Dictionary) -> bool:
 			if not refused.is_empty():
 				notice = I18n.t("Unable to add subtitle task")
 				report.add_error = refused
+				_log_refused(refused,str(video.local_uri if op=="enqueue" else value.get("uri","")),op=="enqueue")
 				return false
 			report.erase("add_error")
 		# Each film is paused by itself, so that its card says so and one added later still runs.
@@ -322,7 +352,10 @@ func command(value: Dictionary) -> bool:
 				"save":
 					if job.state!="complete": return false
 					job.saved = ""
-					job.save_error = _export(job)
+					job.save_error = ""
+					var refused := _export(job)
+					if refused!=job.save_error: _log_save(job,refused) # else _saved_files() has
+					job.save_error = refused
 				"attach":
 					if job.state!="complete": return false
 					attaching = job.id
@@ -395,8 +428,7 @@ func _listen(refused: Variant, job: Dictionary, asked: int) -> void:
 		body = _address.body
 		kind = 4
 	elif _address: # a media server on this PC's own files
-		if not storage: storage = ClassDB.instantiate("PcvrStorage")
-		body = (str(storage.file_stamp(_address.file))+_address.file).to_utf8_buffer()
+		body = (_stamp_of(_address.file)+_address.file).to_utf8_buffer()
 	if not worker.send(_model(job),body,(int(job.track)<<8)|kind,0): _finish("source_unavailable")
 
 func _receive(data: PackedByteArray) -> bool:
@@ -540,14 +572,15 @@ func _attach() -> void:
 	if rows.is_empty(): return
 	video._accept_caption({"path":ProjectSettings.globalize_path("user://pcvr-"+job.id+".srt"),"rows":rows},false)
 
-## What to say about saving at once. A shared folder answers later, through _saved_files().
+## What to say about saving at once. A shared folder or a mounted drive answers later, through _saved_files().
 func _export(job: Dictionary) -> String:
 	var drive: bool = job.uri.begins_with("cloud://")
 	if _remote(job.uri) and not drive: return "export_source"
 	if not is_instance_valid(video.sources) or not video.sources._editing: return "export_disabled"
 	var shared: bool = job.uri.begins_with("smb://")
 	if job.get("saving",false): return ""
-	if not shared and not drive and not _same(job): return "export_changed"
+	var mounted: bool = job.stamp.begins_with(MOUNTED) # looks for the film itself, off this thread
+	if not shared and not drive and not mounted and not _same(job): return "export_changed"
 	var rows := _load_cues(job)
 	if rows.is_empty(): return "export_source"
 	var texts := []
@@ -562,6 +595,10 @@ func _export(job: Dictionary) -> String:
 		_to_drive(job,texts,known,PackedStringArray())
 		return job.get("save_error","")
 	var path := _path(job.uri)
+	if mounted:
+		job.saving = true
+		_errand(_add_files.bind(path,job.stamp,texts,known),_saved_files.bind(job))
+		return ""
 	if not shared:
 		_saved_files(_write_files(path,job.stamp,job.target,texts,known),job)
 		return job.save_error
@@ -606,7 +643,34 @@ func _saved_files(done: Variant, job: Dictionary) -> void:
 	job.save_error = str(done.get("error",""))
 	if done.has("exports"): job.exports = done.exports
 	if job.save_error.is_empty(): job.saved = ", ".join(done.names)
+	else: _log_save(job,job.save_error,int(done.get("code",0)))
 	_save_jobs()
+
+## On a worker, for a film of a mounted drive. As on a drive that is signed in to, no file is ever replaced: new text
+## whose name is taken gets one with the time in it.
+static func _add_files(path: String, stamp: String, texts: Array, exports: Dictionary) -> Dictionary:
+	var names := PackedStringArray()
+	var files: Object = ClassDB.instantiate("PcvrStorage")
+	var stem := path.get_file().get_basename()
+	var there := func(name: String, data: PackedByteArray) -> bool:
+		var file := path.get_base_dir().path_join(name)
+		return FileAccess.file_exists(file) and FileAccess.get_size(file)==data.size() and FileAccess.get_sha256(file)==data_sha(data)
+	for row in texts:
+		var lang: String = row[0]
+		var data: PackedByteArray = row[1]
+		var before: Variant = exports.get(lang)
+		var name: String = stem+"."+lang+".srt"
+		if before is Dictionary and before.get("sha","")==data_sha(data) and there.call(str(before.get("name","")),data): name = before.name
+		elif not there.call(name,data):
+			var done: Dictionary = files.add_subtitle(path,stamp,lang,data)
+			if done.error=="export_exists":
+				var time := Time.get_datetime_string_from_system().replace("-","").replace(":","").replace("T","-")
+				name = stem+"."+time+"."+lang+".srt"
+				done = files.add_subtitle(path,stamp,time+"."+lang,data)
+			if done.error!="": return {"error":done.error,"code":done.code,"exports":exports}
+		exports[lang] = {"name":name,"sha":data_sha(data)}
+		names.append(name)
+	return {"names":names,"exports":exports}
 
 ## May run on a worker. Touches nothing but the files beside [path].
 static func _write_files(path: String, stamp: String, target_language: String, texts: Array, exports: Dictionary) -> Dictionary:

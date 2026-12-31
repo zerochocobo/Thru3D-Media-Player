@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 /** libmpv drawing into the system window's own surface (native/mpv/window_player.cpp). */
 internal object WindowPlayerNative {
     init { System.loadLibrary("quest_mpv") }
-    @JvmStatic external fun open(context: Context): Long
+    @JvmStatic external fun open(context: Context, around: Boolean, ears: Int): Long
     @JvmStatic external fun load(handle: Long, path: ByteArray, start: Double, audio: Int, route: Int, spec: ByteArray, bothEyes: Boolean, cacheMiB: Int): Boolean
     @JvmStatic external fun prepared(handle: Long): Boolean
     @JvmStatic external fun surface(handle: Long, surface: Surface?): Boolean
@@ -34,7 +34,7 @@ internal object WindowPlayerNative {
 }
 
 /** One film. Every native call runs on its own thread; [onStatus] and [onCaption] arrive on the main thread. */
-internal class WindowPlayer(private val context: Context, private val start: Double, private val audio: Int,
+internal class WindowPlayer(private val context: Context, private val start: Double, private val audio: Int, private val sound: WindowSound,
                             private val pairing: WindowPairing, private val files: WindowSubtitleFiles, private val onStatus: (JSONObject) -> Unit, private val onCaption: (WindowCaption) -> Unit) {
     private val thread = HandlerThread("WindowPlayer").apply { start() }
     private val worker = Handler(thread.looper)
@@ -161,7 +161,7 @@ internal class WindowPlayer(private val context: Context, private val start: Dou
             return
         }
         if (handle == 0L && !closed) {
-            handle = WindowPlayerNative.open(context)
+            handle = WindowPlayerNative.open(context, sound.around, sound.ears)
             if (handle != 0L && packed != WindowLayout.FLAT) WindowPlayerNative.oneEye(handle, packed.ordinal)
         }
         attached = handle != 0L && surface.isValid && WindowPlayerNative.surface(handle, surface)

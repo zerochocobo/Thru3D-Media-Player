@@ -236,4 +236,108 @@ class InterleaveReadCacheTest {
             } finally {release.countDown();network.join(2000);pool.shutdownNow()}
         }
     }
+    /** A drive that takes [answerMs] to answer every new connection, [gapMs] between two blocks of a body, and [blockMs] for each. */
+    private class SlowOrigin(private val answerMs: Long, private val gapMs: Long = 0, private val gapEvery: Int = 8, private val blockMs: Long = 0) : StreamSource {
+        override val size = 8L * 1024 * 1024 * 1024
+        val opens = AtomicInteger(); val cut = AtomicInteger()
+        override fun open(): StreamSource.Reader = object : StreamSource.Reader, OriginProgress {
+            @Volatile override var awaitingResponse = false
+            @Volatile private var closed = false
+            private var next = -1L; private var blocks = 0
+            init { opens.incrementAndGet() }
+            private fun pass(ms: Long) {
+                val until = System.nanoTime() + ms * 1_000_000
+                while (System.nanoTime() < until) { if (closed) { cut.incrementAndGet(); throw IOException("closed") }; Thread.sleep(2) }
+            }
+            override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
+                if (next != offset) { awaitingResponse = true; try { pass(answerMs) } finally { awaitingResponse = false } }
+                else if (gapMs > 0 && ++blocks % gapEvery == 0) pass(gapMs)
+                if (blockMs > 0) pass(blockMs)
+                for (i in 0 until length) buffer[i] = ((offset + i) % 251).toByte()
+                next = offset + length; return length
+            }
+            override fun close() { closed = true }
+        }
+        override fun close() {}
+    }
+    /** As the cloud source shares a film between playback and live captions. Milliseconds until every reader has its bytes. */
+    private fun share(origin: SlowOrigin, places: List<Long>, count: Int = 200_000, limitSeconds: Long = 15): Long {
+        InterleaveReadCache(origin, 8 * 1024 * 1024, maxForwardGapBytes = 4 * 1024 * 1024, upstreams = 2,
+            readAheadBytes = 2 * 1024 * 1024, windowCount = 4, readAheadBudgetMs = 500).use { cache ->
+            val pool = Executors.newCachedThreadPool()
+            val began = System.nanoTime()
+            try {
+                // The first place connects first. On a busy computer the threads can start the other way
+                // round, and a reader behind the first connection rightly gets one of its own.
+                places.map { place -> pool.submit { cache.open().use { verify(it, place, count) } }.also {
+                    while (origin.opens.get() == 0 && !it.isDone) Thread.sleep(1)
+                } }.forEach { it.get(limitSeconds, TimeUnit.SECONDS) }
+            } finally { cache.close(); pool.shutdownNow() }
+            return (System.nanoTime() - began) / 1_000_000
+        }
+    }
+    /** playback and captions wanted the same place, the drive needed two seconds to answer, and each
+     * ended the other's connection after 750 ms, some eighty times, until the drive refused and the film stopped. */
+    @Test fun twoReadersOfOnePlaceDoNotEndEachOthersConnectionOnASlowLine() {
+        val origin = SlowOrigin(1600)
+        val ms = share(origin, listOf(199_600_000L, 199_620_000L), limitSeconds = 8)
+        println("same place: $ms ms, ${origin.opens.get()} connections, ${origin.cut.get()} cut")
+        assertEquals(1, origin.opens.get()); assertEquals(0, origin.cut.get())
+    }
+    @Test fun moreReadersThanConnectionsAllArriveOnASlowLine() {
+        val origin = SlowOrigin(1600)
+        val ms = share(origin, listOf(20_000_000L, 200_000_000L, 400_000_000L), limitSeconds = 14)
+        println("three places: $ms ms, ${origin.opens.get()} connections, ${origin.cut.get()} cut")
+        assertTrue("${origin.opens.get()} connections", origin.opens.get() <= 6)
+    }
+    /** An answered connection was ended at once for the time its answer had taken, and reading ahead opened another: 24 for three places. */
+    @Test fun aSlowAnswerIsNotTakenForASilentBody() {
+        val origin = SlowOrigin(1600, blockMs = 20)
+        val ms = share(origin, listOf(20_000_000L, 200_000_000L, 400_000_000L), limitSeconds = 14)
+        println("three places, slow blocks: $ms ms, ${origin.opens.get()} connections, ${origin.cut.get()} cut")
+        assertTrue("${origin.opens.get()} connections", origin.opens.get() <= 6)
+    }
+    @Test fun aQuickLineStillEndsAConnectionThatHangs() {
+        // The first two never answer; the third reader gets the connection of one of them.
+        val origin = object : StreamSource {
+            override val size = 8L * 1024 * 1024 * 1024
+            val opened = AtomicInteger()
+            override fun open(): StreamSource.Reader = object : StreamSource.Reader, OriginProgress {
+                private val hangs = opened.incrementAndGet() <= 2
+                @Volatile override var awaitingResponse = true
+                private val ended = CountDownLatch(1)
+                override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
+                    if (hangs) { ended.await(20, TimeUnit.SECONDS); throw IOException("closed") }
+                    for (i in 0 until length) buffer[i] = ((offset + i) % 251).toByte()
+                    return length
+                }
+                override fun close() = ended.countDown()
+            }
+            override fun close() {}
+        }
+        InterleaveReadCache(origin, 8 * 1024 * 1024, upstreams = 2, windowCount = 4).use { cache ->
+            val pool = Executors.newCachedThreadPool()
+            try {
+                for (place in listOf(0L, 100_000_000L)) pool.submit { runCatching { cache.open().use { verify(it, place, 1000) } } }
+                Thread.sleep(100)
+                val began = System.nanoTime()
+                pool.submit { cache.open().use { verify(it, 300_000_000L, 1000) } }.get(5, TimeUnit.SECONDS)
+                val ms = (System.nanoTime() - began) / 1_000_000
+                println("hanging connection given up after $ms ms")
+                assertTrue("$ms ms", ms < 1500)
+            } finally { cache.close(); pool.shutdownNow() }
+        }
+    }
+    /** What a viewer waits for after a jump must not get longer: only measured, on lines from good to bad. */
+    @Test fun sharedReadsOnOrdinaryLines() {
+        for ((name, make) in listOf("answers in 100 ms" to { SlowOrigin(100) }, "answers in 450 ms" to { SlowOrigin(450) },
+            "answers in 200 ms, pauses of 400 ms" to { SlowOrigin(200, 400) })) for ((what, places) in listOf(
+                "one place" to listOf(199_600_000L, 199_620_000L), "two places" to listOf(20_000_000L, 200_000_000L),
+                "three places" to listOf(20_000_000L, 200_000_000L, 400_000_000L))) {
+            val origin = make()
+            val ms = runCatching { share(origin, places, 1_000_000, 8) }.getOrDefault(-1)
+            println("line $name, $what: $ms ms, ${origin.opens.get()} connections, ${origin.cut.get()} cut")
+            assertTrue(name, ms >= 0)
+        }
+    }
 }

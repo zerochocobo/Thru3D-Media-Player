@@ -80,7 +80,7 @@ class QuestPlayerExport extends EditorExportPlugin:
             android:authorities="{package}.window" android:exported="false" />
         <activity android:name="org.vrpassthroughplayer.plugin.QuestPanelActivity"
             android:exported="false" android:process=":panel" android:taskAffinity="{package}.panel"
-            android:resizeableActivity="true" android:screenOrientation="landscape"
+            android:resizeableActivity="true" android:screenOrientation="landscape" android:autoRemoveFromRecents="true"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 {details}        </activity>

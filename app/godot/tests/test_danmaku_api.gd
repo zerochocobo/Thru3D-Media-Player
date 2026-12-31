@@ -353,7 +353,11 @@ func troubles() -> void:
 func privacy() -> void:
 	api.forget(false)
 	film("庆余年.S02E03.mkv", "cloud://hidden115-1/")
-	check(api.discreet, "A hidden file is not named by itself")
+	check(api.discreet and not api.excerpt, "A hidden file is not named by itself")
+	film("庆余年.S02E03_00-12-34.567--00-13-00.000_left_2.mkv", "file:///test/")
+	check(api.excerpt and not api.discreet, "A recording of an episode does not take that episode's comments by itself")
+	film("庆余年.S02E03.mkv", "cloud://hidden115-1/")
+	check(api.discreet and not api.excerpt, "and the next film is judged anew")
 	api.choose({"id": 40001, "show": "庆余年(2019)【电视剧】from tencent", "name": "庆余年", "from": "tencent", "year": 2019, "episode": 1, "title": ""})
 	await settle()
 	api.set_offset(3)

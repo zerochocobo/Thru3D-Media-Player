@@ -470,6 +470,8 @@ static func detail_layers(values: PackedFloat32Array, parts: Dictionary) -> Pack
 		var view := Rect2(values[start + 9], values[start + 10], values[start + 11], values[start + 12])
 		var turn := Basis(Quaternion(values[start + 5], values[start + 6], values[start + 7], values[start + 8]))
 		var across := values[start + 14]; var upper := values[start + 15]; var height := upper - values[start + 16]
+		# Read from its last row up, a flipped picture has its last parts on top.
+		var reversed := values[start + 17] == 0.0
 		for row in int(parts.down):
 			for column in int(parts.across):
 				var cell := Rect2(Vector2(column, row) * part, part)
@@ -480,13 +482,15 @@ static func detail_layers(values: PackedFloat32Array, parts: Dictionary) -> Pack
 				# The window of the eye's picture this part holds, as fractions from its top left.
 				var from := (seen.position - view.position) / view.size
 				var to := (seen.end - view.position) / view.size
+				var top := 1.0 - to.y if reversed else from.y
+				var bottom := 1.0 - from.y if reversed else to.y
 				var layer := values.slice(start, start + STRIDE)
 				var quat := (turn * Basis(Vector3.UP, -((from.x + to.x) * 0.5 - 0.5) * across)).get_rotation_quaternion()
 				layer[5] = quat.x; layer[6] = quat.y; layer[7] = quat.z; layer[8] = quat.w
 				layer[9] = seen.position.x - cell.position.x; layer[10] = seen.position.y - cell.position.y
 				layer[11] = seen.size.x; layer[12] = seen.size.y
 				layer[14] = across * (to.x - from.x)
-				layer[15] = upper - from.y * height; layer[16] = upper - to.y * height
+				layer[15] = upper - top * height; layer[16] = upper - bottom * height
 				layer[26] = DETAIL_SLOT + row * int(parts.across) + column
 				result.append_array(layer)
 	return result
@@ -592,6 +596,9 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 	if not surface.cylinder_layer_compatible(): return PackedFloat32Array()
 	var mirror: Vector2i = surface.active_mirror() if surface.has_method("active_mirror") else Vector2i.ZERO
 	if mirror != Vector2i.ZERO and not _flip: return PackedFloat32Array()
+	# A partial panorama flipped lies on the other side of straight ahead, or of the horizon.
+	if mirror.x != 0: pano.x = 1.0 - pano.x - pano.z
+	if mirror.y != 0: pano.y = 1.0 - pano.y - pano.w
 	var encoded_mirror := mirror
 	var sbs: bool = surface.stereo_sbs if stereo < 0 else stereo == 1
 	var top_bottom: bool = surface.top_bottom and stereo < 0
@@ -700,8 +707,9 @@ func layer_values(surface: Node3D, origin: Node3D, source_kind: int = SURFACE, i
 			eye_pose.basis *= Basis(Vector3.BACK, PI)
 		if encoded_mirror.y != 0:
 			rect.position.y = eye_bounds.position.y + eye_bounds.end.y - rect.end.y
+		# Only which end of the rectangle is up changes. The rectangle itself counts rows as they are stored, whatever
+		# the flag says: turned over as well, an over-under pair gave each eye the other's half (Quest 3, 2026-12-31).
 		var invert_origin := encoded_mirror.x != encoded_mirror.y
-		if invert_origin: rect.position.y = image.y - rect.end.y
 		var eye_shape: PackedFloat32Array = aligned.shape
 		if type == 2 and encoded_mirror.x != 0:
 			# The half-turn also exchanges the poles. Keep the vertically aligned

@@ -76,6 +76,8 @@ class MediaServerPlaybackLiveTest {
                     val raw = String(http.bytes(account.endpoint("Sessions?DeviceId=${account.id}"), 1024 * 1024), Charsets.UTF_8)
                     return org.json.JSONArray(raw).objects().first { it.optString("DeviceId") == account.id }
                 }
+                // Below 5 % of the film a server keeps no place to resume from.
+                val watchedMs = maxOf(120000L, sample!!.getLong("RunTimeTicks") / 10000 / 10)
                 var state = MediaServerPlaybackState(0, false, true)
                 restoreSample = true
                 reporter.observe("1", account, context, state); reporter.awaitIdle()
@@ -88,12 +90,12 @@ class MediaServerPlaybackLiveTest {
                 assertTrue(current().getJSONObject("PlayState").getBoolean("IsPaused"))
                 state = state.copy(paused = false); reporter.observe("1", account, context, state); reporter.awaitIdle()
                 assertFalse(current().getJSONObject("PlayState").getBoolean("IsPaused"))
-                state = state.copy(positionMs = 120000, seek = 1)
+                state = state.copy(positionMs = watchedMs, seek = 1)
                 reporter.observe("1", account, context, state); reporter.awaitIdle()
-                assertEquals(1200000000L, current().getJSONObject("PlayState").getLong("PositionTicks"))
+                assertEquals(watchedMs * 10000, current().getJSONObject("PlayState").getLong("PositionTicks"))
                 reporter.stop("1"); reporter.awaitIdle()
                 assertFalse(current().has("NowPlayingItem"))
-                assertEquals(1200000000L, userData(id).getLong("PlaybackPositionTicks"))
+                assertEquals(watchedMs * 10000, userData(id).getLong("PlaybackPositionTicks"))
                 if (provider == "emby") {
                     fun containsSample(path: String) = get(path).getJSONArray("Items").objects().any { it.getString("Id") == id }
                     val root = "Users/${account.userId}/Items/Resume?Limit=100"

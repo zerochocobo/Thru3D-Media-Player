@@ -137,6 +137,88 @@ func _reply(phase: String, extra := {}) -> void:
 	host.status.merge(extra)
 	pc._poll(Time.get_ticks_msec())
 
+# Every console says whether it is on, resting or away, and keeps saying so on the page it opens.
+func _check_ps5_power() -> void:
+	var hosts := []
+	for power in ["on","resting","silent",""]:
+		var host_card: Dictionary = HOST.duplicate()
+		host_card.merge({"ip":"192.168.231.%d" % (231+hosts.size()),"paired":power!="silent"},true)
+		if power: host_card.power = power
+		hosts.append(host_card)
+	_reply("list",{"hosts":hosts})
+	for language in PC.I18n.ids():
+		PC.I18n.use(language)
+		menu.refresh()
+		var words: Array = PC.Setup.PS_POWER.values().map(func(word): return "●  "+PC.I18n.t(word))
+		for i in 4:
+			var labels: Array = _button(BASE+100+i).node.get_children().filter(func(n): return n is Label3D and n.text)
+			_check(labels.filter(func(n): return n.text in words).size()==(1 if i<3 else 0) and (i==3 or labels.any(func(n): return n.text==words[i])),"State of console %d in %s" % [i,language])
+			for one in labels:
+				for other in labels:
+					if one==other or absf(one.position.y-other.position.y)>.035 or one.position.x>=other.position.x: continue
+					_check(one.position.x+one.get_aabb().end.x<other.position.x-.008,"%s: '%s' runs into '%s'" % [language,one.text,other.text])
+		if language in ["de","ja"]: await _shot("ps5-power-"+language)
+	PC.I18n.use("zh")
+	menu.refresh()
+	await _shot("ps5-power")
+	_press(BASE+101)
+	_check(pc.state=="confirm","Open the resting console")
+	await _shot("ps5-power-resting")
+	hosts[1].power = "on"
+	_reply("list",{"hosts":hosts})
+	var on: String = "●  "+PC.I18n.t("Powered on")
+	_check(pc.state=="confirm" and menu.find_children("*","Label3D",true,false).any(func(n): return n.text==on and not n.is_queued_for_deletion()),"It came on while its page is open")
+	_press(BASE+428)
+	hosts[1].power = "silent"
+	_reply("list",{"hosts":hosts})
+	_check(pc.state=="pin","A login code is typed without interruption")
+	_press(BASE+429)
+	_press(Menu.BACK)
+	_check(host.op=="ps5_scan","Back to the consoles")
+
+# A PS5 in rest mode is woken first. Retry connects again: it never asks a paired console for a code.
+func _check_ps5_wake() -> void:
+	host.stored_psn = "aB+/cD1234g="
+	pc._ps_open_form(HOST.ip)
+	_press(BASE+407)
+	_check(host.op=="ps5_start" and pc.state=="checking" and not pc.waking,"Connect")
+	_check(_button(BASE+441).is_empty(),"No cancel button while only connecting")
+	_reply("waking")
+	_check(pc.waking and pc.state=="checking" and host.op=="ps5_start","Show that the PS5 is waking")
+	var row: Node = _button(BASE+441).node
+	_reply("waking")
+	_check(is_instance_valid(row) and _button(BASE+441).node==row,"Drawn once, not on every poll")
+	await _shot("ps5-waking")
+	_press(BASE+441)
+	_check(host.op=="stop" and pc._closing=="scan" and not pc.waking,"Cancel waking")
+	_reply("waking")
+	_check(not pc.waking,"A late answer does not bring the page back")
+	_reply("idle")
+	_check(host.op=="ps5_scan" and pc.screen.desktop==null,"Back to the consoles")
+	_reply("list",{"hosts":[HOST]})
+	_press(BASE+100)
+	_press(BASE+407)
+	_reply("waking")
+	_reply("error",{"error":"asleep"})
+	_check(pc.state=="error" and pc.failure=="asleep" and not pc.waking and pc.screen.desktop==null,"It did not wake")
+	await _shot("ps5-asleep")
+	_press(BASE+415)
+	_check(host.op=="ps5_start" and host.args.ip==HOST.ip and pc.state=="checking","Retry connects again")
+	_reply("error",{"error":"stream"})
+	_check(pc.failure=="stream","Refused")
+	_press(BASE+415)
+	_check(host.op=="ps5_start" and pc.state=="checking","Retry after a refusal connects too")
+	# Nothing answered the search and no picture came: the console is off or may not wake by network.
+	for silent in [true,false]:
+		if not silent: _press(BASE+415)
+		_reply("playing",{"name":"PS5","running":1,"silent":silent,"stats":[0,0,0,-428,0]})
+		pc._poll(Time.get_ticks_msec())
+		_check(host.op=="stop","Release the refused stream")
+		_reply("idle")
+		_check(pc.state=="error" and pc.failure==("asleep" if silent else "stream"),"Tell a silent PS5 from a refusal")
+	pc._panel("confirm")
+	host.stored_psn = ""
+
 # Android keeps answering "idle" with the same epoch after a stream has ended. The page shown for
 # it must stay as it is: a redraw closes the exit popup under the status pill (user, 2026-12-29).
 func _check_ended_stream(stats: Array, message: String) -> void:
@@ -213,6 +295,7 @@ func _run() -> void:
 	await _shot("ps5-toolbox")
 	_press(Menu.ToolCards.BASE+1)
 	_check(host.op == "ps5_scan","PS5 follows PC")
+	await _check_ps5_power()
 	_reply("list",{"hosts":[HOST]})
 	_press(BASE+403)
 	_check(pc.state == "manual","PS5 link device")
@@ -315,15 +398,15 @@ func _run() -> void:
 	_check(host.op=="ps5_start" and not host.args.hevc and host.args.login=="1234" and pc.ps_login.is_empty() and host.args.profile==1 and host.args.ip==HOST.ip,"PS5 launch")
 	_reply("error",{"error":"stream"})
 	_press(BASE+415)
-	_reply("list",{"hosts":[HOST]})
-	_press(BASE+100)
+	_check(pc.state=="confirm","A login code is asked for again before retrying")
+	await _check_ps5_wake()
 	_press(BASE+408)
 	await _shot("ps5-remove")
 	_press(BASE+432)
-	_check(pc.state=="confirm" and host.op=="ps5_scan","Cancel keeps the selected PS5")
+	_check(pc.state=="confirm" and host.op!="ps5_forget","Cancel keeps the selected PS5")
 	_press(BASE+408)
 	_press(Menu.BACK)
-	_check(pc.state=="confirm" and host.op=="ps5_scan","Back keeps pairing")
+	_check(pc.state=="confirm" and host.op!="ps5_forget","Back keeps pairing")
 	_press(BASE+408)
 	_press(BASE+409)
 	_check(host.op=="ps5_forget","Forget PS5")

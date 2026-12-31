@@ -123,8 +123,65 @@ func own_mask() -> void:
 	check(not video._fisheye_layer_config(), "Only a full side by side frame carries the mask")
 	video.free()
 
+class QualityHost extends Host:
+	var remapped: Array = []
+	var enhanced := 0
+	func create_layer_image(_slot: int, _width: int, _height: int, _count: int, _keep: bool) -> bool: return true
+	func acquire_layer_image(_slot: int) -> int: return 1
+	func release_layer_image(_slot: int, _keep: bool) -> bool: return true
+	func remap_layer_fisheye(_slot: int, _texture: int, _external: bool, params: PackedFloat32Array) -> bool:
+		remapped.append(params); return true
+	func enhance_layer_fisheye(_slot: int, _texture: int, _external: bool, _params: PackedFloat32Array, _look: PackedFloat32Array) -> bool:
+		enhanced += 1; return true
+	func set_layer_picture_quality(_on: bool) -> void: pass
+	func enhance_layer_texture() -> void: pass
+
+## Picture quality mode saved as on for a film with its own mask: the mask still goes on the picture layer,
+## at the same density, without the mode or the gamma and saturation only the mode can carry there.
+func own_mask_with_quality() -> void:
+	for geometry in [VR180, FISHEYE]:
+		var shape := "shape %d" % geometry
+		var host := QualityHost.new()
+		var video := film(host, geometry)
+		video.video_layer.picture_quality = true
+		video.fisheye_density = 20.0
+		video.media.format = {"width": 8192, "height": 4096, "unapplied_rotation_degrees": 0, "pixel_aspect": 1.0}; video.media.last_pair = {"pts_us": 1}
+		video._binding.ticket = {"width": 8192, "height": 4096, "slot_token": 1, "session_id": 0}
+		var xr_origin := XROrigin3D.new(); root.add_child(xr_origin)
+		video.color_grade.adjust("saturation", 1.4)
+		video.picture_quality = true
+		if geometry == FISHEYE:
+			video._sync_picture_lock()
+			check(video._fisheye_quality() and video.picture_quality_available() and not video.color_grade.curves_locked, "Without a mask the mode and its colours stay, " + shape)
+			video._show_fisheye_picture(xr_origin, [])
+			check(host.enhanced == 1 and host.remapped.is_empty(), "And the mode draws the picture, " + shape)
+		video.packed_file = true; video.packed_alpha = true
+		check(video._packed_mask_shown(), "The film's own mask is in use, " + shape)
+		for quality in [true, false]:
+			video.picture_quality = quality
+			video._sync_picture_lock()
+			var saved := "mode %s, %s" % ["on" if quality else "off", shape]
+			check(video._fisheye_layer_config() and video.layer_capable(), "The own mask takes the picture layer, " + saved)
+			check(video.color_grade.curves_locked and is_equal_approx(video.color_grade.values(true).saturation, 1.4), "Saturation waits and is kept, " + saved)
+			check(video._lens_density() == 16.0, "At passthrough's density, " + saved)
+			check(video.picture_quality_blocker() == "packed", "The menu can name the reason, " + saved)
+		video.picture_quality = true
+		var drawn := host.enhanced
+		video._show_fisheye_picture(xr_origin, [])
+		check(host.enhanced == drawn and host.remapped.size() == 1 and host.remapped[0].size() == 14 and host.remapped[0][9] == 1.0,
+			"The plain remap draws it with its cut-out, %s: %s" % [shape, host.remapped])
+		video.alpha_over_scenery = true; video._sync_picture_lock()
+		check(not video._fisheye_layer_config() and not video.color_grade.curves_locked, "Over a scene the eye buffers draw it, colours included, " + shape)
+		video.alpha_over_scenery = false; video._fisheye_failed = true; video._sync_picture_lock()
+		check(not video._fisheye_layer_config() and not video.color_grade.curves_locked, "And where the remap failed, " + shape)
+		video._fisheye_failed = false; video.packed_file = false; video.packed_alpha = false; video._sync_picture_lock()
+		check(video.picture_quality and not video.color_grade.curves_locked and is_equal_approx(video.color_grade.values().saturation, 1.4),
+			"The mask off, the film has its mode and colours again, " + shape)
+		xr_origin.free(); video.free()
+
 func run() -> void:
 	lens_with_alpha()
+	own_mask_with_quality()
 	early_request()
 	space_pro()
 	own_mask()

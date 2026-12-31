@@ -25,8 +25,9 @@ func hovered_slots() -> Array[int]:
 	var menu: Node3D = _menu.get_ref()
 	var result: Array[int] = []
 	if not menu or not menu.visible or not menu._pip_open: return result
+	var hovered: Array = menu.highlighted_targets()
 	for slot in active_slots(menu._state):
-		if menu._hover.values().has(SLOT + slot) or menu._hover.values().has(CLOSE + slot): result.append(slot)
+		if hovered.has(SLOT + slot) or hovered.has(CLOSE + slot): result.append(slot)
 	return result
 
 func update() -> void:

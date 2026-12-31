@@ -260,7 +260,7 @@ func app_checks() -> void:
 	app.photo.open_image(entries[0].uri,entries[0].title,entries); await settle(app.photo)
 	var menu: Node3D = app.photo_menu; menu.visible = true; menu.section = 0; menu.refresh()
 	tap(menu, Menu.PHOTO_LAYOUT)
-	check(button(menu, Menu.PHOTO_LAYOUT_BASE + 4).rect.position.x > button(menu, Menu.PHOTO_LAYOUT_BASE).rect.position.x and button(menu, Menu.PHOTO_LAYOUT_BASE + 4).rect.position.x < button(menu, Menu.PHOTO_LAYOUT_BASE + 1).rect.position.x, "Magazine follows Single image in the picker")
+	check(button(menu, Menu.PHOTO_LAYOUT_BASE + 4).rect.position.x > button(menu, Menu.PHOTO_LAYOUT_BASE).rect.position.x and button(menu, Menu.PHOTO_LAYOUT_BASE + 4).rect.position.y < button(menu, Menu.PHOTO_LAYOUT_BASE + 1).rect.position.y, "Magazine follows Single image in the picker")
 	tap(menu, Menu.PHOTO_LAYOUT_BASE + 4)
 	check(menu._magazine_order_open and app.photo.gallery.mode == 4, "Magazine switches layouts immediately and offers reading-order adjustment")
 	check(button(menu, Menu.PHOTO_MAGAZINE_ORDER).base_color == menu.SELECTED, "Default left-to-right preference is selected")

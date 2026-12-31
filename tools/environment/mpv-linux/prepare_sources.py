@@ -51,8 +51,9 @@ def apply_dovi_patch(ffmpeg):
 
 
 # Lift the audio layers in reverse order before checking earlier layers.
-# 0013 shares decoder_wrapper with 0001 and demux_lavf with 0011, 0018 shares ao_aaudio with 0004 and 0005.
-AUDIO_PATCHES = (('0013', 'audio-layout'), ('0014', 'stereo-peak'), ('0018', 'room-sound'))
+# 0013 shares decoder_wrapper with 0001 and demux_lavf with 0011, 0018 shares ao_aaudio with 0004 and 0005,
+# 0020 shares ad_lavc and quest_layout with 0013.
+AUDIO_PATCHES = (('0013', 'audio-layout'), ('0014', 'stereo-peak'), ('0018', 'room-sound'), ('0020', 'system-atmos'))
 
 
 def audio_patch(mpv, number, layer, *, reverse):
@@ -168,10 +169,13 @@ def main():
     from mediacodec_framerate_patch import unapply_framerate_patch, apply_framerate_patch
     from mediacodec_mvhevc_patch import unapply_mvhevc_patch, apply_mvhevc_patch
     from mediacodec_drain_patch import unapply_drain_patch, apply_drain_patch
+    from atmos_patch import unapply_atmos_patch, apply_atmos_patch
     from display_order_patch import unapply_display_order_patch, apply_display_order_patch
     # The priority option edits the Dolby-patched mediacodecdec.c, the stall bound edits that, the
     # non-reference skip edits that, the frame rate option edits that, the MV-HEVC probe edits that
-    # and the drain loop edits that: lift all six, newest first, before verifying 0002.
+    # and the drain loop edits that: lift all six, newest first, before verifying 0002. The system Atmos
+    # decoder lies over all of them and over the MVC layer.
+    unapply_atmos_patch(base/'ffmpeg')
     unapply_drain_patch(base/'ffmpeg')
     unapply_mvhevc_patch(base/'ffmpeg')
     unapply_framerate_patch(base/'ffmpeg')
@@ -212,6 +216,7 @@ def main():
     from mvc_patch import apply_mvc_patch
     ffmpeg_record = next(s for s in lock['sources'] if s['name'] == 'ffmpeg')
     apply_mvc_patch(base/'ffmpeg', args.cache/ffmpeg_record['archive'])
+    apply_atmos_patch(base/'ffmpeg')
     print("Locked sources, same-render frame patch and Profile 5 RPU patch verified")
 
 

@@ -89,6 +89,12 @@ internal object KomgaReading {
         fun image(page: Int, request: CloudCancellation? = null): ByteArray
     }
 
+    /** How the series is meant to be read. Only a series carries it, and a book can be opened without one having
+     * been browsed: from the book list, the favourites or the history. A strip then still opens as one. */
+    fun direction(client: KomgaClient, raw: JSONObject): String? = runCatching {
+        client.readingDirection(raw.getString("seriesId")).takeIf { it in setOf("LEFT_TO_RIGHT","RIGHT_TO_LEFT","VERTICAL","WEBTOON") }
+    }.getOrNull()
+
     fun pages(app: Context, uri: String, session: CloudCancellation): Pages {
         val (server,id) = KomgaUri.parse(uri,true)
         val account = account(app,server)
@@ -97,7 +103,9 @@ internal object KomgaReading {
             try {
                 val raw = KomgaClient(account,http).rawBook(id)
                 requireReady(raw)
-                raw.getJSONObject("media") to KomgaPlace.resume(account,http,raw)
+                raw.getJSONObject("media") to KomgaPlace.resume(account,http,raw).also { progress ->
+                    direction(KomgaClient(account,http),raw)?.let { progress.put("reading_direction",it) }
+                }
             } finally { session.detachAction() }
         }
         mediaRequire(media.optString("mediaProfile") in setOf("PDF","DIVINA") || media.optBoolean("epubDivinaCompatible"),"Unsupported file type")

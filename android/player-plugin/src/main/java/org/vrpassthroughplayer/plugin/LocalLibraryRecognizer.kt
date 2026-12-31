@@ -68,7 +68,10 @@ internal object LocalLibraryRecognizer {
         val (show, showStamp) = nfo("tvshow.nfo")
         val previews = InsvPreflight.hidden(directory.files.map { it.name })
         val videos = directory.files.filter { isVideo(it.name) && it.name !in previews }
-        val numbered = videos.mapNotNull { file -> LocalLibraryNames.episode(file.name)?.takeIf { it.prefix.isBlank() } }
+        // Pieces the player kept of films go by those films' names: here, and wherever they were moved to.
+        val saved = directory.path.endsWith("/Movies/Thru3D")
+        fun excerpt(name: String) = saved || LocalLibraryNames.excerpt(name)
+        val numbered = videos.filterNot { excerpt(it.name) }.mapNotNull { file -> LocalLibraryNames.episode(file.name)?.takeIf { it.prefix.isBlank() } }
         if (!context.extra && (showStamp != null || (seriesId.isEmpty() && ownSeason == null && numbered.size >= 2))) {
             seriesId = LocalLibraryIds.of("s", directory.path)
             seriesTitle = show?.title?.ifEmpty { null } ?: LocalLibraryNames.title(directory.name, false)
@@ -95,10 +98,10 @@ internal object LocalLibraryRecognizer {
         }
 
         val extraFolder = context.extra
-        val parts = videos.mapNotNull { file -> LocalLibraryNames.part(file.name)?.let { file.name to it } }
+        val parts = videos.filterNot { excerpt(it.name) }.mapNotNull { file -> LocalLibraryNames.part(file.name)?.let { file.name to it } }
             .groupBy { it.second.first }.filterValues { it.size >= 2 }
             .flatMap { (_, members) -> members }.associate { it.first to it.second }
-        val works = videos.filter { !extraFolder && !LocalLibraryNames.extra(it.name) }
+        val works = videos.filter { !extraFolder && !excerpt(it.name) && !LocalLibraryNames.extra(it.name) }
             .map { parts[it.name]?.first ?: it.name.lowercase(Locale.ROOT) }.toSet()
         val singleWork = works.size == 1 && seriesId.isEmpty()
         val (folderMovie, folderMovieStamp) = if (singleWork) nfo("movie.nfo") else null to null
@@ -107,13 +110,14 @@ internal object LocalLibraryRecognizer {
             val path = "${directory.path}/${file.name}"
             val base = LocalLibraryNames.base(file.name)
             val (own, ownStamp) = nfo("$base.nfo")
-            val info = own ?: folderMovie
-            val infoStamp = ownStamp ?: folderMovieStamp
+            val piece = excerpt(file.name)
+            val info = own ?: folderMovie.takeUnless { piece }
+            val infoStamp = ownStamp ?: folderMovieStamp.takeUnless { piece }
             val extra = extraFolder || LocalLibraryNames.extra(file.name)
             var episode = if (info?.root == "episodedetails" && info.episode >= 0)
                 LocalLibraryNames.Episode(info.season.takeIf { it >= 0 } ?: season.coerceAtLeast(1), info.episode, info.episodeEnd, "")
                 // Plain numbers ("01.mkv") count as episodes only inside a series; season 1 when no folder says otherwise.
-                else if (extra || info?.root == "movie") null else LocalLibraryNames.episode(file.name, if (season >= 0) season else if (seriesId.isNotEmpty()) 1 else -1)
+                else if (extra || piece || info?.root == "movie") null else LocalLibraryNames.episode(file.name, if (season >= 0) season else if (seriesId.isNotEmpty()) 1 else -1)
             var entrySeries = seriesId
             var entrySeason = seasonId
             if (episode != null && entrySeries.isEmpty()) {
@@ -136,12 +140,13 @@ internal object LocalLibraryRecognizer {
                 episode != null -> "episode"
                 immersive -> "vr"
                 info?.root == "movie" -> "movie"
+                piece -> "other"
                 LocalLibraryNames.year(file.name) > 0 -> "movie"
                 singleWork && LocalLibraryNames.year(directory.name) > 0 -> "movie"
                 else -> "other"
             }
             val part = parts[file.name]
-            val dirArt = singleWork && !extra && episode == null
+            val dirArt = singleWork && !extra && !piece && episode == null
             val poster = local(directory, info?.posters.orEmpty()) ?: art(directory, listOf("$base-poster", "$base-cover", "$base.poster"))
                 ?: if (dirArt) folderPoster else null
             val backdrop = local(directory, info?.fanart.orEmpty()) ?: art(directory, listOf("$base-fanart", "$base-backdrop"))
@@ -150,6 +155,7 @@ internal object LocalLibraryRecognizer {
             val title = when {
                 episode != null -> episodeTitle(episode, info?.title?.ifEmpty { null } ?: remainder(file.name))
                 !info?.title.isNullOrEmpty() -> info.title
+                LocalLibraryNames.excerpt(file.name) -> base // Its range is all that tells it from the next one.
                 singleWork && !extra && LocalLibraryNames.title(file.name).length < 3 -> LocalLibraryNames.title(directory.name, false)
                 else -> LocalLibraryNames.title(file.name)
             }

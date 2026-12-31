@@ -1,0 +1,16 @@
+{
+  "purpose": "Offer the headset's own E-AC-3 Atmos decoder as eac3_mediacodec, with the names of the speakers above",
+  "base_files_sha256": {
+    "configure": "2c215a40a0bae811e325d3395b2d2a33697fd574a55945ccd9c44b3b8f88fb94",
+    "libavcodec/allcodecs.c": "adb5b268ce8ae26c49456fd85cc815b28a55afae5941e1cbeafbac1bbae78d9c",
+    "libavcodec/mediacodecdec.c": "79b07ee9e0b857785d3bd722bd491f34b9480d359570a4412a4a326d55adb3ff",
+    "libavcodec/mediacodecdec_common.c": "06b3430c8d050cccded44568a0d041db5ab4f0d3e79965da03cdde16d048a106"
+  },
+  "patched_files_sha256": {
+    "configure": "ef3a9175ea7bb91c1fb24abf88d1573f0773eb8b641301e2d6edd35ba4ee3576",
+    "libavcodec/allcodecs.c": "c2fdb5506c593ee658a2787a79e45941d376f0bc0ed3255c3d97fab6ba67dfd9",
+    "libavcodec/mediacodecdec.c": "15a641571dc124aac3e7cc1153c0204b0694ef4329c78ed2dd71de33a85f4a9b",
+    "libavcodec/mediacodecdec_common.c": "7732c54d4f4184c7dcfb04822d97ca28b371646ad7f95ab9555e9d7dd659617c"
+  },
+  "patch_sha256": "958954b70754d4b2f1f0f8ba7a917c4d59c38e02cc2267a0b9f2562e2b0e252d"
+}

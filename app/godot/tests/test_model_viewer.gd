@@ -1,6 +1,6 @@
 extends SceneTree
 ## The model viewer (scripts/model_viewer/model_viewer.gd) without a headset: opening a file copies
-## it in as recently viewed, the size it opens at, where it stands, the size buttons, previous and
+## it in as recently viewed, the size it opens at, where it stands, the scale and hand size, previous and
 ## next, straightening (and remembering the face it stands on), turning it with a press in empty
 ## space, the sticks, keeping it in My items, trimming what was only viewed, and B stepping out.
 const Viewer := preload("res://scripts/model_viewer/model_viewer.gd")
@@ -40,6 +40,9 @@ func _until(viewer: Node3D, test: Callable, frames: int = 600) -> bool:
 		if test.call(): return true
 		await process_frame
 	return test.call()
+
+func _scale(viewer: Node3D, scale: float) -> void:
+	viewer.command("scale", {"source_uri": viewer.current, "value": Viewer.Bar.scale_value(scale)})
 
 func _row(path: String, bytes: int) -> Dictionary:
 	return {"uri": path, "title": path.get_file(), "bytes": bytes}
@@ -104,12 +107,13 @@ func _run() -> void:
 	_check(state.size.size() == 3 and absf(float(state.size[1]) - 0.9) < 0.01, "The menu writes its real height")
 	_check(state.has_next and state.has_previous, "Previous and next walk the folder")
 
-	viewer.command("size", "hand")
+	var stood_at := node.global_transform
+	viewer.command("hand", true)
 	_check(absf(viewer.props.size_of(viewer.item()) - Viewer.HAND_SIZE) < 0.005, "Hand size makes its longest side 30 cm")
 	_check(node.global_position.distance_to(head.origin + Vector3(0, -Viewer.HAND_DROP, -Viewer.HAND_AHEAD)) < 0.01, "Hand size floats within reach, under the eyes")
 	_check(float(viewer.snapshot().scale) < 1.0, "A chair at hand size is shown smaller than it is")
-	viewer.command("size", "real")
-	_check(is_equal_approx(node.global_basis.get_scale().x, 1.0), "Back to actual size")
+	viewer.command("hand", false)
+	_check(node.global_transform.is_equal_approx(stood_at) and viewer.scale_mode == "real", "Pressed again it goes back where it stood, at the size it was")
 
 	# Turned over in the hand, then straightened: it stands on the face nearest the upright, on the floor.
 	node.global_basis = Basis(Vector3.FORWARD, deg_to_rad(80.0)) * Basis(Vector3.UP, 0.4)
@@ -206,8 +210,9 @@ func _run() -> void:
 	viewer.sticks(Vector2(1, 1), Vector2.ZERO, 0.1)
 	viewer.toggle_menu()
 	_check(node.global_basis.is_equal_approx(before) and node.global_position.is_equal_approx(stood), "The sticks leave it alone")
-	viewer.command("size", "real")
-	_check(is_equal_approx(node.global_basis.get_scale().x, 1.0), "The size buttons still work")
+	_scale(viewer, 0.5)
+	_check(is_equal_approx(node.global_basis.get_scale().x, 0.5), "The scale slider still works")
+	_scale(viewer, 1.0)
 	viewer.bar.refresh()
 	viewer.bar._activate(Viewer.Bar.LOCK)
 	_check(not viewer.locked and viewer.props.press("right_hand"), "Unlocked, it can be taken again")
@@ -253,20 +258,21 @@ func _run() -> void:
 	_check(viewer.scale_mode == "10", "The building opens at one tenth")
 	await process_frame
 	_check(absf(float(viewer.space.measured().base)) < 0.005, "A scaled-down model also stands on the floor")
-	viewer.command("size", "10x")
+	_scale(viewer, 10.0)
 	await process_frame
 	await process_frame
 	var building_node: Node3D = viewer.item().node
 	_check(is_equal_approx(viewer.props.size_of(viewer.item()), Viewer.MAX_PREVIEW_SIZE)
-		and absf(float(viewer.space.measured().base)) < 0.005, "Maximum size frames a large building and places it on the floor")
-	var oversized: Array = viewer.snapshot().limited_sizes
-	_check(oversized.has("10x") and oversized.has("real") and not oversized.has("10"), "Only presets outside preview reach are marked as oversized")
+		and absf(float(viewer.space.measured().base)) < 0.005, "The slider's end frames a large building and leaves it on the floor")
+	var reach: Vector2 = viewer.snapshot().scale_range
+	_check(is_equal_approx(reach.x, 0.01) and is_equal_approx(reach.y * 18.0, Viewer.MAX_PREVIEW_SIZE), "The slider ends where the preview does")
+	_check(is_equal_approx(viewer.snapshot().scale_reset, 0.1), "Too long for actual size, its reset is the size it opened at")
 	var to_building := building_node.global_position - head.origin
 	viewer.props.pose_source = func(_hand): return Transform3D(Basis.IDENTITY, head.origin)
 	viewer.props.ray_source = func(_hand): return [head.origin, to_building.normalized()]
 	_check(to_building.length() < viewer.props.RAY_REACH and viewer.props.press("right_hand"), "A ray can grab the enlarged model")
-	viewer.command("size", "hand")
-	_check(not viewer.props.holding() and is_equal_approx(viewer.props.size_of(viewer.item()), Viewer.HAND_SIZE), "Hand-size preset releases the old grip and fits the enlarged model to the hand")
+	viewer.command("hand", true)
+	_check(not viewer.props.holding() and is_equal_approx(viewer.props.size_of(viewer.item()), Viewer.HAND_SIZE), "Hand size releases the old grip and fits the enlarged model to the hand")
 	viewer.props.pose_source = Callable()
 	viewer.props.ray_source = Callable()
 	_check(library.recent().size() == 2 and str(library.recent()[0].id) == tower, "It leads recently viewed now")

@@ -107,6 +107,13 @@ def main(src):
         ("int transfer_result = av_hwframe_transfer_data", """av_frame_unref(hw_transfer_frame->get_frame());
             int transfer_result = av_hwframe_transfer_data"""),
         ("frame = hw_transfer_frame;", """frame = hw_transfer_frame;
+            if (p_received_frame->crop_left || p_received_frame->crop_top) {
+                // A surface is cut at its right and bottom only: the rest of what a stream hides goes here.
+                AVFrame *copied = hw_transfer_frame->get_frame();
+                copied->crop_left = p_received_frame->crop_left;
+                copied->crop_top = p_received_frame->crop_top;
+                av_frame_apply_cropping(copied, AV_FRAME_CROP_UNALIGNED);
+            }
             av_frame_unref(p_received_frame);"""),
         ("decoded_frames.push_back(memnew(DecodedFrame(frame_time, image)));",
          """Ref<DecodedFrame> decoded = memnew(DecodedFrame(frame_time, image));

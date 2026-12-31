@@ -249,3 +249,7 @@ The Android decoder includes [patch 0017](../native/mpv/patches/0017-ffmpeg-mov-
 ## Galaxy Concert
 
 The standalone and Windows builds share the venue scripts and shaders in `app/godot/environments/galaxy_concert/` and the player controls in `app/godot/scripts/environments/galaxy_concert/`. The repository omits the generated meshes, textures, audio, preview and `assets.tres` bundle. To run the complete venue and its scene tests, supply a matching bundle under the first directory before importing the project in Godot. Keep the paths used by `assets.gd`, including the `audio/`, `cosmos/`, `mid/` and `people/` subdirectories.
+
+### System audio decoder patches
+
+Patches 0019 and 0020 add a path for the headset’s own E-AC-3 JOC decoder. To regenerate the patches, pass the prepared directory containing both FFmpeg and mpv to `create_atmos_patch.py`. To run the host test, set `FFMPEG_TREE` to the absolute path of that FFmpeg source tree and run `bash tools/environment/mpv-linux/test_atmos.sh`. The test checks stream detection. It does not test a headset decoder.

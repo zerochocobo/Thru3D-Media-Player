@@ -41,7 +41,7 @@ func wanted(photo: Node3D) -> bool:
 	if photo.loading or photo._display_request <= 0 or (photo._full_image == null and not fisheye) or photo._size.x < 1.0 \
 		or photo.geometry not in [Geometry.Geometry.HALF_EQUIRECT, Geometry.Geometry.EQUIRECT_360, Geometry.Geometry.FISHEYE]: return false
 	if photo.depth_requested or photo.depth_enabled or photo.portrait_requested or photo.spatial_requested or photo.animation.available() \
-		or photo.autoplay.enabled or photo.active_mirror() != Vector2i.ZERO: return false
+		or photo.autoplay.enabled: return false
 	# A whole mono panorama already has its own detail in the eye buffers.
 	if photo.geometry == Geometry.Geometry.EQUIRECT_360 and not photo.stereo_sbs and not photo.panorama_tiles.source.is_empty(): return false
 	var info: Dictionary = photo._metadata

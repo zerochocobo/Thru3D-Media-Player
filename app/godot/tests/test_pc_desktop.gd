@@ -63,7 +63,7 @@ class Host extends Node3D:
 	var settings := ConfigFile.new()
 	var modern_gpu := false
 	func _on_setting_changed(key: String, value: Variant) -> void:
-		assert(key in [PC.DepthFullSize.KEY,PC.QiyuController.SHADOW_LIFT_KEY])
+		assert(key in [PC.DepthFullSize.KEY,PC.DepthModel.KEY,PC.QiyuController.SHADOW_LIFT_KEY])
 		if key == PC.QiyuController.SHADOW_LIFT_KEY: PC.QiyuController.shadow_lift = value
 		settings.set_value("video",key,value)
 	var settings_path := ProjectSettings.globalize_path("res://../../build/pc-stream/pc-test.cfg")
@@ -229,11 +229,13 @@ func _run() -> void:
 	_check_keyboard_desktop(host,pc,view)
 	_check_menu_shortcut(host,pc,view)
 	_check_ps5_window(host,pc,view)
+	_check_pc_players(host,pc,view)
 	pc._setting("mouse_left","ax_button")
 	_check_external_mouse(host,pc,view)
 	_check_pinch(host,pc,view)
 	pc._setting("mouse_left","trigger_click")
 	_check_full_size(host,pc)
+	_check_depth_model(host,pc)
 	_check_depth_and_scale(host,pc)
 	_check_direct_display(host)
 	_check_matte_start(host,pc)
@@ -503,10 +505,15 @@ func _check_picture(pc, host) -> void:
 	pc.screen.pixels = before
 	pc._back()
 	pc._activate(75)
-	assert(pc.fields.targets.values().any(func(row): return row.get("key")=="ps_trigger_feedback") == PC.VIBRATION_SETTING)
+	assert(pc.fields.targets.values().any(func(row): return row.get("key")=="ps_trigger_feedback"))
 	assert(pc._buttons.any(func(button): return button.target==PC.KEYS_BUTTON))
 	pc._setting("ps_trigger_feedback",false)
 	assert(not pc.ps_feedback and not host.settings.get_value("ps5","trigger_feedback"))
+	assert(not pc.ps_motion.enabled and pc.fields.targets.values().any(func(row): return row.get("key")=="ps_motion"))
+	pc._setting("ps_motion","right")
+	assert(pc.ps_motion.enabled and host.settings.get_value("ps5","motion")=="right")
+	pc._setting("ps_motion","off")
+	assert(not pc.ps_motion.enabled and host.settings.get_value("ps5","motion")=="off")
 	pc._setting("ps_trigger_feedback",true)
 	pc.ps5 = false
 	pc._back()
@@ -834,6 +841,168 @@ func _check_keyboard_desktop(host,pc,view) -> void:
 	pc._poll_due = 0
 	host.rays.clear()
 
+## A computer's stream on a headset: mouse, VR controllers or a gamepad, one at a time.
+class HeadsetPlugin extends RefCounted:
+	var java := ["pc_command","ps5_xr","ps5_triggers","ps5_rumble"]
+	func has_java_method(method: String) -> bool: return method in java
+	func pc_command(_operation: String, _args: String) -> int: return 1
+	func pc_status() -> String: return "{}"
+	func pc_input(_id: int, _kind: int, _x: int, _y: int, _text: String) -> void: pass
+
+func _check_pc_players(host,pc,view) -> void:
+	var original: Dictionary = host.data
+	var target := func(id: int) -> Array: return pc._buttons.filter(func(b): return b.target==id)
+	var says := func(text: String) -> bool:
+		return pc.find_children("*","Label3D",true,false).any(func(l): return not l.is_queued_for_deletion() and l.text.contains(text))
+	var sent := func() -> Array: return host.inputs.filter(func(e): return e[1] in [0,1,2,6,8,13,14])
+	host.data = {"epoch":host.epoch,"state":"playing","gamepad":PC.Pad.ABSENT}
+	pc._pad = PC.Pad.ABSENT
+	# Only a headset can play this way. The same page on a computer keeps its one gamepad button.
+	pc._controls()
+	assert(not pc.players_offered and target.call(pc.PLAYER_BUTTON).is_empty() and is_equal_approx(pc._backdrop.mesh.size.y,.748))
+	var probe := PC.new()
+	host.add_child(probe)
+	for java in [["pc_command"],["pc_command","ps5_xr"]]:
+		var plugin := HeadsetPlugin.new()
+		plugin.java = java
+		probe.begin(plugin,false)
+		assert(probe.players_offered == (java.size() == 2) and probe.ps_player == PC.Player.NONE and probe.ps_triggers.pc)
+		probe.begin(plugin,false,null,true)
+		assert(probe.players_offered and not probe.ps_triggers.pc,"A PS5 always has the choice")
+	probe.screen.queue_free()
+	probe.queue_free()
+	pc._takes_vr = true
+	host.settings.set_value("pc","controller_map_shown",false)
+	pc.refresh()
+	var names: Array = range(3).map(func(i): return target.call(pc.PLAYER_BUTTON+i)[0].node.get_child(0).text)
+	assert(names == ["Mouse","VR controllers","External gamepad"].map(func(n): return pc.I18n.t(n)))
+	assert(target.call(77).is_empty() and pc.ps_player == PC.Player.NONE)
+	for i in pc._buttons.size():
+		for j in i: assert(not pc._buttons[i].rect.grow(-.001).intersects(pc._buttons[j].rect),"Buttons overlap: %d %d" % [pc._buttons[i].target,pc._buttons[j].target])
+		assert(Rect2(Vector2.ONE*-.5*pc._backdrop.mesh.size,pc._backdrop.mesh.size).encloses(pc._buttons[i].rect) or pc._buttons[i].target < 0,"%d leaves the panel" % pc._buttons[i].target)
+	# The mouse is what it always was.
+	host.inputs.clear()
+	pc._live()
+	host.aim(view,Vector2(.4,.5))
+	pc._point(.01)
+	assert(host.inputs.back()==[host.epoch,0,13200,15000]) # a cropped picture
+	pc._controls()
+	# The first choice of the VR controllers shows where the other keys are, with an Xbox gamepad.
+	host.inputs.clear()
+	pc._activate(pc.PLAYER_BUTTON+PC.Player.VR)
+	assert(sent.call()==[[host.epoch,14,1,0]] and pc.ps_vr_remote,"The gamepad is plugged in")
+	assert(pc.state=="settings" and pc.tab==pc.KEYS_TAB and host.settings.get_value("pc","controller_map_shown"))
+	assert(says.call("LT") and says.call("RB") and says.call("Start") and not says.call("L2"))
+	_check_map_labels(pc,24)
+	# Another layout shows on the page, in the hint and in what is sent, and is this page's own.
+	var ps_layout: Variant = host.settings.get_value("ps5","face_layout",0)
+	pc._activate(pc.LAYOUT_BUTTON+2)
+	assert(host.settings.get_value("pc","face_layout")==2 and host.settings.get_value("ps5","face_layout",0)==ps_layout)
+	assert(pc._stream_hint().begins_with("A→X   B→Y   X→A   Y→B   ·"),pc._stream_hint())
+	pc._activate(pc.LAYOUT_BUTTON)
+	for language in pc.I18n.ids():
+		pc.I18n.use(language)
+		var line: String = pc._stream_hint()
+		assert(line.contains("LB/RB") and line.contains("LT/RT") and not line.contains("×") and not line.contains("L2"),line)
+	pc.I18n.use("zh")
+	pc._activate(pc.CLOSE)
+	assert(pc.state=="live" and pc.ps_vr_remote,"Continue goes straight to the game")
+	# In the game neither a ray nor a key of a VR controller moves or clicks the mouse.
+	host.inputs.clear()
+	host.stick = Vector2.UP
+	for i in 30:
+		host.aim(view,Vector2(.2+i*.01,.5))
+		pc._point(1.0/90.0)
+		for hand in ["left_hand","right_hand"]:
+			for action in ["ax_button","by_button","trigger_click","grip_click","primary_click"]:
+				pc.press_action(hand,action)
+				pc.release_action(hand,action)
+	host.stick = Vector2.ZERO
+	assert(sent.call().is_empty() and pc.state=="live" and pc._buttons_down.is_empty() and pc._grip.capture.is_empty())
+	# A mouse connected to the headset still works, and so does the keyboard.
+	pc._send(10,3,4)
+	pc._tap_key(0x41)
+	assert(host.inputs.slice(-3)==[[host.epoch,10,3,4],[host.epoch,3,0x41,1],[host.epoch,3,0x41,0]])
+	# The row under the picture: D-pad, Menu, Back, Xbox, Start, keyboard.
+	var row: Node3D = view.menu_shortcut
+	for hand in ["right_hand","left_hand"]:
+		host.rays.clear()
+		host.aim_local(view,view.position_at(Vector2(.5,1.04)),hand)
+		pc._point(.01)
+		assert(row.visible and row._buttons.map(func(b): return b.target) == [row.MENU,row.KEYBOARD,row.LEFT,row.UP,row.DOWN,row.RIGHT,row.CREATE,row.PS,row.OPTIONS])
+		var order: Array = row._buttons.duplicate()
+		order.sort_custom(func(a,b): return a.node.position.x < b.node.position.x)
+		assert(order.map(func(b): return b.target) == [row.LEFT,row.UP,row.DOWN,row.RIGHT,row.MENU,row.CREATE,row.PS,row.OPTIONS,row.KEYBOARD])
+		for i in 8: assert(not order[i].rect.grow(-.001).intersects(order[i+1].rect))
+		# Bits of the flags in Limelight.h.
+		for key in [[row.UP,0],[row.DOWN,1],[row.LEFT,2],[row.RIGHT,3],[row.OPTIONS,4],[row.CREATE,5],[row.PS,10]]:
+			var face: Node3D = row._buttons.filter(func(b): return b.target==key[0])[0].node
+			host.rays[hand] = [Vector3.ZERO,face.global_position.normalized()]
+			pc._point(.01)
+			host.inputs.clear()
+			pc.press_action(hand,"trigger_click")
+			pc.release_action(hand,"trigger_click")
+			assert(pc.state=="live" and host.inputs==[[host.epoch,13,key[1],0]],"One key and nothing else")
+	host.rays.clear()
+	# The panel holds the game back but leaves the gamepad plugged in, and offers the vibration switch.
+	host.inputs.clear()
+	pc.press_action("left_hand","menu_button")
+	assert(pc.state=="controls" and pc.ps_vr_remote and sent.call().is_empty())
+	assert(not target.call(78)[0].enabled and target.call(pc.KEYS_BUTTON).size()==1)
+	pc._activate(75)
+	assert(pc.tab==0 and says.call(pc.I18n.t("VR controller vibration")) and not says.call(pc.I18n.t("Left mouse button")))
+	pc._setting("ps_trigger_feedback",false)
+	assert(not pc.ps_feedback and host.settings.get_value("pc","trigger_feedback")==false and host.settings.get_value("ps5","trigger_feedback",true))
+	pc._setting("ps_trigger_feedback",true)
+	pc._back()
+	# A gamepad instead: the VR one is unplugged first, and the new one may arrive later.
+	host.inputs.clear()
+	pc._activate(pc.PLAYER_BUTTON+PC.Player.PAD)
+	assert(sent.call()==[[host.epoch,14,0,0]] and pc.ps_player==PC.Player.PAD)
+	assert(says.call(pc.I18n.t("Connect a gamepad to this headset by Bluetooth or USB")))
+	host.data.gamepad = PC.Pad.LOCAL
+	pc._poll(40)
+	assert(sent.call()==[[host.epoch,14,0,0],[host.epoch,8,1,0]])
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(41)
+	assert(pc.state=="live")
+	host.aim_local(view,view.position_at(Vector2(.5,1.04)),"right_hand")
+	pc._point(.01)
+	assert(row._buttons.map(func(b): return b.target) == [row.MENU,row.KEYBOARD],"A real gamepad has all of them")
+	host.rays.clear()
+	# L3 + R3 gives it back to the headset, and the mouse is there again.
+	host.data.gamepad = PC.Pad.LOCAL
+	pc._poll(42)
+	assert(pc.state=="controls" and pc.ps_player==PC.Player.NONE)
+	pc._poll(43)
+	assert(pc.ps_player==PC.Player.NONE and not pc.gamepad_forwarding(),"It is not taken again at once")
+	# From the gamepad straight to the VR controllers and back to the mouse.
+	pc._activate(pc.PLAYER_BUTTON+PC.Player.PAD)
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(44)
+	pc._controls()
+	host.inputs.clear()
+	pc._activate(pc.PLAYER_BUTTON+PC.Player.VR)
+	assert(sent.call()==[[host.epoch,8,0,0],[host.epoch,14,1,0]] and pc.state=="controls","One gamepad at a time, and the map only once")
+	host.data.gamepad = PC.Pad.LOCAL
+	pc._poll(45)
+	assert(pc.ps_vr_remote)
+	pc._mouse_paused = true
+	host.inputs.clear()
+	pc._activate(pc.PLAYER_BUTTON)
+	assert(sent.call()==[[host.epoch,14,0,0]] and not pc._mouse_paused and pc._mouse_hint()==PC.MOUSE_HINT)
+	pc._live()
+	host.aim(view,Vector2(.5,.5))
+	pc._point(.01)
+	assert(host.inputs.back()==[host.epoch,0,15000,15000])
+	host.rays.clear()
+	pc._controls()
+	pc._takes_vr = false
+	pc._pad = PC.Pad.ABSENT
+	pc._live()
+	host.data = original
+	host.inputs.clear()
+
 class TriggerRig extends Node:
 	var left_controller := XRController3D.new()
 	var right_controller := XRController3D.new()
@@ -861,6 +1030,7 @@ class TriggerRig extends Node:
 		return PackedByteArray()
 
 func _check_vr_triggers(triggers: RefCounted) -> void:
+	triggers.pc = false
 	var rig := TriggerRig.new()
 	root.add_child(rig)
 	var trackers := []
@@ -911,16 +1081,31 @@ func _check_vr_triggers(triggers: RefCounted) -> void:
 			assert(rig.pads.back()[1]==[[4,8,256,1024],[1,2,512,2048]][side][index])
 			trackers[side].set_input(action,false)
 			triggers.update(rig,rig,5,2,0)
+	# The other two layouts: A, B, X, Y. Every symbol stays within reach once, whichever is chosen.
+	for entry in [[1,[1,4,2,8]],[2,[4,8,1,2]],[0,[1,2,4,8]]]:
+		triggers.layout = entry[0]
+		for i in 4:
+			var tracker: XRControllerTracker = trackers[1 if i < 2 else 0]
+			var action: String = ["ax_button","by_button"][i%2]
+			tracker.set_input(action,true)
+			triggers.update(rig,rig,5,2,0)
+			assert(rig.pads.back()[1]==entry[1][i],"Layout %d key %d" % [entry[0],i])
+			tracker.set_input(action,false)
+			triggers.update(rig,rig,5,2,0)
 	trackers[0].set_input("trigger",.5)
 	trackers[1].set_input("trigger",1.0)
 	triggers.update(rig,rig,5,3,0)
 	assert(rig.pairs==[[5,128,255]],"Both independent triggers")
+	# What the motion sensors are read from, in the same frame.
+	assert(triggers.playing==[true,true] and rig.right_controller.get_pose() is XRPose)
+	assert(rig.right_controller.get_pose().transform.origin.is_equal_approx(Vector3(0,0,-.1)))
 	trackers[0].set_input("trigger",0.0)
 	triggers.update(rig,rig,5,4,0)
 	assert(rig.pairs.back()==[5,0,255])
 	rig.pointing = true
 	triggers.update(rig,rig,5,5,0)
 	assert(rig.pairs.back()==[5,0,0],"Hand tracking takeover releases both triggers")
+	assert(triggers.playing==[false,false])
 	rig.pointing = false
 	triggers.update(rig,rig,5,6,0)
 	assert(rig.pairs.size()==3,"Held trigger cannot retrigger on tracking recovery")
@@ -964,10 +1149,139 @@ func _check_vr_triggers(triggers: RefCounted) -> void:
 	assert(rig.asked==2)
 	assert(triggers.rumble_strength(0,0)==0.0 and is_equal_approx(triggers.rumble_strength(255<<8,0),1.0))
 	assert(triggers.rumble_strength(255<<8,1)>.5 and triggers.rumble_strength(255<<8,1)<1.0 and triggers.rumble_strength(40,1)>.2)
+	# A game made for the PS5 plays a wave in each grip: the other hand stays still.
+	var wave: int = triggers.WAVE
+	assert(triggers.rumble_strength(wave|255<<8,1)==0.0 and triggers.rumble_strength(wave|40,0)==0.0)
+	assert(is_equal_approx(triggers.rumble_strength(wave|255<<8,0),1.0) and triggers.rumble_strength(wave|40,1)>.2)
+	assert(triggers.rumble_strength(wave,0)==0.0 and triggers.rumble_strength(wave,1)==0.0)
 	triggers.reset(rig,5)
 	assert(rig.pairs.back()==[5,0,0],"Release on menu entry")
+	# A computer sees an Xbox gamepad: the flags of Limelight.h, the same letters, up is up.
+	for t in trackers: t.set_input("trigger",0.0)
+	triggers.pc = true
+	triggers.update(rig,rig,5,300,0)
+	for side in 2:
+		for index in 4:
+			var action := ["ax_button","by_button","grip_click","primary_click"][index] as String
+			trackers[side].set_input(action,true)
+			triggers.update(rig,rig,5,301,0)
+			assert(rig.pads.back()[1]==[[0x4000,0x8000,0x100,0x40],[0x1000,0x2000,0x200,0x80]][side][index])
+			trackers[side].set_input(action,false)
+			triggers.update(rig,rig,5,302,0)
+	triggers.layout = 1
+	trackers[1].set_input("by_button",true)
+	triggers.update(rig,rig,5,303,0)
+	assert(rig.pads.back()[1]==0x4000,"B gives X in the second layout")
+	trackers[1].set_input("by_button",false)
+	triggers.layout = 0
+	trackers[0].set_input("primary",Vector2(0,1)) # OpenXR's up
+	triggers.update(rig,rig,5,304,0)
+	assert(rig.pads.back()==[5,0,0,32767,0,0])
+	trackers[0].set_input("primary",Vector2.ZERO)
+	triggers.update(rig,rig,5,305,0)
+	triggers.reset(rig,5)
 	for t in trackers: XRServer.remove_tracker(t)
 	rig.queue_free()
+
+class MotionRig extends RefCounted:
+	var java := ["ps5_motion"]
+	var sent := []
+	var asked := 0
+	func has_java_method(method: String) -> bool: return method in java
+	func ps5_motion(token: int, numbers: PackedFloat32Array) -> int:
+		assert(token==5 and numbers.size() in [0,10])
+		sent.append(numbers)
+		return asked
+	func turn() -> Vector3: return Vector3(sent.back()[0],sent.back()[1],sent.back()[2])
+	func pull() -> Vector3: return Vector3(sent.back()[3],sent.back()[4],sent.back()[5])
+	func lying() -> Quaternion: return Quaternion(sent.back()[6],sent.back()[7],sent.back()[8],sent.back()[9])
+
+## The right controller as the motion sensors of a DualSense.
+func _check_motion() -> void:
+	var motion: RefCounted = load("res://scripts/toolbox/ps5_motion.gd").new()
+	var rig := MotionRig.new()
+	var hand := XRControllerTracker.new()
+	const STEP := .0125
+	var held := func(turned: Basis, place := Vector3.ZERO, spin := Vector3.ZERO, speed := Vector3.ZERO, on_key := false) -> void:
+		hand.set_pose("aim",Transform3D(turned,place),speed,spin,XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		motion.update(rig,5,hand.get_pose("aim"),on_key,STEP)
+	held.call(Basis.IDENTITY)
+	motion.reset(rig,5)
+	assert(rig.sent.is_empty(),"Off: the console hears nothing new")
+	motion.enabled = true
+	motion.update(rig,5,null,false,STEP)
+	assert(rig.sent.is_empty(),"No hand yet")
+	# Facing left and leaning up a little as the game resumes: that is level, straight ahead.
+	var start := Basis(Vector3.UP,.7) * Basis(Vector3.RIGHT,.4)
+	held.call(start)
+	assert(rig.turn().is_zero_approx() and rig.pull().is_equal_approx(Vector3.UP) and rig.lying().is_equal_approx(Quaternion.IDENTITY))
+	assert(motion.centred==1)
+	# Lean the right side down by a quarter turn: gravity now comes from the pad's left.
+	var ahead := Basis(Vector3.UP,.7) * Vector3.FORWARD
+	held.call(Basis(ahead,PI/2)*start,Vector3.ZERO,ahead*2.0)
+	assert(rig.pull().is_equal_approx(Vector3.LEFT),str(rig.pull()))
+	assert(rig.turn().is_equal_approx(Vector3(0,0,-2)),"Turning is told in the pad's own axes")
+	assert(absf(rig.lying().get_angle()-PI/2)<.001 and rig.lying().get_axis().is_equal_approx(Vector3.FORWARD))
+	# Turning right in place is a turn about the pad's up, whichever way it leaned at the start.
+	held.call(Basis(Vector3.UP,-.2)*start,Vector3.ZERO,Vector3.DOWN*3.0)
+	assert(rig.turn().is_equal_approx(Vector3(0,-3,0)) and rig.pull().is_equal_approx(Vector3.UP))
+	# A headset that gives no speeds: the way covered tells the same.
+	held.call(Basis(Vector3.UP,-.2-3.0*STEP)*start)
+	assert(rig.turn().distance_to(Vector3(0,-3,0))<.01,str(rig.turn()))
+	# A shake: rising ever faster reads as many times the pull at rest. At an even speed it is over.
+	var peak := 0.0
+	for i in 8:
+		held.call(start,Vector3.UP*.1*i,Vector3.ZERO,Vector3.UP*1.2*i)
+		peak = maxf(peak,rig.pull().y)
+	assert(peak>8.0,str(peak))
+	for i in 12: held.call(start,Vector3.UP,Vector3(.001,0,0),Vector3.UP*8.4)
+	assert(rig.pull().distance_to(Vector3.UP)<.01)
+	# Pointing at a key under the picture holds the pad still. A fast swing across the keys does not.
+	var before: Quaternion = rig.lying()
+	held.call(Basis(Vector3.RIGHT,-.3)*start,Vector3.UP,Vector3.LEFT*4.0,Vector3.ZERO,true)
+	assert(not rig.lying().is_equal_approx(before) and rig.turn().length()>3.9)
+	before = rig.lying()
+	held.call(Basis(Vector3.RIGHT,-.35)*start,Vector3.UP,Vector3.LEFT*.5,Vector3.ZERO,true)
+	held.call(Basis(Vector3.RIGHT,-.4)*start,Vector3.UP,Vector3.LEFT*3.0,Vector3.ZERO,true)
+	assert(rig.lying().is_equal_approx(before) and rig.turn().is_zero_approx())
+	assert(is_equal_approx(rig.pull().length(),1.0),"Still, but gravity stays")
+	held.call(Basis(Vector3.RIGHT,-.4)*start,Vector3.UP,Vector3(.001,0,0))
+	assert(not rig.lying().is_equal_approx(before) and motion.centred==1,"Leaving the key is no new middle")
+	# Lost for a moment: still. Back: the same middle.
+	motion.update(rig,5,null,false,STEP)
+	assert(rig.turn().is_zero_approx())
+	# The game takes the way the pad is held now as its middle, even upside down.
+	var over := Basis(Vector3.RIGHT,2.8)
+	held.call(over)
+	assert(rig.pull().y<0.0)
+	rig.asked += 1
+	held.call(over)
+	held.call(over)
+	assert(rig.lying().is_equal_approx(Quaternion.IDENTITY) and rig.pull().is_equal_approx(Vector3.UP) and motion.centred==2)
+	held.call(over)
+	assert(motion.centred==2,"Once for each request")
+	# The menu: a pad lying still. Afterwards the way it is held is the new middle.
+	motion.reset(rig,5)
+	assert(rig.sent.back().is_empty())
+	var count: int = rig.sent.size()
+	motion.reset(rig,5)
+	assert(rig.sent.size()==count)
+	held.call(start)
+	assert(rig.lying().is_equal_approx(Quaternion.IDENTITY) and motion.centred==3)
+	# Resumed with the hand hanging down: that is no level, so gravity stays where it is.
+	motion.reset(rig,5)
+	held.call(Basis(Vector3.RIGHT,-1.3))
+	assert(rig.pull().distance_to(Vector3.UP)>.9 and absf(rig.lying().get_angle()-1.3)<.001)
+	# Straight up and straight down still have a heading.
+	for lean in [PI/2,-PI/2]:
+		assert(motion.heading(Quaternion(Vector3.UP,1.0)*Quaternion(Vector3.RIGHT,lean)).angle_to(Quaternion(Vector3.UP,1.0))<.01)
+	# An older plugin, or a session that ended.
+	count = rig.sent.size()
+	motion.update(rig,-1,hand.get_pose("aim"),false,STEP)
+	rig.java = []
+	motion.update(rig,5,hand.get_pose("aim"),false,STEP)
+	motion.reset(rig,5)
+	assert(rig.sent.size()==count)
 
 ## "No controller", "VR controllers" and "Gamepad" exclude each other; a gamepad may arrive later.
 func _check_ps5_gamepad(host,pc) -> void:
@@ -975,7 +1289,7 @@ func _check_ps5_gamepad(host,pc) -> void:
 	var original: Dictionary = host.data
 	var says := func(text: String) -> bool:
 		return pc.find_children("*","Label3D",true,false).any(func(l): return not l.is_queued_for_deletion() and l.text == PC.I18n.t(text))
-	var sent := func() -> Array: return host.inputs.filter(func(e): return e[1] in [8,14])
+	var sent := func() -> Array: return host.inputs.filter(func(e): return e[1] == 8)
 	assert([438,439,440].all(func(t): return pc._buttons.any(func(b): return b.target==t and b.enabled)))
 	assert(pc._buttons.all(func(b): return b.target!=77) and says.call(PC.PS_OWN_PAD))
 	host.inputs.clear()
@@ -1011,7 +1325,7 @@ func _check_ps5_gamepad(host,pc) -> void:
 	pc._controls()
 	host.inputs.clear()
 	pc._activate(439)
-	assert(sent.call()==[[host.epoch,8,0,0],[host.epoch,14,1,0]] and pc.ps_vr_remote and not pc.gamepad_forwarding(),"One player at a time")
+	assert(sent.call()==[[host.epoch,8,0,0]] and pc.ps_vr_remote and not pc.gamepad_forwarding(),"One player at a time")
 	host.data.gamepad = PC.Pad.LOCAL
 	pc._live()
 	pc._poll(48)
@@ -1019,18 +1333,64 @@ func _check_ps5_gamepad(host,pc) -> void:
 	pc._controls()
 	host.inputs.clear()
 	pc._activate(440)
-	assert(sent.call()==[[host.epoch,14,0,0],[host.epoch,8,1,0]])
+	assert(sent.call()==[[host.epoch,8,1,0]])
 	pc._activate(438)
 	assert(sent.call().back()==[host.epoch,8,0,0] and pc.ps_player==PC.Player.NONE)
 	host.data.gamepad = PC.Pad.ABSENT
 	pc._poll(49)
 	assert(pc._pad==PC.Pad.ABSENT and pc.state=="controls")
+	# Disconnected and back in the game: the gamepad is still chosen, and the console answers seconds later.
+	host.data.gamepad = PC.Pad.LOCAL
+	pc._activate(440)
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(50)
+	pc._command("start")
+	assert(pc.state=="checking" and pc.ps_player==PC.Player.PAD and not pc.gamepad_forwarding())
+	host.inputs.clear()
+	host.data = {"epoch":host.epoch,"state":"playing","gamepad":PC.Pad.LOCAL}
+	pc._poll(51)
+	assert(sent.call()==[[host.epoch,8,1,0]] and pc.state=="live","Asked for without choosing it again")
+	host.data.gamepad = PC.Pad.WAITING
+	for i in 20: pc._poll(52+i)
+	assert(sent.call().size()==1 and pc.gamepad_forwarding(),"Asked for once, it waits for the console")
+	host.data.gamepad = PC.Pad.REMOTE
+	pc._poll(80)
+	assert(pc.state=="live" and pc._pad==PC.Pad.REMOTE and pc.ps_player==PC.Player.PAD)
+	pc._controls()
+	pc._activate(438)
+	host.data.gamepad = PC.Pad.ABSENT
+	pc._poll(81)
 	host.data = original
 	host.inputs.clear()
+
+func _check_map_labels(pc, expected: int) -> void:
+	# The words lie on top of the drawing, so every language must fit between its lines.
+	var spoken: String = pc.I18n.language if "language" in pc.I18n else "en"
+	for language in pc.I18n.ids():
+		pc.I18n.use(language)
+		pc.refresh()
+		var boxes := []
+		for label in pc.find_children("*","Label3D",true,false):
+			if label.is_queued_for_deletion() or not label.visible or label.text.is_empty(): continue
+			if label.get_parent() != pc or label.autowrap_mode != TextServer.AUTOWRAP_OFF: continue
+			# A label measures itself only after a frame, so the font is asked.
+			var height: int = label.font_size/pc.TEXT_RASTER_SCALE
+			var extent := Vector2(pc.text_width(label.text,height),height*.0011)
+			var area := Rect2(Vector2(label.position.x,label.position.y)-extent*.5,extent)
+			if label.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT: area.position.x = label.position.x
+			if label.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT: area.position.x = label.position.x-extent.x
+			for button in pc._buttons: assert(not button.rect.intersects(area),"%s: %s lies under a button" % [language,label.text])
+			assert(Rect2(-.67,-.44,1.34,.88).encloses(area),"%s: %s leaves the page" % [language,label.text])
+			for other in boxes: assert(not other[0].intersects(area),"%s: %s runs into %s" % [language,label.text,other[1]])
+			boxes.append([area,label.text])
+		assert(boxes.size() >= expected,"%s: %d" % [language,boxes.size()])
+	pc.I18n.use(spoken)
+	pc.refresh()
 
 func _check_ps5_window(host,pc,view) -> void:
 	var triggers: RefCounted = pc.ps_triggers
 	_check_vr_triggers(triggers)
+	_check_motion()
 	assert(triggers.amount(0.0)==0 and triggers.amount(.5)==128 and triggers.amount(1.0)==255)
 	var effects := PackedByteArray()
 	effects.resize(22)
@@ -1068,26 +1428,22 @@ func _check_ps5_window(host,pc,view) -> void:
 	# The map of both controllers: opened by itself the first time only, and from its button.
 	pc._activate(pc.KEYS_BUTTON)
 	assert(pc.state=="settings" and pc.tab==pc.KEYS_TAB and pc._buttons.any(func(b): return b.target==pc.CLOSE))
-	# The words lie on top of the drawing, so every language must fit between its lines.
-	var spoken: String = pc.I18n.language if "language" in pc.I18n else "en"
-	for language in pc.I18n.ids():
-		pc.I18n.use(language)
-		pc.refresh()
-		var boxes := []
-		for label in pc.find_children("*","Label3D",true,false):
-			if label.is_queued_for_deletion() or not label.visible or label.text.is_empty(): continue
-			if label.get_parent() != pc or label.autowrap_mode != TextServer.AUTOWRAP_OFF: continue
-			# A label measures itself only after a frame, so the font is asked.
-			var height: int = label.font_size/pc.TEXT_RASTER_SCALE
-			var extent := Vector2(pc.text_width(label.text,height),height*.0011)
-			var area := Rect2(Vector2(label.position.x,label.position.y)-extent*.5,extent)
-			if label.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT: area.position.x = label.position.x
-			assert(Rect2(-.67,-.44,1.34,.88).encloses(area),"%s: %s leaves the page" % [language,label.text])
-			for other in boxes: assert(not other[0].intersects(area),"%s: %s runs into %s" % [language,label.text,other[1]])
-			boxes.append([area,label.text])
-		assert(boxes.size() >= 20,"%s: %d" % [language,boxes.size()])
-	pc.I18n.use(spoken)
-	pc.refresh()
+	_check_map_labels(pc,20)
+	# Another pair for the right hand: the drawing, the line of key names and the saved choice follow.
+	var drawing := func() -> Texture2D:
+		for node in pc.find_children("*","MeshInstance3D",true,false):
+			if not node.is_queued_for_deletion() and node.mesh is QuadMesh and node.mesh.size.is_equal_approx(PC.KeyMap.SIZE*.001):
+				return node.material_override.albedo_texture
+		return null
+	var first: Texture2D = drawing.call()
+	assert(first and pc.ps_triggers.layout==0)
+	pc._activate(pc.LAYOUT_BUTTON+1)
+	assert(pc.state=="settings" and pc.tab==pc.KEYS_TAB and drawing.call()!=first,"The map shows the chosen keys")
+	assert(pc.ps_triggers.layout==1 and host.settings.get_value("ps5","face_layout")==1)
+	pc._input_mode = "controller"
+	assert(pc._stream_hint().begins_with("A ×   B □   X ○   Y △   ·"),pc._stream_hint())
+	pc._activate(pc.LAYOUT_BUTTON)
+	assert(drawing.call()==first and pc._stream_hint().begins_with("A ×   B ○   X □   Y △   ·"))
 	pc._back()
 	assert(pc.state=="controls")
 	host.inputs.clear()
@@ -1098,9 +1454,6 @@ func _check_ps5_window(host,pc,view) -> void:
 	pc._activate(pc.CLOSE)
 	assert(pc.state=="live" and pc.ps_vr_remote,"Continue goes straight to the game")
 	pc._controls()
-	host.inputs.assign(host.inputs.filter(func(e): return e[1]==14))
-	host.inputs = host.inputs.slice(-1)
-	assert(host.inputs.filter(func(e): return e[1]==14)==[[host.epoch,14,1,0]],"The console gets a controller only from here on")
 	pc._live()
 	var output: int = pc._output_frames
 	var last: int = pc._last_frame
@@ -1127,10 +1480,8 @@ func _check_ps5_window(host,pc,view) -> void:
 			assert(pc.state == "live" and pc._grip.capture.is_empty(),"PS5 gets game inputs, not local back/drag")
 	pc.press_action("left_hand","menu_button")
 	assert(pc.state=="controls","Left menu still opens stream controls")
-	host.inputs.clear()
 	pc._activate(438)
 	assert(pc.ps_player==PC.Player.NONE and not pc.ps_vr_remote,"Switch back to adjusting the screen")
-	assert(host.inputs.filter(func(e): return e[1]==14)==[[host.epoch,14,0,0]],"The console is told the headset let go")
 	pc._live()
 	pc.press_action("left_hand","by_button")
 	assert(pc.state=="controls","Y returns to local menu behavior after switching off")
@@ -1151,6 +1502,13 @@ func _check_ps5_window(host,pc,view) -> void:
 		assert(button.visible and button._buttons.map(func(b): return b.target) == [button.MENU,button.LEFT,button.UP,button.DOWN,button.RIGHT,button.CREATE,button.TOUCHPAD,button.PS,button.OPTIONS])
 		var places: Array = button._buttons.map(func(b): return b.node.position.x)
 		assert(places.slice(1,5).all(func(x): return x < 0) and places.slice(5).all(func(x): return x > 0),"D-pad left of the menu key, the other four right of it")
+		# Below the picture but on no key, where the ray of a hand held low lies: that is no pointing. It would
+		# keep the trigger from the game and the motion sensors still.
+		host.aim_local(view,view.position_at(Vector2(.97,1.04)),hand)
+		pc._point(.01)
+		assert(button.visible and button.pointed(hand)==0)
+		host.aim_local(view,view.position_at(Vector2(.5,1.04)),hand)
+		pc._point(.01)
 		# Chiaki's bits. The keys work whoever plays.
 		for player in [PC.Player.NONE,PC.Player.VR]:
 			pc.ps_player = player
@@ -1169,7 +1527,23 @@ func _check_ps5_window(host,pc,view) -> void:
 			if player == PC.Player.VR: pc.press_action(hand,"trigger_click")
 			assert(host.inputs.is_empty())
 			triggers.last.fill(0)
+		# A gamepad on the headset lacks only these two.
+		pc.ps_player = PC.Player.PAD
+		host.aim_local(view,view.position_at(Vector2(.5,1.04)),hand)
+		pc._point(.01)
+		assert(button._buttons.map(func(b): return b.target) == [button.MENU,button.PS,button.TOUCHPAD])
+		for key in [[button.PS,15],[button.TOUCHPAD,14]]:
+			var face: Node3D = button._buttons.filter(func(b): return b.target==key[0])[0].node
+			host.rays[hand] = [Vector3.ZERO,face.global_position.normalized()]
+			pc._point(.01)
+			host.inputs.clear()
+			pc.press_action(hand,"trigger_click")
+			pc.release_action(hand,"trigger_click")
+			assert(host.inputs==[[host.epoch,13,key[1],0]])
 		pc.ps_player = PC.Player.NONE
+		host.rays[hand] = [Vector3.ZERO,button.global_position.normalized()]
+		pc._point(.01)
+		assert(button._buttons.size()==9,"The whole row again without the gamepad")
 		host.inputs.clear()
 		host.rays[hand] = [Vector3.ZERO,button.global_position.normalized()]
 		pc._point(.01)
@@ -1496,6 +1870,12 @@ func _check_direct_display(host) -> void:
 	view._enhanced_sent = view.picture_values
 	view.returned_to_desktop = false
 	assert(view._present_picture()=="" and not processed.submitted and layer.submitted)
+	# Its time starts with the stream's first frame: a PS5 needs longer for that one than the limit.
+	view.frames_arrived = false
+	view._enhanced_deadline = Time.get_ticks_msec()-1
+	assert(view._present_picture()=="" and view._enhanced==processed)
+	view.frames_arrived = true
+	assert(view._present_picture()=="" and view._enhanced_deadline>Time.get_ticks_msec()+view.PICTURE_WAIT_MS-1000)
 	view._enhanced_ready = true
 	assert(view._present_picture()=="" and processed.submitted and not layer.submitted)
 	assert(processed.crop_sent==view.crop and processed.bend_sent==view.shape)
@@ -1661,6 +2041,50 @@ func _check_sbs(host,pc,view) -> void:
 	pc._mode(0)
 	pc._restore_desktop()
 	host.rays.clear()
+
+## The depth model is the one videos and web pages use. A stream converting now goes on with the chosen one, and the
+## page has room for the row: the panel is taller there, its title and tabs where every other page has them.
+func _check_depth_model(host,pc) -> void:
+	var previous = pc.screen
+	var view := StreamingScreen.new()
+	host.add_child(view)
+	pc.screen = view
+	view.pixels = Vector2i(1920,1080)
+	view.reset_pose(Transform3D.IDENTITY)
+	view.desktop = StreamPage.new()
+	view.show()
+	assert(not host.settings.has_section_key("video",PC.DepthModel.KEY) and pc._model_setting(PC.DepthModel.KEY)==PC.DepthModel.OWN)
+	pc._mode(1)
+	view.depth.available = true
+	assert(view.present()=="" and view.switched)
+	pc._controls()
+	pc._activate(75)
+	pc._activate(90)
+	var place := func(target: int) -> Rect2: return pc._buttons.filter(func(b): return b.target==target)[0].rect
+	var fixed := [90,91,92,93,98,1,pc.CLOSE].map(place)
+	var top := func() -> float: return pc._backdrop.position.y+pc._backdrop.mesh.size.y*.5
+	var edge: float = top.call()
+	var short: float = pc._backdrop.mesh.size.y
+	pc._activate(91)
+	assert([90,91,92,93,98,1,pc.CLOSE].map(place)==fixed and is_equal_approx(top.call(),edge) and pc._backdrop.mesh.size.y > short+.07)
+	var panel := Rect2(Vector2(pc._backdrop.position.x,pc._backdrop.position.y)-pc._backdrop.mesh.size*.5,pc._backdrop.mesh.size)
+	for i in pc._buttons.size():
+		assert(panel.grow(-.02).encloses(pc._buttons[i].rect) or pc._buttons[i].target < 0,"%d is at the edge" % pc._buttons[i].target)
+		for j in i: assert(not pc._buttons[i].rect.intersects(pc._buttons[j].rect),"%d and %d overlap" % [pc._buttons[i].target,pc._buttons[j].target])
+	var offered := func() -> Array: return pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")==PC.DepthModel.KEY)
+	assert(offered.call().size()==2)
+	for step in [[1,PC.DepthModel.ZIP],[0,PC.DepthModel.OWN]]:
+		var running = view.depth
+		assert(pc.fields.action(offered.call()[step[0]].target))
+		assert(host.settings.get_value("video",PC.DepthModel.KEY)==step[1] and not host.settings.has_section_key("pc",PC.DepthModel.KEY))
+		assert(view.depth!=running and view.layout==1 and pc.state=="settings" and pc.tab==1,"The stream goes on in 3D with "+step[1])
+	var kept = view.depth
+	assert(pc.fields.action(offered.call()[0].target) and view.depth==kept,"The model in use is not started again")
+	pc._mode(0)
+	assert(pc.fields.action(offered.call()[1].target) and not view.depth and view.layout==0,"In 2D it is only remembered")
+	host.settings.erase_section_key("video",PC.DepthModel.KEY)
+	pc.screen = previous
+	view.free()
 
 func _check_depth_and_scale(host,pc) -> void:
 	# Use a recording substitute only for the Android-only decoder target switch.

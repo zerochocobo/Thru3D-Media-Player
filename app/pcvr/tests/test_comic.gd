@@ -45,6 +45,9 @@ func run() -> void:
 	var first := Drawn.page(Drawn.FIRST)
 	var second := Drawn.page(Drawn.SECOND)
 	for item in [["1.png",first],["2.png",second]]: item[1].save_png(folder.path_join(item[0]))
+	var config := ConfigFile.new()
+	config.set_value("appearance","background","dark")
+	config.save("user://pcvr-comic-tests.cfg")
 	app = Harness.new()
 	app.settings_path = "user://pcvr-comic-tests.cfg"
 	root.add_child(app)
@@ -52,8 +55,11 @@ func run() -> void:
 	await process_frame
 	app._show_recent_menu()
 	files = app.recent_menu.platform
-	await rules(first,second)
-	if not failed: await viewer()
+	# [-- rules|viewer|strip] runs a part of it.
+	var parts := {"rules":rules.bind(first,second),"viewer":viewer,"strip":strip}
+	var chosen := Array(OS.get_cmdline_user_args()).filter(func(name): return parts.has(name))
+	for name in parts:
+		if not failed and (chosen.is_empty() or name in chosen): await parts[name].call()
 	finish()
 
 ## The numbers are far from the viewer's own, which keeps asking about its page.
@@ -113,6 +119,7 @@ func rules(first: Image,second: Image) -> void:
 		check(status(1006).state=="ready","A lost page reader is replaced")
 	else: check(status(1005).state=="ready","A lost page reader is replaced")
 	await turned(comic,first,second,plain)
+	await pieces(comic,first,second)
 	files.comic_reader_release()
 	check(comic._child.is_empty() and comic.known.is_empty(),"Released")
 	files.comic_reader_speech_enabled(true)
@@ -120,6 +127,25 @@ func rules(first: Image,second: Image) -> void:
 func show_page(epoch: int,index: int,image: Image,ahead := false) -> bool:
 	if ahead: return files.comic_reader_ahead(epoch,index,image.get_width(),image.get_height(),image.get_data())
 	return files.comic_reader_page(epoch,index,image.get_width(),image.get_height(),image.get_data())
+
+## A strip's sections: many, each told once, let go of one by one, and spoken when asked for.
+func pieces(comic: Node,first: Image,second: Image) -> void:
+	check(files.comic_reader_begin(1020) and not files.comic_reader_page(1020,2,first.get_width(),first.get_height(),first.get_data()) and not files.comic_reader_forget(1020,0),"Facing pages are two")
+	check(files.comic_reader_sections(1021) and show_page(1021,31,first) and show_page(1021,4,second) and not show_page(1021,32,first) and not show_page(1021,4,second),"Up to 32 sections")
+	check(await until(func(): return comic.pages.size()==2,60) and texts(1021).size()==3,"Both read %s"%[texts(1021)])
+	var seen := int(status(1021).revision)
+	files.comic_reader_forget(1021,4)
+	check(status(1021).pages.map(func(page): return int(page.page))==[31] and show_page(1021,4,second),"One is let go of and its place is free")
+	check(await until(func(): return comic.pages.size()==2,20) and status(1021,seen).pages.map(func(page): return int(page.page))==[4],"Only the new one is told")
+	await until(func(): return not comic._task,20)
+	check(comic.speech.bubbles.values().all(func(bubble): return bubble.complete),"Nothing is spoken unasked")
+	files.comic_reader_configure("Yuewen","auto")
+	files.comic_reader_speech_enabled(true)
+	var block := int(comic.pages[31].blocks.filter(func(row): return row.eligible)[0].id)
+	check(files.comic_reader_queue(1021,31,block) and not files.comic_reader_queue(1021,31,999) and not files.comic_reader_queue(1020,31,block),"Asked for by its number %d of %s"%[block,[comic.speaking,comic.voice,comic.target]])
+	check(await until(func(): return status(1021).ready_audio==1,60),"and spoken into memory")
+	files.comic_reader_configure("Xiaoyu","auto")
+	files.comic_reader_speech_enabled(false)
 
 ## Turning pages faster than they are read.
 func turned(comic: Node,first: Image,second: Image,plain: Image) -> void:
@@ -166,7 +192,7 @@ func viewer() -> void:
 	check(await until(func(): return app.photo_active and photo._texture!=null and not photo.loading),"Picture on screen")
 	var reader: RefCounted = photo.comic
 	var bar: Node = app.photo_menu
-	check(reader.supported() and not reader.active() and files._comics._child.is_empty(),"Nothing runs until asked")
+	check(reader.supported() and not reader.active() and (files._comics==null or files._comics._child.is_empty()),"Nothing runs until asked")
 	if not bar.visible: bar.toggle()
 	await process_frame
 	var offered: Array = bar._buttons.filter(func(button): return button.target in [bar.PHOTO_TRANSLATION,bar.PHOTO_COMIC_VOICE])
@@ -197,6 +223,65 @@ func viewer() -> void:
 	photo.close_image()
 	await process_frame
 	check(not reader.enabled and not words.enabled and files._comics._child.is_empty() and files._comics.speech.engine.child.is_empty(),"All closed with the picture")
+
+## A long page as a strip: read in sections that share a stretch, pointed at and read out.
+func strip() -> void:
+	var first := Drawn.page(Drawn.FIRST)
+	var second := Drawn.page(Drawn.SECOND)
+	var long := Image.create_empty(900,3200,false,Image.FORMAT_RGB8)
+	for index in 4: long.blit_rect([first,second][index%2],Rect2i(0,0,900,800),Vector2i(0,index*800))
+	DirAccess.make_dir_recursive_absolute(folder.path_join("strip"))
+	long.save_png(folder.path_join("strip/a.png"))
+	first.save_png(folder.path_join("strip/b.png"))
+	var menu: Node = app.recent_menu
+	var photo: Node = app.photo
+	if not menu.visible: app._show_recent_menu()
+	menu.media_filter = 2
+	menu.section = menu.Section.LOCAL
+	menu._local_stack.assign([{"id":folder.substr(0,3),"title":"Disk"},{"id":folder.path_join("strip"),"title":"Strip"}])
+	menu._load_section()
+	var uri := Files.video_uri(folder.path_join("strip/a.png"))
+	check(await until(func(): return menu.rows.any(func(row): return row.get("uri","")==uri)),"Strip listed")
+	if failed: return
+	menu._choose(menu.rows.filter(func(row): return row.get("uri","")==uri)[0])
+	check(await until(func(): return app.photo_active and photo._texture!=null and not photo.loading),"The long page is on show")
+	menu.dismiss()
+	photo.set_layout_mode(5)
+	var reader: RefCounted = photo.comic
+	var wrap: Node = photo.wrap
+	app._show_player_menu()
+	await process_frame
+	var bar: Node = app.photo_menu
+	check(bar._buttons.filter(func(button): return button.target in [bar.PHOTO_TRANSLATION,bar.PHOTO_COMIC_VOICE] and button.enabled).size()==2,"Both are offered for a strip")
+	bar._activate(bar.PHOTO_COMIC)
+	bar.toggle()
+	check(reader.enabled,"Reading aloud goes on")
+	if failed: return
+	check(await until(func(): return reader.sections!=null and reader.sections.known.size()>=2 and reader.sections._waiting.is_empty() and not reader.sections._more,60),"Its sections are read %s %s %s"%[reader.state,reader.sections.known.values().map(func(section): return section.state) if reader.sections else [],wrap.pages.pages.values().map(func(entry): return [entry.get("state"),entry.get("native")])])
+	if failed: return
+	wrap.jump(0,0.7)
+	await create_timer(0.3).timeout
+	check(await until(func(): return reader.sections._waiting.is_empty() and not reader.sections._more and reader.sections._thread==null,60),"and those further down")
+	var found: Array = reader.sections.live.map(func(one): return [one.at,roundi((one.rect.get_center().y*[3200.0,800.0][one.at]+[0,3200][one.at])/800.0-0.5),one.block.text])
+	found.sort()
+	var wanted := [[0,0,"WHERE ARE WE GOING?"],[0,0,"今天天气真好我们出去玩吧"],[0,1,"日本の夏はとても暑い"],[0,2,"WHERE ARE WE GOING?"],[0,2,"今天天气真好我们出去玩吧"],[0,3,"日本の夏はとても暑い"],[1,4,"WHERE ARE WE GOING?"],[1,4,"今天天气真好我们出去玩吧"]]
+	check(found==wanted,"Each bubble once and where it is drawn: %s"%[found])
+	var before: int = files._comics.speech.finished
+	check(await until(func(): return wrap.resting(),5),"At rest")
+	for one in reader.sections.live.filter(func(item): return item.at==0 and item.rect.position.y*3200>1600 and item.block.text==wanted[1][2]):
+		var cell: Dictionary = wrap._walk(wrap._window().x,wrap._window().y).filter(func(item): return item.at==0)[0]
+		var middle: Vector2 = one.balloon.get_center()
+		var spot: Vector3 = preload("res://scripts/comic_arc.gd").point(wrap._frame(),wrap.view().distance,wrap.zero+(cell.from+(cell.to-cell.from)*middle.y)/wrap._k(),(middle.x-0.5)*wrap._height())
+		var eye: Vector3 = app.xr_camera.global_position
+		app.aim = [eye,(spot-eye).normalized()]
+	check(app.aim!=null and await until(func(): return reader.speech_state=="speaking",40),"Pointing at a bubble of the strip reads it "+str(reader.speech_state))
+	check(await until(func(): return files._comics.speech.finished==before+1,30),"to its end")
+	app.aim = null
+	photo.set_layout_mode(0)
+	check(await until(func(): return not photo.loading and photo._texture!=null and reader.state in ["ready","no_dialogue"] and reader.pages.size()==1,60),"One picture reads as one page again "+str(reader.state))
+	photo.close_image()
+	await process_frame
+	check(not reader.enabled and files._comics._child.is_empty(),"All closed again")
 
 func finish() -> void:
 	app.queue_free()

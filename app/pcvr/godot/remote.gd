@@ -20,6 +20,11 @@ var _stream: VideoStream
 var texture: Texture2D
 var frame_number := 0
 var discovery := true
+## Both VR controllers as the one gamepad the computer sees: buttons, left stick, right stick, triggers.
+const CONTROLLERS := 15
+var _held := [0,0,0,0,0,0,0]
+var _motors := 0 # what the game asks now, heavy << 8 | light
+var _shaken := 0 # and the most it asked since somebody last looked
 
 class Pipe extends "res://pcvr/services.gd":
 	func _exchange(pipe: FileAccess,packet: Dictionary) -> Dictionary:
@@ -86,6 +91,9 @@ func _clear() -> void:
 	_stream = null
 	texture = null
 	_events = []
+	_held = [0,0,0,0,0,0,0]
+	_motors = 0
+	_shaken = 0
 	_shown = false
 
 func pc_command(operation: String,args: String) -> int:
@@ -111,13 +119,44 @@ func pc_status() -> String:
 	return JSON.stringify(_status)
 
 func pc_input(epoch: int,type: int,x: int,y: int,text: String) -> void:
-	if not _focused or epoch!=_epoch or _status.state!="playing" or type<0 or type>12: return
+	if not _focused or epoch!=_epoch or _status.state!="playing" or type<0 or type>14: return
 	if type==0 and not _events.is_empty() and _events.back()[0]==0: _events.pop_back()
+	_queue([type,x,y,text.left(512)])
+
+func _queue(row: Array) -> void:
 	if _events.size()>=255:
 		# Never leave held keys or a borrowed controller behind after an overflow.
 		pc_command("stop","{}")
 		return
-	_events.append([type,x,y,text.left(512)])
+	_events.append(row)
+
+## The names are the headset plugin's: a PS5 there, a computer on both.
+func ps5_xr(epoch: int,buttons: int,lx: int,ly: int,rx: int,ry: int) -> void:
+	_controllers(epoch,[buttons,lx,ly,rx,ry,_held[5],_held[6]])
+
+## No resistance comes back: an Xbox gamepad has none.
+func ps5_triggers(epoch: int,left: int,right: int) -> PackedByteArray:
+	_controllers(epoch,_held.slice(0,5)+[left,right])
+	return PackedByteArray()
+
+## Samples waiting for the next packet become one, unless a key or a trigger changed between them.
+func _controllers(epoch: int,now: Array) -> void:
+	if not _focused or epoch!=_epoch or _status.state!="playing" or now==_held: return
+	_held = now
+	if not _events.is_empty() and _events.back()[0]==CONTROLLERS and _presses(_events.back().slice(1))==_presses(now): _events.pop_back()
+	_queue([CONTROLLERS]+now)
+
+static func _presses(pad: Array) -> Array:
+	return [pad[0],signi(pad[5])+int(pad[5]>127),signi(pad[6])+int(pad[6]>127)]
+
+func ps5_rumble(epoch: int) -> int:
+	if epoch!=_epoch or _status.state!="playing": return 0
+	var felt := _stronger(_shaken,_motors)
+	_shaken = 0
+	return felt
+
+static func _stronger(a: int,b: int) -> int:
+	return maxi(a>>8,b>>8)<<8 | maxi(a&255,b&255)
 
 func focus(value: bool) -> void:
 	if value==_focused: return
@@ -170,6 +209,8 @@ func _process(_delta: float) -> void:
 				_failed("unavailable")
 				return
 			_status = reply.status
+			_motors = int(reply.get("motors",0))
+			_shaken = _stronger(_shaken,_motors)
 			if reply.has("store"):
 				_ack.saved = _pairs.write_text(reply.store)
 			if _status.state=="playing" and _stream and _focused:

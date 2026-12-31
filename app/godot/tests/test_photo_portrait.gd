@@ -34,6 +34,12 @@ class CacheHost extends Host:
 	func preload_reading_photo(_uri: String) -> int: return 0
 	func activate_photo(_id: int) -> bool: return true
 
+class TurnHost extends Host:
+	func prepare_photo_3d_rotated(id: int, strength: float, rotation: int) -> bool:
+		depth_requests.append({"id":id,"strength":strength,"rotation":rotation}); return true
+	func prepare_photo_portrait_rotated(id: int, token: int, strength: float, rotation: int) -> bool:
+		requests.append({"id":id,"token":token,"strength":strength,"rotation":rotation}); return true
+
 class SplatHost extends Host:
 	var detail_runs := 0
 	func photo_splat_detail(_path: String, _rgb: PackedByteArray, _width: int, _height: int) -> PackedByteArray:
@@ -307,6 +313,37 @@ func _run() -> void:
 		switching.set_portrait(false); switching.gallery._process(0.2)
 		check(switching.gallery.mode == layout and not switching.portrait_presentation_active(), "Layout %d restores its original presentation on explicit exit" % layout)
 		switching.free()
+	# The cutout switches 2D to 3D on. With the spatial view preferred, that view then follows every picture:
+	# it must hand over to the cutout, not lock its button until the picture is opened again.
+	for turned in [0, 90]:
+		var space := Photo.new(); space.history_enabled = false; var space_host := TurnHost.new(); space.platform = space_host
+		space.mode_memory = Memory.new(folder.path_join("space-%d" % turned))
+		root.add_child(space); space.set_process(false); space.gallery.set_process(false)
+		space.auto_depth = false; space.spatial_preferred = true; space.depth_strength = 1.0; space.set_screen_curve(30)
+		var space_uri := "file://"+ProjectSettings.globalize_path(source)
+		space.queue.assign([{"uri":space_uri,"title":"one"},{"uri":space_uri+"?2","title":"two"},{"uri":space_uri+"?3","title":"three"}])
+		space._accept({"image":image,"info":{},"depth_data":depth_data},{"id":70,"index":0}); space.finish_transition()
+		check(space.set_portrait(true) and space.portrait_requested, "A flat photo enters portrait while the spatial view is preferred")
+		space.set_portrait(false); space._maybe_start_spatial()
+		check(space.spatial_requested and space.snapshot().portrait_available, "The spatial view that follows a cutout keeps the portrait button available")
+		if turned != 0: space._image_rotations[space_uri+"?2"] = float(turned)
+		check(space.select_image(1), "The next photo can be chosen from the spatial view")
+		space._accept({"image":image,"info":{},"depth_data":depth_data},{"id":space._request,"index":1}); space.finish_transition(); space._maybe_start_spatial()
+		check(space.spatial_requested and space.snapshot().portrait_available, "The next photo's portrait button is available too")
+		var asked := space_host.requests.size()
+		check(space.set_portrait(true) and space.portrait_requested and not space.spatial_requested and space.spatial_preferred, "Portrait takes over from the spatial view without forgetting that choice")
+		if turned != 0:
+			check(space_host.requests.size() == asked and space_host.depth_requests.back().rotation == turned, "A turned photo first gets a pair of its own direction")
+			var turned_depth := depth_data.duplicate(); turned_depth["rotation"] = turned
+			space._finish_depth(space._display_request, turned_depth, false)
+		check(space_host.requests.size() == asked+1 and space_host.requests.back().rotation == turned, "Its mask is requested from the finished pair")
+		check(space.screen_curve == 0 and not space.can_spatial(), "The cutout is flat and the spatial view stays away")
+		space.set_portrait(false); check(is_equal_approx(space.screen_curve, 30), "Leaving restores the screen's own curve, not the spatial view's flat one")
+		if turned == 0:
+			space._maybe_start_spatial(); check(space.spatial_requested, "The spatial view returns after the cutout")
+			space.select_image(2); space._accept({"image":image,"info":{"native_stereo":true,"stereo_sbs":true}},{"id":space._request,"index":2}); space.finish_transition()
+			check(not space.snapshot().portrait_available, "A native stereo photo still has no portrait")
+		space.free()
 	for bad in [{"width":8194},{"width":319},{"format":"rgba"},{"strength":3},{"height":5000}]:
 		var invalid := payload.duplicate(); invalid.merge(bad,true)
 		check(Photo._read_portrait(invalid).is_empty(), "Malformed mask metadata is rejected")
@@ -412,9 +449,12 @@ func _run() -> void:
 	var hand_position: Vector3 = head.origin + viewer._level(-head.basis.z) * viewer.HAND_AHEAD + Vector3.DOWN * viewer.HAND_DROP
 	check(viewer.snapshot().scale_mode == "hand" and is_equal_approx(viewer.props.size_of(viewer.item()), viewer.HAND_SIZE), "A converted photo opens at hand size")
 	check(holder.global_position.is_equal_approx(hand_position), "A converted photo floats within reach")
-	viewer.command("size", "real")
+	viewer.command("hand", false)
+	check(viewer.scale_mode == "chosen" and is_equal_approx(holder.global_basis.get_scale().x, minf(1.0, viewer.scale_range(viewer.item().longest).y)),
+		"Let go of, a model that opened in the hand stands in the room")
+	viewer.command("scale", {"source_uri": viewer.current, "value": viewer.Bar.scale_value(.5)})
 	viewer.command("reset", null)
-	check(viewer.scale_mode == "real" and is_equal_approx(holder.global_basis.get_scale().x, 1.0), "Reset respects a chosen size preset")
+	check(viewer.scale_mode == "chosen" and is_equal_approx(holder.global_basis.get_scale().x, .5), "Reset respects a chosen size")
 	holder.global_basis = holder.global_basis.scaled(Vector3.ONE * .6)
 	await process_frame
 	await process_frame

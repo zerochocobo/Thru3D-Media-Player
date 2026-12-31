@@ -89,6 +89,8 @@ const FpsOverlay := preload("res://scripts/fps_overlay.gd")
 const PlaybackStatusOverlay := preload("res://scripts/playback_status_overlay.gd")
 const SeekFeedback := preload("res://scripts/seek_feedback.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
+const CaptureView := preload("res://scripts/capture_view.gd")
+const CaptureName := preload("res://scripts/capture_name.gd")
 const SpeedHold := preload("res://scripts/speed_hold.gd")
 const ReverseHold := preload("res://scripts/reverse_hold.gd")
 const SkipRange := preload("res://scripts/skip_range.gd")
@@ -377,6 +379,7 @@ var interpolation_feedback := preload("res://scripts/interpolation_feedback.gd")
 var upscale_notice := preload("res://scripts/interpolation_feedback.gd").StopNotice.new()
 var _next_interpolation_sample := 0
 var capture_overlay: Node3D
+var capture_frame: Node3D
 var disc_menu_bar: Node3D
 var seek_overlay: Node3D
 var immersive_adjustment_overlay: Node3D
@@ -606,6 +609,8 @@ func _ready() -> void:
 	capture_overlay.stop_requested.connect(func(): if video: video.captures.stop())
 	capture_overlay.cancel_requested.connect(func(): if video: video.captures.cancel_save())
 	camera.add_child(capture_overlay)
+	capture_frame = preload("res://scripts/capture_frame.gd").new()
+	camera.add_child(capture_frame)
 	disc_menu_bar = preload("res://scripts/disc_menu_bar.gd").new()
 	disc_menu_bar.action_requested.connect(_on_disc_menu_bar)
 	add_child(disc_menu_bar)
@@ -746,6 +751,7 @@ func _ready() -> void:
 	video.passthrough_window = passthrough_window
 	_load_passthrough_windows()
 	photo = PhotoDisplay.new()
+	photo.wrap.pixels_per_degree = 20.0 if low_end_gpu else 27.0
 	photo.comic.preferences.load_settings(settings)
 	photo.comic.preferences.save(settings)
 	photo.comic.enabled = photo.comic.preferences.enabled
@@ -903,6 +909,7 @@ func _ready() -> void:
 	video.danmaku.menu = player_menu
 	player_menu.danmaku_panel.player = video.danmaku
 	recent_menu.danmaku_form.player = video.danmaku
+	recent_menu.name_page.captures = video.captures
 	player_menu.state_provider = _menu_state
 	video.listening.auto_started.connect(player_menu.on_listening_auto_started)
 	player_menu.point_pictures.platform = video.platform
@@ -1209,6 +1216,7 @@ func _make_book() -> void:
 	book.picture_wanted.connect(_begin_book_picture)
 	if video: book.narration.models = video.narration.models
 	book.narration.personal_voices = func() -> Array: return video.narration.voice_manager_snapshot().get("narration_personal_voices", []) if video else []
+	if recent_menu: book.bar.quest_hybrid = recent_menu.quest_hybrid
 	book.bar.audio_state = background_audio.snapshot
 	book.bar.music_toggle = background_audio.toggle_pause
 	book.bar.music_requested.connect(_show_book_music)
@@ -1574,6 +1582,8 @@ func _on_external_mouse(data: Dictionary) -> void:
 			var slot: String = external_input.held.get(source, "")
 			if not external_input.overrides.has(slot) and _mouse_drag_depth(clampf(vertical, -3.0, 3.0) * 0.1):
 				external_input.forget(source)
+			elif not external_input.overrides.has(slot) and photo_active and photo.gallery.wrapping() and not _active_menu():
+				external_input.forget(source); photo.wrap.wheel(-clampf(vertical, -3.0, 3.0))
 	_apply_external(changes)
 
 ## A mouse drag consumes the default wheel notch immediately, without leaving a
@@ -1649,6 +1659,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _active_menu() or not video or _viewer().local_uri.is_empty():
 		return
+	if photo_active and photo.gallery.wrapping() and event is InputEventMouse:
+		_wrap_desktop_input(event); return
 	if photo_active and photo.gallery.mode != 0 and event is InputEventMouse:
 		var origin: Vector3 = photo.view_camera.project_ray_origin(event.position)
 		var direction: Vector3 = photo.view_camera.project_ray_normal(event.position)
@@ -1934,6 +1946,8 @@ func _on_pointer_release(action: String, hand: String) -> void:
 					else: tap.dismiss.dismiss()
 			elif _has_open_media() and not _active_menu(): _show_player_menu()
 		return
+	if action == "trigger_click" and photo_active and photo.wrap.capture.get("hand", "") == hand:
+		_release_wrap(hand); return
 	if action == "trigger_click" and photo_active and photo.gallery.capture.get("hand", "") == hand:
 		var ray: Variant = _ray(hand)
 		photo.gallery.release_pointer(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.ZERO, ray != null)
@@ -2266,6 +2280,8 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 			_on_pointer_button(action, hand)
 			return "routed.mouse_pointer"
 		if _head_aims(hand) and _eye_handle_press(hand): return "handled.head_move"
+	if first_press and not controller_bindings.down[hand].has("grip_click") and _capture_frame_press(action):
+		_controller_consumed[hand + "/" + action] = true; return "handled.capture_frame"
 	# The corners too are outside the panel. A chord already begun on this hand keeps its trigger.
 	if first_press and action == "trigger_click" and controller_bindings.down[hand].size() == 1 and _corner_zoom_press(hand): return "handled.corner_zoom"
 	# A plain grip on a hidden panel reveals this hand's ray on release; any other key
@@ -2892,6 +2908,12 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {},
 			host.grip_capture = interface_move.capture
 			stick_controls.suspend()
 		return "handled.browser_move" if not interface_move.capture.is_empty() else "blocked.browser_move"
+	if photo_active and photo.gallery.wrapping() and hit.is_empty():
+		if menu != null and menu != photo_menu: return "ignored.no_move_target"
+		var held := func() -> bool: return controller_bindings.down[hand].has(input) and _ray(hand) != null
+		if ray == null or not photo.wrap.press(hand, ray[0], ray[1], "turn", held): return "ignored.no_move_target"
+		stick_controls.suspend()
+		return "handled.comic_turn"
 	var surface := _viewer()
 	var media_anchor: Variant = photo_magazine_controls.to_global(handle.point) if photo_dot else _media_move_anchor(surface, ray)
 	# Only the auditorium movie is fixed. Alpha cutouts retain the existing flat/VR gestures.
@@ -2929,7 +2951,7 @@ func _begin_interface_move(hand: String, input: String, handle: Dictionary = {},
 			if other and other != menu:
 				if not other.visible: _place_menu(other)
 				targets.append({"node": other, "kind": "menu", "pose": other.global_transform, "key": _menu_key(other)})
-	if move_media and surface and not surface.local_uri.is_empty():
+	if move_media and surface and not surface.local_uri.is_empty() and not (photo_active and photo.gallery.wrapping()):
 		if photo_active and photo.gallery.overview():
 			targets.append({"node": photo.gallery, "kind": "gallery", "pose": photo.gallery.anchor, "key": "gallery"})
 		else:
@@ -3034,6 +3056,7 @@ func _on_picture_center_aligned(hand: String) -> void:
 func _media_move_anchor(surface: Node3D, ray: Variant) -> Variant:
 	if surface == null or surface.local_uri.is_empty() or ray == null: return null
 	if not ray[0].is_finite() or not ray[1].is_finite() or ray[1].length_squared() < 0.00001: return null
+	if photo_active and photo.gallery.wrapping(): return photo.wrap.ray_point(ray[0], ray[1])
 	if photo_active and photo.gallery.overview():
 		var hit: Dictionary = photo.gallery.ray_hit(ray[0], ray[1])
 		return hit.get("point")
@@ -3131,6 +3154,8 @@ func _eye_handle_menu() -> Node3D:
 	var menu := _active_menu()
 	# The attached row only claims menu input on a button. The dot also works with the row folded.
 	if photo_active and photo_magazine_controls and photo_magazine_controls.move_dot_point() != null: return photo_magazine_controls
+	# An open book is no panel: a grip takes the pages themselves. Its dot is under them, and makes way for the ring.
+	if menu == null and book and book.active: return book if book.move_dot_point() != null else null
 	if menu == null or not menu.visible or not menu.has_method("grab_hit") or not menu.has_method("space_locked") or menu.space_locked(): return null
 	# A bar that a grip cannot take hold of (the book's) has no handle either.
 	var backdrop: Variant = menu.get("_backdrop")
@@ -3159,6 +3184,8 @@ func _update_eye_move_handle() -> void:
 		photo_magazine_controls.sync()
 		if not photo_magazine_controls.eligible():
 			_finish_interface_move(); moving = false
+	if moving and book and eye_move_handle.menu == book and not book.movable():
+		_finish_interface_move(); moving = false
 	if moving and interface_move.capture.get("eye_source", "hand") == "hand":
 		var hand: String = interface_move.capture.hand
 		# Bare-hand input is not dispatched during a move: the pinch opening ends it here.
@@ -3217,6 +3244,7 @@ func _gaze_lands(hand: String, ray: Array) -> bool:
 ## A control under the eyes comes first; the dot takes what no control does (a bare panel or a
 ## hover region under the bar does not keep the dot from the eyes).
 func _on_menu_button(menu: Node3D, ray: Array) -> bool:
+	if not menu.has_method("ray_hit"): return false # the book: nothing on it but its pages
 	var hit: Dictionary = menu.ray_hit(ray[0], ray[1])
 	return not hit.is_empty() and hit.get("enabled", true) and int(hit.get("target", -1)) != menu.NONE
 
@@ -3352,12 +3380,14 @@ func _eye_handle_press(hand: String) -> bool:
 		var route := ("handled." if taken else "ignored.") + ("keyboard" if keyboard else "browser_window")
 		Log.record("eye_move_handle", {"hand": hand, "route": route, "menu": "keyboard" if keyboard else "browser"})
 		return taken
-	var route := _begin_interface_move(hand, "trigger_click", {"menu": eye_move_handle.menu, "point": eye_move_handle.local})
-	if route == "handled.interface_move":
+	var on_book: bool = book != null and eye_move_handle.menu == book
+	var route := _begin_book_dot_move(hand) if on_book else _begin_interface_move(hand, "trigger_click", {"menu": eye_move_handle.menu, "point": eye_move_handle.local})
+	var taken: bool = route in ["handled.interface_move", "handled.book_move"]
+	if taken:
 		interface_move.capture["eye_source"] = ("mouse" if mouse_pointer.owning else "head") if _external_press else "hand"
-	Log.record("eye_move_handle", {"hand": hand, "route": route, "menu": _menu_key(eye_move_handle.menu),
+	Log.record("eye_move_handle", {"hand": hand, "route": route, "menu": "book" if on_book else str(_menu_key(eye_move_handle.menu)),
 		"degrees": snappedf(eye_move_handle.degrees_from(ray), 0.1) if ray != null else -1.0})
-	return route == "handled.interface_move"
+	return taken
 
 func _apply_move_distance() -> void:
 	_update_interface_move()
@@ -3470,6 +3500,7 @@ func _on_pointer_button(action: String, hand: String, pinch: Dictionary = {}) ->
 	if action == "by_button" and _cancel_cabin_gift(): return
 	if action == "trigger_click" and _picture_pinch_allowed(hand) and _concert_press(hand): return
 	if action == "trigger_click" and _picture_pinch_allowed(hand) and (_cabin_press_gift(hand) or _cottage_press(hand) or _beach_prop_press(hand)): return
+	if _capture_frame_press(action): return
 	if action == "trigger_click" and _capture_pointer_press(hand): return
 	if action == "trigger_click" and screen_edit_lock.press(hand): return
 	if action == "trigger_click" and _picture_pinch_allowed(hand) and _beach_scene_press(hand): return
@@ -3536,7 +3567,10 @@ func _on_pointer_button(action: String, hand: String, pinch: Dictionary = {}) ->
 				if not _update_menu_pointer(hand, true):
 					var ray: Variant = _ray(hand)
 					# A slider owned by the other hand rejects this press; it is not a screen drag.
-					if menu == player_menu:
+					if photo_active and photo.wrap.adjusting and menu == photo_menu:
+						# The window's edges are adjusted with their panel open; beside them nothing closes it.
+						if ray != null and menu.ray_hit(ray[0], ray[1]).is_empty(): photo.wrap.press(hand, ray[0], ray[1])
+					elif menu == player_menu:
 						if ray != null and menu.ray_hit(ray[0], ray[1]).is_empty() and not _recall_missing_login(menu): _begin_grab(hand)
 					elif ray != null and menu.grab_hit(ray[0], ray[1]).is_empty():
 						if _recall_missing_login(menu): return
@@ -3550,7 +3584,9 @@ func _on_pointer_button(action: String, hand: String, pinch: Dictionary = {}) ->
 				elif not _grab.is_empty(): return
 				else:
 					var ray: Variant = _ray(hand)
-					if ray != null and photo.gallery.press_pointer(hand, ray[0], ray[1]): stick_controls.suspend()
+					if photo.gallery.wrapping():
+						if not photo.wrap.has_capture() and (ray == null or not photo.wrap.press(hand, ray[0], ray[1])): _begin_grab(hand)
+					elif ray != null and photo.gallery.press_pointer(hand, ray[0], ray[1]): stick_controls.suspend()
 					else: _begin_grab(hand)
 			"ax_button": _show_recent_menu()
 			"primary_click":
@@ -3708,6 +3744,7 @@ func _process_main(delta: float) -> void:
 		video.captures.tick()
 		if capture_overlay:
 			capture_overlay.sync(video.captures.status())
+			if capture_frame.visible: capture_frame.sync(video.local_uri, not photo_active and _active_menu() == null and video.captures.can_frame())
 			if capture_overlay.visible:
 				for hand in ["left_hand", "right_hand"]:
 					var capture_ray: Variant = _ray(hand) if _input_focused() else null
@@ -3763,7 +3800,8 @@ func _process_main(delta: float) -> void:
 	if photo and video:
 		var comic_voice: String = photo.comic.preferences.selected_voice()
 		photo.comic.tick(_comic_probe.rays(photo, [_ray("right_hand"), _ray("left_hand")]), photo_active and (_input_focused() or _comic_probe.active()) and not _active_menu() and _grab.is_empty() and photo_hands.owners.is_empty(), comic_voice, photo.comic.preferences.volume / 100.0, photo_active and _input_focused())
-	if photo_active and not _active_menu() and not photo.inspect:
+	if photo_active and photo.gallery.wrapping(): _sync_wrap()
+	elif photo_active and not _active_menu() and not photo.inspect:
 		for hand in ["left_hand", "right_hand"]:
 			var ray: Variant = _ray(hand)
 			photo.gallery.update_pointer(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.ZERO, ray != null)
@@ -3998,7 +4036,7 @@ func _update_adjustment_grid() -> void:
 		or (not gallery and surface.geometry != Geometry.Geometry.FLAT):
 		adjustment_grid.hide()
 		return
-	var in_model: bool = _cinema_scene_active() or (cottage and cottage.visible) or (christmas_cabin and christmas_cabin.visible) or (scene_import and scene_import.movable())
+	var in_model: bool = _in_model_scene()
 	var head: Variant = _head_pose()
 	if not head is Transform3D or (in_model and not settings.get_value("ui", "grid_in_3d_scenes", false)):
 		adjustment_grid.hide()
@@ -4008,6 +4046,9 @@ func _update_adjustment_grid() -> void:
 	var drop := 1.0 if in_model else 1.25
 	if scene_import and scene_import.movable(): drop = minf(drop, scene_import.eye_height() * 0.85)
 	adjustment_grid.show_for(photo.gallery if gallery else surface.panel, head, fixed_pose, drop)
+
+func _in_model_scene() -> bool:
+	return _cinema_scene_active() or (cottage and cottage.visible) or (christmas_cabin and christmas_cabin.visible) or (scene_import and scene_import.movable())
 
 func _adjusting_screen(surface: Node3D) -> bool:
 	if (puzzle_game and puzzle_game.active) or (book and book.active) or _vr_passthrough_active() \
@@ -4020,6 +4061,7 @@ func _adjusting_screen(surface: Node3D) -> bool:
 	if not _grid_stick_hand.is_empty(): return _ray(_grid_stick_hand) != null
 	if _grab.has("resize"): return _ray(_grab.hand) != null
 	if _beach_active() and beach_environment.screen_editing(): return true
+	if photo_active and photo and photo.gallery.wrapping(): return false # the comic's window shows its own edges
 	if photo_active and photo:
 		if _controller_pre_stick_routes.get(_grab.get("hand", "")) == "routed.flat_screen_distance" or photo_hands.mode == "dual" or photo.gallery.scaling_with_hands(): return true
 	if player_menu is PlayerMenu and not player_menu._adjust_hand.is_empty() and player_menu == _active_menu():
@@ -4144,6 +4186,7 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 		if menu: _update_controls_visibility(menu)
 		if _cinema_input_blocked(): return "blocked.cinema_input"
 		return "blocked.cinema_wait_for_center" if waiting else "routed.cinema_movement"
+	if photo_active and photo.gallery.wrapping() and not _chord_held("right_hand"): right = _slide_wrap(right)
 	var actions := stick_controls.poll(left, right, video != null) if controller_bindings.overrides.is_empty() and not interface_move.pending() else stick_controls.poll_mapped(left, right, _axis_binding)
 	for hand in ControllerBindings.HANDS:
 		if not _stick_diagnostic_routes.has(hand):
@@ -4727,7 +4770,7 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 		for hand in zoom.consumed: inputs.erase(hand)
 		if not zoom.consumed.is_empty(): stick_controls.suspend(); _grab = {}
 		if zoom.finished: _save_photo_adjustments()
-		var wave_enabled: bool = photo.gallery.overview() and overview_enabled and photo.gallery._swap_phase == 0
+		var wave_enabled: bool = photo.gallery.cards_only() and overview_enabled and photo.gallery._swap_phase == 0
 		var head := xr_camera.global_transform if xr_camera else Transform3D.IDENTITY
 		var waves: Array = memory_swipe.update(inputs, wave_enabled, photo.gallery.has_capture() or inputs.values().any(func(input): return input.get("down", false)), head, XRServer.world_scale, _delta)
 		for detail in memory_swipe.diagnostics: Log.record("memory_wave", detail)
@@ -4739,6 +4782,11 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 		for hand in inputs.keys():
 			if inputs[hand].get("source") != "hand": continue
 			var ray: Variant = _ray(hand)
+			if photo.gallery.wrapping():
+				if inputs[hand].get("pressed", false): photo_hands.cancel(); _on_pointer_button("trigger_click", hand)
+				elif inputs[hand].get("cancelled", false) or not inputs[hand].get("tracked", true): photo.wrap.cancel(hand)
+				if inputs[hand].get("released", false): _on_pointer_release("trigger_click", hand)
+				inputs.erase(hand); continue
 			var reserved: bool = photo.gallery.capture.get("hand", "") == hand
 			var hit: Dictionary = photo.gallery.ray_hit(ray[0], ray[1]) if ray != null else {}
 			if inputs[hand].get("pressed", false) and not hit.is_empty() and (photo.gallery.cards.has(int(hit.index)) or int(hit.index) == photo.gallery.focus):
@@ -4801,6 +4849,7 @@ func _cancel_pointer(hand: String) -> void:
 	if _scene_pinch.hand == hand: _scene_pinch.cancel()
 	if doodle and doodle.active: doodle.cancel(hand)
 	_book_trigger.erase(hand)
+	if photo: photo.wrap.cancel(hand)
 	if _cabin_gifts and _cabin_gifts.carrying_hand == hand: _cancel_cabin_gift()
 	if concert_environment: concert_environment.cancel_console(hand)
 	_release_cabin_gift_press(hand)
@@ -5107,7 +5156,7 @@ func _hand_ray(hand: String) -> bool:
 func _head_dot_hidden(hand: String) -> bool:
 	if not _head_rays.get(hand, false) or passthrough_window.drawing(): return false
 	if is_instance_valid(screen_edit_lock.control) and screen_edit_lock.control.visible: return false
-	if photo_active: return not (photo and photo.gallery.overview())
+	if photo_active: return not (photo and photo.gallery.cards_only())
 	return not (video and video.disc.menu_session)
 
 ## Tells a menu how this hand aims, which decides its beam, dot and tooltip behaviour.
@@ -5238,7 +5287,7 @@ func _update_controller_feedback(delta: float) -> void:
 			scene_import.update_pointer(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.FORWARD, ray != null and focused and _cinema_interaction_owns() and not _cinema_input_blocked())
 		var engaged: bool = not controller_bindings.down[hand].is_empty() \
 			or interface_move.capture.get("hand", "") == hand or _grab.get("hand", "") == hand \
-			or (photo_active and photo.gallery.capture.get("hand", "") == hand)
+			or (photo_active and (photo.gallery.capture.get("hand", "") == hand or photo.wrap.capture.get("hand", "") == hand))
 		# A suspended latch or an unassigned/diagonal axis is not an accepted action.
 		var pointer_engaged: bool = engaged or _menu_pointer_owned(menu, hand)
 		engaged = engaged or stick_controls.active_hands.has(hand.trim_suffix("_hand")) or _menu_pointer_owned(menu, hand)
@@ -5926,6 +5975,88 @@ func _zoom_photo(amount: float, hand: String) -> void:
 	photo.zoom_picture(amount)
 	_grid_stick_hand = hand
 
+# --- Vertical strip and wrap-around (photo.wrap, comic_wrap.gd) ---
+
+var _wrap_stick_free := false
+
+func _release_wrap(hand: String) -> void:
+	var ray: Variant = _ray(hand)
+	var ended: Dictionary = photo.wrap.release(hand)
+	if not ended.has("side") or _active_menu(): return
+	if ray != null and photo.wrap.retry_at(ray[0], ray[1]): return
+	if int(ended.side) == 0: _show_player_menu(); return
+	var direction: int = photo.wrap.side_direction(int(ended.side))
+	Log.record("photo_tap_turn", {"hand":hand, "side":ended.side, "direction":direction, "accepted":photo.navigate(direction)})
+
+## Everything that opens in front of the comic has to be seen and reached there: the picture bar and its panels
+## are brought inside the arc, and behind anything larger the comic waits unseen.
+func _sync_wrap() -> void:
+	var menu := _active_menu()
+	photo.wrap.covered = menu != null and (menu != photo_menu or (_library_is_attached() and recent_menu.visible))
+	photo.wrap.over_scene = _in_model_scene()
+	photo.wrap.focused = _input_focused() and not _background_app_paused and _head_tracked()
+	if menu != null or not photo.wrap.focused: _wrap_stick_free = false
+	if menu != null and not photo.wrap.menu_open: photo.wrap.stop() # the pages do not run on behind it
+	photo.wrap.menu_open = menu != null
+	if menu == photo_menu: _bring_menu_inside(photo_menu, float(photo.wrap.view().distance))
+	if photo.wrap.adjusting and (menu != photo_menu or photo_menu._adjustment != "comic_wrap"): photo.wrap.finish_adjusting()
+	for hand in ["left_hand", "right_hand"]:
+		var ray: Variant = _ray(hand)
+		var free: bool = ray != null and (menu == null or (menu == photo_menu and photo.wrap.adjusting \
+			and (photo.wrap.capture.get("hand", "") == hand or menu.ray_hit(ray[0], ray[1]).is_empty())))
+		photo.wrap.update_pointer(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.ZERO, free)
+
+func _bring_menu_inside(menu: Node3D, radius: float) -> void:
+	var head: Variant = _head_pose()
+	if head == null or not interface_move.capture.is_empty() or menu.get_meta("space_locked", false) or not menu.is_inside_tree(): return
+	var bounds: Rect2 = menu.panel_bounds()
+	var furthest := 0.0
+	for corner in 4:
+		var at := bounds.position + bounds.size * Vector2(corner & 1, corner >> 1)
+		furthest = maxf(furthest, (menu.global_transform * Vector3(at.x, at.y, 0)).distance_to(photo.wrap.anchor.origin))
+	if furthest <= radius - 0.08: return
+	# Nearer and smaller by as much: it looks as large as before.
+	var share := (radius - 0.12) / furthest
+	var pose := menu.global_transform
+	menu.global_transform = Transform3D(pose.basis * share, head.origin + (pose.origin - head.origin) * share)
+	view_follow.capture(_menu_key(menu), head, menu.global_transform)
+
+## The right stick moves the pages. What is left of it goes on to the other actions, which must not zoom or turn as well.
+func _slide_wrap(stick: Vector2) -> Vector2:
+	if stick.length() < 0.2: _wrap_stick_free = true
+	photo.wrap.stick(stick if _wrap_stick_free else Vector2.ZERO)
+	var across := ["stick_left", "stick_right"] if photo.wrap.strip() else ["stick_up", "stick_down"]
+	if across.all(func(input): return controller_bindings.resolve("right_hand", input, _controller_context()) in ["", "photo_zoom_in", "photo_zoom_out", "photo_next", "photo_previous"]):
+		return Vector2.ZERO
+	return Vector2(stick.x, 0) if photo.wrap.strip() else Vector2(0, stick.y)
+
+func _wrap_desktop_input(event: InputEventMouse) -> void:
+	var origin: Vector3 = photo.view_camera.project_ray_origin(event.position)
+	var direction: Vector3 = photo.view_camera.project_ray_normal(event.position)
+	if event is InputEventMouseMotion: photo.wrap.update_pointer("desktop", origin, direction)
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed: photo.wrap.press("desktop", origin, direction)
+		else:
+			var ended: Dictionary = photo.wrap.release("desktop")
+			if not ended.has("side") or photo.wrap.retry_at(origin, direction): return
+			if int(ended.side) == 0: _show_player_menu()
+			else: photo.navigate(photo.wrap.side_direction(int(ended.side)))
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		photo.wrap.wheel(-1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0)
+
+func _adjust_wrap(operation: String) -> void:
+	if not photo.gallery.wrapping(): return
+	match operation:
+		"start": photo.wrap.start_adjusting()
+		"done": photo.wrap.finish_adjusting()
+		"cancel": photo.wrap.finish_adjusting(false)
+		"recenter": photo.wrap.recenter()
+		"defaults": photo.wrap.restore_defaults()
+		"height", "width": photo.wrap.set_fit(operation)
+		_: if operation.begins_with("preset_"): photo.wrap.set_preset(float(operation.trim_prefix("preset_")))
+	photo.changed.emit()
+	_save_photo_adjustments()
+
 ## Right stick press: the picture back at its natural size and distance (the curve stays). It stays
 ## where it is: only the menu's recenter button brings the screen in front of the head again.
 func _reset_picture() -> void:
@@ -5939,6 +6070,8 @@ func _reset_picture() -> void:
 	if _cottage_picture_active():
 		_on_setting_changed("cottage_reset", true)
 		return
+	if photo_active and photo.gallery.wrapping():
+		photo.wrap.set_scale_factor(1.0); photo.changed.emit(); return
 	immersive_sticks.clear_feedback()
 	if _cinema_video_locked() and video.geometry != Geometry.Geometry.FLAT:
 		video.reset_view(); return
@@ -6066,6 +6199,12 @@ func _update_pip_input() -> void:
 	for window in video.pip.windows.values(): window.head_pointers = _head_rays
 	video.pip.update_input(rays, poses, _head_pose(), Time.get_ticks_msec())
 
+## The framed picture is taken wherever the ray points; B puts the frame away and does nothing else.
+func _capture_frame_press(action: String) -> bool:
+	if not capture_frame or not capture_frame.visible or action not in ["trigger_click", "by_button"]: return false
+	if action == "by_button" or video.captures.screenshot(): capture_frame.close()
+	return true
+
 func _capture_pointer_press(hand: String) -> bool:
 	if not capture_overlay or not capture_overlay.visible or not _input_focused(): return false
 	var menu := _active_menu()
@@ -6147,7 +6286,8 @@ func _finish_bar_appearance() -> void:
 func _viewer() -> Node3D:
 	return photo if photo_active and photo else video
 
-func _open_book(uri: String, title: String) -> void:
+## [from] is a book on its way back from the system window, see quest_hybrid.gd.
+func _open_book(uri: String, title: String, from: Dictionary = {}) -> void:
 	_late.need("book")
 	if video_directory: video_directory.cancel()
 	_cancel_video_queue_wait()
@@ -6163,7 +6303,7 @@ func _open_book(uri: String, title: String) -> void:
 	if recent_menu is LibraryMenu and recent_menu.collections.selected_entry.get("uri") == uri:
 		book.origin = recent_menu.collections.selected_location.duplicate(true)
 	else: book.origin = MediaLocation.infer(uri)
-	if not book.open(uri, title): _on_book_closed()
+	if not book.open(uri, title, from): _on_book_closed()
 
 ## Puts the book away for something else that is opening, without bringing the library up.
 func _close_book_quietly() -> void:
@@ -6246,6 +6386,18 @@ func _begin_book_move(hand: String) -> String:
 	stick_controls.suspend()
 	return "handled.book_move"
 
+## Takes hold of the tome by the dot under it, for a pointer with no grip (_gripless).
+func _begin_book_dot_move(hand: String) -> String:
+	var pose: Variant = _ray_move_pose(hand)
+	var head: Variant = _head_pose()
+	if pose == null or head == null: return "blocked.no_move_or_head_pose"
+	if not interface_move.begin(hand, "trigger_click", pose, [_book_move_target()], book.to_global(eye_move_handle.local), head): return "blocked.book_move"
+	interface_move.capture["eye_handle"] = true
+	# A page the other hand was turning is let go: its release is not dispatched during a move.
+	_book_trigger.clear()
+	stick_controls.suspend()
+	return "handled.book_move"
+
 ## The tome as the grip carries it: swung about gravity as photos are, since shortest-arc transport
 ## banks it a little more on every sideways carry until it hangs askew or upside down.
 func _book_move_target() -> Dictionary:
@@ -6263,6 +6415,9 @@ func _book_tick(delta: float) -> void:
 		var size: Vector2 = book.model.page_size
 		var spot: Vector3 = book.model.to_global(Vector3(_book_probe.aim.x * size.x, _book_probe.aim.y * size.y, 0))
 		book.aim(start, (spot - start).normalized(), bool(_book_probe.press), delta, true); return
+	# Carried by its dot: the hand's sweep moves the tome and turns no page.
+	if interface_move.capture.get("eye_handle", false):
+		book.aim(null, null, false, delta, false); return
 	# The hand holding a page keeps it; otherwise the hand pointing at the book, the right one first.
 	var hand := "left_hand" if _book_trigger.get("left_hand", false) and not _book_trigger.get("right_hand", false) else "right_hand"
 	if not _book_trigger.get(hand, false) and not _book_points("right_hand") and _book_points("left_hand"): hand = "left_hand"
@@ -6767,7 +6922,7 @@ func _on_photo_changed() -> void:
 	if not photo_active: return
 	if recent_menu is LibraryMenu and not photo.loading and photo.panel.visible:
 		recent_menu.directory_artwork.observed(photo.local_uri)
-	var gallery_state := "%d/%s/%s" % [photo.gallery.mode, str(photo.gallery._scales), str(photo.gallery._distances)]
+	var gallery_state := _photo_layout_state()
 	if gallery_state != _gallery_saved_state:
 		_gallery_saved_state = gallery_state; _gallery_save_after = Time.get_ticks_msec() + 450
 	if _photo_open_hide_controls and not photo.loading and photo.panel.visible:
@@ -6886,6 +7041,16 @@ func _on_photo_adjustment(key: String, value: Variant) -> void:
 	if not photo_active or not is_finite(float(value)): return
 	_menu_touched_ms = Time.get_ticks_msec()
 	match key:
+		"wrap_before", "wrap_after", "wrap_turn", "wrap_size", "wrap_distance", "wrap_gap":
+			if not photo.gallery.wrapping(): return
+			match key:
+				"wrap_before": photo.wrap.set_edge("from", -float(value))
+				"wrap_after": photo.wrap.set_edge("to", float(value))
+				"wrap_turn": photo.wrap.set_turn(float(value))
+				"wrap_size": photo.wrap.set_size(float(value))
+				"wrap_distance": photo.wrap.set_distance(float(value))
+				"wrap_gap": photo.wrap.set_gap(float(value))
+			photo.changed.emit()
 		"gallery_scale":
 			photo.gallery.set_view_scale(float(value)); photo.changed.emit()
 		"gallery_distance":
@@ -6907,7 +7072,11 @@ func _on_photo_adjustment(key: String, value: Variant) -> void:
 		"edge_feather_strength":
 			photo.set_edge_feather_strength(float(value))
 
+func _photo_layout_state() -> String:
+	return "%d/%s/%s/%s" % [photo.gallery.mode, str(photo.gallery._scales), str(photo.gallery._distances), str(photo.wrap.views)]
+
 func _save_photo_adjustments() -> void:
+	if photo.wrap.adjusting: photo.wrap.settle()
 	settings.set_value("photo_screen", "distance", photo.screen_distance)
 	settings.set_value("photo_screen", "scale", photo.screen_scale)
 	settings.set_value("photo_screen", "curve_degrees", photo._portrait_curve if photo.portrait_requested else photo.screen_curve)
@@ -6917,7 +7086,7 @@ func _save_photo_adjustments() -> void:
 	photo.save_color_grade()
 	settings.set_value("photo", "last_grade", photo.last_grade)
 	_gallery_save_after = 0
-	_gallery_saved_state = "%d/%s/%s" % [photo.gallery.mode, str(photo.gallery._scales), str(photo.gallery._distances)]
+	_gallery_saved_state = _photo_layout_state()
 	settings.save(settings_path)
 
 func _toggle_photo_inspect(hand: String = "") -> void:
@@ -6995,6 +7164,9 @@ func _on_photo_action(operation: String) -> void:
 		var was_magazine: bool = photo.magazine.active()
 		photo.magazine.right_to_left = operation == "photo_magazine_rtl"
 		settings.set_value("photo_screen", "magazine_rtl", photo.magazine.right_to_left)
+		if photo.gallery.wrapping():
+			photo.wrap.jump(photo.wrap._page) # the same page ahead, its neighbours on their other sides
+			_save_photo_adjustments(); return
 		photo.set_layout_mode(4)
 		if was_magazine: photo.magazine.reload()
 		_save_photo_adjustments()
@@ -7014,6 +7186,8 @@ func _on_photo_action(operation: String) -> void:
 		photo.set_layout_mode(2); photo.changed.emit()
 		_save_photo_adjustments()
 		return
+	if operation.begins_with("comic_wrap_"):
+		_adjust_wrap(operation.trim_prefix("comic_wrap_")); return
 	if operation.begins_with("photo_layout_"):
 		Log.record("photo_layout_action", {"operation": operation, "layout": photo.gallery.mode, "archive": photo.archive_mode})
 		_grab = {}; photo_hands.cancel(); photo_swipe.cancel(); memory_swipe.cancel(); stick_controls.suspend()
@@ -7118,6 +7292,7 @@ func _place_screen(recenter: bool = false) -> void:
 				video.portrait.reset()
 				video.set_flat_world_pose(pose)
 		return
+	if photo_active and photo.gallery.wrapping(): photo.wrap.recenter(); return
 	if recenter and not photo_active and video: video.portrait.reset()
 	if (_cinema_scene_active() or _cottage_picture_active() or _cabin_picture_active()) and not photo_active and video and video.geometry == Geometry.Geometry.FLAT:
 		_sync_cinema_screen(); return
@@ -7761,6 +7936,9 @@ func _restore_subtitle_settings() -> void:
 	video.set_stereo_focus_mode(int(settings.get_value("video", "stereo_focus_mode", 0)))
 	video.set_space_lock(bool(settings.get_value("video", "space_lock", false)))
 	video.insta360_steady = bool(settings.get_value("video", "insta360_steady", true))
+	video.captures.view = CaptureView.load_value(settings)
+	video.captures.clip_view = CaptureView.load_value(settings, CaptureView.CLIPS)
+	video.captures.name_rule = CaptureName.load_value(settings)
 	video.set_space_lock_distance(float(settings.get_value("video", "space_lock_distance", video.SpaceLock.DEFAULT_RADIUS)))
 	video.subtitle_position = video.SubtitleDepth.restore_position(settings)
 	video.subtitle_horizontal_center = video.SubtitleDepth.restore_center(settings, false)
@@ -8051,6 +8229,9 @@ func _library_settings() -> Dictionary:
 		SoundEars.KEY: sound_ears.ears if SoundEars.supported(video.platform) else null,
 		"hdr_to_sdr": video.hdr_to_sdr_mode(),
 		SeekStep.KEY: SeekStep.seconds(settings),
+		CaptureView.KEY: video.captures.view if video.captures.views_supported() else null,
+		CaptureView.CLIPS: video.captures.clip_view if video.captures.views_supported() else null,
+		CaptureName.KEY: video.captures.name_rule if video.captures.names_supported() else null,
 		SpeedHold.KEY: SpeedHold.load_rate(settings),
 		"scene_body_height": scene_import.body_height if scene_import != null else 0.0,
 		"depth_render": _depth_render_mode(),
@@ -8372,6 +8553,17 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		SeekStep.KEY:
 			value = SeekStep.normalize(value)
 			settings.set_value("video", SeekStep.KEY, value)
+			settings.save(settings_path)
+			if recent_menu: recent_menu.refresh()
+		CaptureName.KEY:
+			video.captures.name_rule = CaptureName.normalize(value)
+			CaptureName.store(settings, video.captures.name_rule)
+			settings.save(settings_path)
+			if recent_menu: recent_menu.refresh()
+		CaptureView.KEY, CaptureView.CLIPS:
+			if key == CaptureView.KEY: video.captures.view = CaptureView.normalize(value)
+			else: video.captures.clip_view = CaptureView.normalize(value, CaptureView.CLIPS)
+			CaptureView.store(settings, video.captures.view, video.captures.clip_view)
 			settings.save(settings_path)
 			if recent_menu: recent_menu.refresh()
 		SpeedHold.KEY:
@@ -8904,7 +9096,10 @@ func _on_menu_action(operation: String) -> void:
 		if recent_menu is LibraryMenu: recent_menu.open_usb_reconnect()
 		return
 	if not photo_active and video and operation in ["capture_screenshot", "capture_record"]:
-		if operation == "capture_screenshot": video.captures.screenshot()
+		if operation == "capture_screenshot" and video.captures.wants_frame() and not video.captures.busy("screenshot"):
+			if player_menu: player_menu.dismiss()
+			capture_frame.open(video.local_uri)
+		elif operation == "capture_screenshot": video.captures.screenshot()
 		else: video.captures.toggle()
 		return
 	if operation == "screen_curve" and (_cinema_video_locked() or _cottage_picture_active()):
@@ -10660,7 +10855,6 @@ func _sync_cinema_screen() -> void:
 		_sync_cottage_film()
 		if cinema_screen_border: cinema_screen_border.update(Vector2.ZERO, 0.)
 		return
-	var dimensions: Vector2 = video._screen_base
 	var envelope := CABIN_SCREEN_SIZE
 	var anchor: Transform3D
 	var rotation := 0.
@@ -10678,6 +10872,7 @@ func _sync_cinema_screen() -> void:
 		anchor.origin += anchor.basis.z * 0.035
 	video.cinema.enabled = false
 	video.screen_preset = ""
+	var dimensions: Vector2 = video.screen_base_at(rotation)
 	var turned: bool = video.base_screen_rotation != rotation or video.wrist_tilt != 0.
 	if turned: video.screen_rotation = rotation
 	# Like the attic, bend the horizontal span after rotation. The projected height
@@ -13505,7 +13700,7 @@ func _photo_menu_state() -> Dictionary:
 		state.merge(photo.comic.preferences.snapshot(video.narration.snapshot().get("narration_personal_voices", [])))
 		state.merge(photo.comic.translation.snapshot())
 		state.narration_models = video.narration.model_cards()
-		state.merge({"comic_enabled": photo.comic.enabled, "comic_supported": photo.comic.supported(), "comic_state": photo.comic.state, "comic_voiceless": photo.comic.voiceless(), "comic_speech": photo.comic.speech_state, "comic_ready_audio": photo.comic.ready_audio, "comic_readable": photo.comic.readable_count(), "comic_candidates": photo.comic.candidate_count()})
+		state.merge({"comic_enabled": photo.comic.enabled, "comic_supported": photo.comic.available(), "comic_state": photo.comic.state, "comic_voiceless": photo.comic.voiceless(), "comic_speech": photo.comic.speech_state, "comic_ready_audio": photo.comic.ready_audio, "comic_readable": photo.comic.readable_count(), "comic_candidates": photo.comic.candidate_count()})
 	if background_audio: state.merge(background_audio.snapshot())
 	if scenery and photo:
 		state.merge(scenery.current_image_state(photo.background_source()), true)
@@ -13714,7 +13909,7 @@ func _favorite_target() -> Dictionary:
 func _favorite_state() -> Dictionary:
 	var target := _favorite_target()
 	var enabled := not target.is_empty()
-	if photo_active and photo and not (book and book.active): enabled = enabled and not photo.loading and (photo.gallery.mode in [0, 1, 4] or photo.gallery.focus >= 0)
+	if photo_active and photo and not (book and book.active): enabled = enabled and not photo.loading and (photo.gallery.mode in [0, 1, 4] or photo.gallery.wrapping() or photo.gallery.focus >= 0)
 	return {"enabled": enabled, "selected": favorites.contains(target.uri) if enabled else false, "locked": favorites.locked}
 
 func _toggle_favorite() -> void:
@@ -13732,6 +13927,7 @@ func _toggle_favorite() -> void:
 			if not recent_menu.collections.selected_location.is_empty(): target.location = recent_menu.collections.selected_location
 		if photo_active and photo.archive_mode:
 			reading = {"mode":"magazine" if photo.magazine.active() else "single","rtl":photo.magazine.right_to_left}
+			if photo.gallery.wrapping(): reading.wrap = photo.wrap.state().kind
 	if not favorites.toggle(target.uri, target.title, target.kind, target.location, shelf, reading):
 		recent_menu.status = favorites.last_error
 		if player_menu: player_menu.show_favorite_feedback(favorites.last_error)

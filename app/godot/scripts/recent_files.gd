@@ -346,13 +346,15 @@ func forget(uri: String) -> bool:
 	return true
 
 ## Store only logical positions, never a temporary page, session or access URL.
-func set_reading(uri: String, mode: String, page := 0, pages := 0, spread := false, rtl := false, member := "", chapter := "") -> void:
+func set_reading(uri: String, mode: String, page := 0, pages := 0, spread := false, rtl := false, member := "", chapter := "", wrap := "", at := 0.0) -> void:
 	var key := key_for(uri)
 	if not entries.has(key) or not Privacy.record_allowed(uri): return
 	var reading := {"mode":mode}
 	if page > 0 and page <= pages:
 		reading.merge({"page":page,"pages":pages,"last":mini(pages,page + int(spread))})
 	if mode != "book": reading.rtl = rtl
+	# Beside the mode, not a mode of its own: a player without these layouts still opens the book, page by page.
+	if not wrap.is_empty(): reading.merge({"wrap":wrap,"at":snappedf(clampf(at,0.0,1.0),0.0001)})
 	if not chapter.is_empty(): reading.chapter = chapter.left(128)
 	if not member.is_empty() and member.length() <= 2048: reading.member = member
 	if entries[key].get("reading",{}) != reading:

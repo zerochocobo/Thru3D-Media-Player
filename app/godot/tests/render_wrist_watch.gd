@@ -133,11 +133,16 @@ func run() -> void:
 		var a := deg_to_rad(lerpf(50.0, 100.0, i / 29.0))
 		frame(holo * Vector3(sin(a) * ring, cos(a) * ring, 0.004))
 	await shot("scrub", 70.0, view)
+	check(float(watch._guides[0].material_override.get_shader_parameter("hover")) == 1.0 and not watch._detail.text.is_empty(), "Dragging points out the finer lanes")
 	var r := ring + Logic.FINE_ZONE + 0.02
 	for i in 10:
 		var a := deg_to_rad(100.0 + i * 0.5)
 		frame(holo * Vector3(sin(a) * r, cos(a) * r, 0.004))
 	await shot("scrub-fine", 70.0, view)
+	var level: String = watch._detail.text
+	for i in 20: frame(holo * Vector3(sin(deg_to_rad(105.0)) * (ring + 0.045), cos(deg_to_rad(105.0)) * (ring + 0.045), 0.004))
+	check(watch._detail.text != level, "Each lane says which one it is")
+	await shot("scrub-medium", 70.0, view)
 	frame(holo * Vector3(0, 0.3, 0.06), 12)
 	# Hold fast-forward: the marker sits on the key and the run total shows.
 	var key := Logic.button_position("forward")

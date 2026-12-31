@@ -108,6 +108,42 @@ func check_live_saving() -> void:
 	check(saved.size() == 1 and capture.notice.contains("recording.mkv") and not capture.status().export_cancellable, "Successful live publication still reports its filename and removes Cancel")
 	overlay.free(); video.free()
 
+class Vault extends RefCounted:
+	var protected := true
+	var kept := ""
+	func has_record(uri: String) -> bool: return uri == kept
+
+## All three ask for the film's name; what must not be named says nothing of it.
+func check_names() -> void:
+	var video := Video.new()
+	var names := func() -> Array:
+		var capture := Capture.new(video)
+		check(capture.screenshot() and capture.start(), "Screenshot and recording are accepted")
+		capture.jobs.clear(); capture.recording.clear()
+		check(capture.export_loop({"id": "loop", "a_ms": 1000, "b_ms": 5000}), "Loop is accepted")
+		return video.platform.requests.slice(-3).map(func(request): return request.source_name)
+	check(names.call() == ["Film.mp4", "Film.mp4", "Film.mp4"], "All three carry the film's own file name")
+	video._bookmark_metadata = {}; video.display_name = "Fate/stay night"
+	check(names.call() == ["Fate_stay night", "Fate_stay night", "Fate_stay night"], "Without one its title, whole")
+	video.display_name = ""
+	check(names.call()[0] == "video_180_sbs.mp4", "Without either the address's file name")
+	video.display_name = "Film"; video.local_uri = "cloud://hidden115-1/2"
+	check(names.call() == ["", "", ""], "A film from the hidden folder is not named")
+	video.local_uri = "https://example.test/a"; video._bookmark_metadata = {"private_window": true}
+	check(names.call() == ["", "", ""], "Nor what a private window showed")
+	var before: RefCounted = Privacy.vault
+	var vault := Vault.new(); Privacy.vault = vault
+	video.local_uri = "file:///sdcard/a.mp4"; video._bookmark_metadata = {"basename": "a.mp4"}
+	check(names.call()[0] == "a.mp4", "A film outside the locked favourites is")
+	vault.kept = video.local_uri
+	check(names.call() == ["", "", ""], "One kept in them is not")
+	vault.kept = ""; video._bookmark_metadata.from_favorites = true
+	check(names.call() == ["", "", ""], "nor one opened from them, locked again meanwhile")
+	vault.protected = false
+	check(names.call()[0] == "a.mp4", "Favourites without a lock hide nothing")
+	Privacy.vault = before
+	video.free()
+
 func check_loop_exports() -> void:
 	preload("res://scripts/i18n.gd").use("en")
 	var video := Video.new(); video.geometry = 0; video.valid_frame = false; video.playback_speed = 1.5
@@ -215,6 +251,7 @@ func check_listening_capture() -> void:
 	video.free()
 
 func run() -> void:
+	check_names()
 	check_listening_capture()
 	check_loop_exports()
 	check_live_saving()

@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Semaphore
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -33,6 +34,8 @@ class WindowSources : ContentProvider() {
                 "subtitles" -> JSONObject().put("tracks", JSONArray(sources().sidecarSubtitles(request.getString("uri"), request.getString("url"), SidecarDanmaku()) { false }
                     .map { JSONObject().put("location", it.location).put("title", it.title).put("language", it.language) }))
                 "release" -> JSONObject().also { request.getJSONArray("urls").let { urls -> for (i in 0 until urls.length()) sources().releaseMediaStream(urls.getString(i)) } }
+                "book" -> JSONObject().put("path", book(request.getString("uri")).path)
+                "book_stop" -> JSONObject().also { copying?.cancel() }
                 "watched" -> JSONObject().also { watched(request) }
                 "cover" -> cover(request)
                 else -> throw IllegalArgumentException(method)
@@ -40,9 +43,23 @@ class WindowSources : ContentProvider() {
         } catch (error: Exception) {
             // Names no address: the message of a failed connection may hold one.
             Log.w("Thru3DWindow", "$method failed: ${error.javaClass.simpleName}")
-            JSONObject().put("error", if (WindowListing.login((error as? MediaServerFailure)?.code ?: PlaybackFailure.from(error).reason)) "login" else "failed")
+            JSONObject().put("error", if (WindowListing.login((error as? MediaServerFailure)?.code ?: PlaybackFailure.from(error).reason)) "login" else if (error.message == "BOOK_CACHE_FULL") "full" else "failed")
         }
         putByteArray("answer", pack(answer.toString()))
+    }
+
+    @Volatile private var copying: CloudCancellation? = null
+    /** A network book as a file; the window reads one book at a time and deletes its file. */
+    private fun book(uri: String): File {
+        val cancellation = CloudCancellation()
+        synchronized(this) { copying?.cancel(); copying = cancellation }
+        val directory = File(context!!.cacheDir, BOOKS)
+        check(directory.isDirectory || directory.mkdirs())
+        directory.listFiles()?.forEach { it.delete() } // of a window that was ended while it read
+        var made: File? = null
+        try {
+            return sources().bookSource(uri, cancellation).use { BookBridge.copy(uri, it, directory, { !cancellation.cancelled }) { file -> made = file } }
+        } catch (error: Exception) { made?.delete(); throw error }
     }
 
     private var viewing = 0L to ""
@@ -98,6 +115,7 @@ class WindowSources : ContentProvider() {
     companion object {
         private val covers = Semaphore(3)
         private const val COVER_MAX = 4 * 1024 * 1024
+        const val BOOKS = "window-book" // under the cache
         // A binder answer holds a megabyte, a folder can hold thousands of films.
         fun pack(text: String): ByteArray = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(text.toByteArray()) } }.toByteArray()
         fun unpack(bytes: ByteArray): String = GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes().toString(Charsets.UTF_8) }
@@ -105,7 +123,7 @@ class WindowSources : ContentProvider() {
 }
 
 /** One page of any source in one shape: {entries: [{title, place} for a folder, {title, uri, name, duration, cover}
- *  for a film], next, error}. A place is what [list] takes to show it; to the window it means nothing. */
+ *  for a film, {title, uri, name, book} for a book], next, error}. A place is what [list] takes to show it; to the window it means nothing. */
 internal class WindowListing(private val ask: (Long, String, JSONObject) -> JSONObject?) {
     constructor(sources: MediaSources) : this({ timeout, call, request ->
         sources.ask(timeout) {
@@ -148,13 +166,19 @@ internal class WindowListing(private val ask: (Long, String, JSONObject) -> JSON
         return JSONObject().put("title", row.optString("title")).put("uri", uri).put("name", name).put("duration", row.optLong("duration_ms").coerceAtLeast(0))
     }
 
+    private fun file(row: JSONObject): JSONObject? {
+        val uri = row.optString("uri")
+        if (row.optString("kind") != "book") return film(row)
+        return if (WindowFilm.carries(uri)) JSONObject().put("title", row.optString("title")).put("uri", uri).put("name", row.optString("title")).put("book", true) else null
+    }
+
     private fun smb(place: JSONObject): JSONObject {
         val server = place.optString("server")
         if (server.isEmpty()) return page(get("smb_servers"), "servers") {
             folder(it.optString("name").ifEmpty { it.optString("host") }, JSONObject().put("source", "smb").put("server", it.getString("id")).put("path", ""))
         }
         return page(get("smb", place), "entries") { row ->
-            if (row.optBoolean("container")) folder(row.getString("title"), JSONObject().put("source", "smb").put("server", server).put("path", row.getString("id"))) else film(row)
+            if (row.optBoolean("container")) folder(row.getString("title"), JSONObject().put("source", "smb").put("server", server).put("path", row.getString("id"))) else file(row)
         }
     }
 
@@ -173,7 +197,7 @@ internal class WindowListing(private val ask: (Long, String, JSONObject) -> JSON
         val answer = get("cloud", place.put("path", place.optString("path")), 60_000)
         return page(answer, "entries") { row ->
             if (row.optBoolean("container")) folder(row.getString("title"), JSONObject().put("source", "cloud").put("path", row.getString("id")).put("folder", row.optString("cloud_id")))
-            else film(row)
+            else file(row)
         }.apply {
             val next = answer.optInt("next_offset", -1)
             if (next > place.optInt("offset")) put("next", JSONObject(place.toString()).put("offset", next))

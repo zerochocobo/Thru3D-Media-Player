@@ -182,7 +182,7 @@ func header(menu, y: float) -> void:
 		var b: Dictionary = menu._buttons.back()
 		b.fixed_ink = true
 		b.caption_grown = true
-		b.hover_color = menu.ACCENT
+		b.hover_color = menu.ACCENT; b.hover_frame = true
 		var title: Label3D = b.node.get_child(0)
 		title.font = menu.ui_bold_font()
 		title.render_priority = 14

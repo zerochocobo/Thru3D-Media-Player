@@ -15,12 +15,13 @@ internal object Ps5Native {
     external fun stop()
     external fun special(button: Int)
     external fun refreshVideo()
-    /** The Touch controllers play for the console from here on, or stop doing so. */
-    external fun hold(held: Boolean)
     external fun xr(buttons: Int, leftX: Int, leftY: Int, rightX: Int, rightY: Int)
     external fun triggers(left: Int, right: Int): ByteArray?
-    /** Heavy motor << 8 | light motor, 0..255 each. */
+    /** 0..255 each: heavy motor << 8 | light motor, or with bit 16 set left hand << 8 | right hand. */
     external fun rumble(): Int
+    /** Turning x y z (rad/s), acceleration x y z (g), lying x y z w; empty for none. Returns the count of
+     * the games' recentre requests, -1 without a console. */
+    external fun motion(numbers: FloatArray): Int
 }
 
 private object Ps5Keys : WrappedSecret("thru3d_ps5_v1", "paired-ps5.bin", 65536)
@@ -73,7 +74,7 @@ internal object Ps5Hosts {
         if (!Ps5Keys.save(app,hosts.toString())) throw PcProblem("storage")
     }
 
-    fun discover(cancelled: () -> Boolean, found: (String) -> Unit) {
+    fun discover(cancelled: () -> Boolean, found: (String, Ps5Wake.Power?) -> Unit) {
         val query = "SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n".toByteArray()
         DatagramSocket().use { socket ->
             socket.broadcast = true
@@ -85,9 +86,10 @@ internal object Ps5Hosts {
                 val reply = DatagramPacket(buffer,buffer.size)
                 try { socket.receive(reply) } catch (_: SocketTimeoutException) { continue }
                 val ip = reply.address.hostAddress ?: continue
-                if (valid(ip) && String(buffer,0,reply.length).lineSequence().any {
+                val text = String(buffer,0,reply.length)
+                if (valid(ip) && text.lineSequence().any {
                         it.trim().equals("host-type:PS5", ignoreCase = true)
-                    }) found(ip)
+                    }) found(ip,Ps5Wake.power(text))
             }
         }
     }

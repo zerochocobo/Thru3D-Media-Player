@@ -74,13 +74,13 @@ class QuestHybrid(godot: Godot) : GodotPlugin(godot) {
     }
     @UsedByGodot fun asking(): Boolean = asked != 0
 
-    /** The film the window was showing, once; see quest_hybrid.gd. What it left on closing is older than its answer. */
+    /** The film and the book the window had last, once; see quest_hybrid.gd. What it left on closing is older than its answer. */
     @UsedByGodot fun take_film(): String {
-        val left = activity?.let { WindowFilm.take(it.filesDir, SystemClock.elapsedRealtime()) }.orEmpty()
+        val left = activity?.let { WindowLeft.take(it.filesDir, SystemClock.elapsedRealtime()) }.orEmpty()
         return (answer ?: left).also { answer = null }
     }
 
-    /** [film] is what plays now; without a "uri" nothing does. */
+    /** [film] is what plays now; without a "uri" nothing does. A "book" goes along as well. */
     @UsedByGodot fun switch_mode(film: String) {
         val host = activity ?: return
         if (!supported || !switching.compareAndSet(false, true)) return

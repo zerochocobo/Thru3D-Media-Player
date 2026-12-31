@@ -53,6 +53,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun ps5_triggers(epoch: Int, left: Int, right: Int): ByteArray =
         pcConnection.triggerEffects(epoch, left, right)
     @UsedByGodot fun ps5_rumble(epoch: Int): Int = pcConnection.rumble(epoch)
+    @UsedByGodot fun ps5_motion(epoch: Int, numbers: FloatArray): Int = pcConnection.motion(epoch, numbers)
     @UsedByGodot fun pc_input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
         pcConnection.input(epoch, type, x, y, text)
     }
@@ -301,6 +302,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun take_embedded_cover(id: Int): ByteArray = embeddedCover.take(id)
     @UsedByGodot fun cancel_embedded_cover(id: Int) { embeddedCover.cancel(id) }
     @UsedByGodot fun original_capture_supported(): Boolean = !closed.get() && originalCapture.supported()
+    /** Requests may ask for one eye, or for the view ahead. */
+    @UsedByGodot fun original_capture_views_supported(): Boolean = original_capture_supported() && PipScreenshotNative.available()
+    /** What a naming rule calls a screenshot and a recording. Text only: nothing is read, saved or looked up. */
+    @UsedByGodot fun original_capture_names(json: String): String = originalCapture.names(json)
     @UsedByGodot fun original_capture_request(json: String): Int = if (closed.get()) 0 else originalCapture.request(json)
     @UsedByGodot fun original_capture_status(id: Int): String = if (closed.get()) "{}" else originalCapture.status(id)
     @UsedByGodot fun original_capture_clock(id: Int,positionUs: Long,playing: Boolean) {if(!closed.get())originalCapture.clock(id,positionUs,playing)}
@@ -610,6 +615,36 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         return if (photoPreviews.open(id, uri)) id else -1
     }
     @UsedByGodot fun cancel_photo_preview(id: Int) = photoPreviews.cancel(id)
+    /** Pages of the wrap-around and strip layouts (comic_wrap.gd), one after another. [across]: the pixels the
+     * page is worth over its short side, the width of a strip or the height of a page beside others. */
+    private val comicShapes = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, Boolean>>()
+    private val comicPages: PhotoPreviewBridge = PhotoPreviewBridge({ activity?.applicationContext }, sources::photoPlayable, ::releaseImage,
+        "comic-wrap", resolveRequest = ::resolveComicPage,
+        pixels = { id, source, target, check ->
+            val (across, lying) = comicShapes[id] ?: throw InterruptedException()
+            ComicPixels.write(source, target, across, lying, check)
+        }) { id, json -> comicShapes.remove(id); if (!closed.get()) emitSignal("comic_page_ready", id, json) }
+    private fun resolveComicPage(id: Int, uri: String): String {
+        if (!ReadingPageCache.supported(uri)) return sources.photoPlayable(uri)
+        val path = readingPages.fetch(uri) { comicPages.wanted(id) }
+        val (across, lying) = comicShapes[id] ?: return path
+        if (!lying || !uri.startsWith("pdfpage://")) return path
+        // A PDF page is drawn 3072 long. A strip in one piece needs more of it to stay readable.
+        val bounds = PhotoBitmap.bounds(java.io.File(java.net.URI(path)))
+        val length = minOf(16384L, across.toLong() * bounds.outHeight / maxOf(1, bounds.outWidth)).toInt()
+        if (bounds.outHeight != 3072 || length <= 3072) return path
+        releaseImage(path)
+        return pdfs.resolve(uri, length)
+    }
+    @UsedByGodot fun open_comic_page(uri: String, across: Int, lying: Boolean): Int {
+        if (closed.get() || across !in 64..4096) return -1
+        val id = requestId.incrementAndGet()
+        comicShapes.keys.filter { it < id }.forEach { comicShapes.remove(it) }
+        comicShapes[id] = across to lying
+        return if (comicPages.open(id, uri)) id else -1
+    }
+    @UsedByGodot fun cancel_comic_page(id: Int) { comicShapes.remove(id); comicPages.cancel(id) }
+    @UsedByGodot fun release_comic_page(id: Int) { comicShapes.remove(id); comicPages.cancel(id); comicPages.release(id) }
     @UsedByGodot fun release_photo_preview(id: Int) = photoPreviews.release(id)
     // Independent channel: gallery thumbnails must not cancel or release a PiP image request.
     private val pipImages = PhotoPreviewBridge({ activity?.applicationContext }, { resolveImage(it, 2048) }, ::releaseImage,
@@ -850,7 +885,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         val app = activity?.applicationContext ?: return false
         return runCatching {
             synchronized(PhotoCache.lock) {
-                PhotoCache.clear(app.cacheDir, photos.cacheDirectories() + photoPreloads.cacheDirectories() + photoPreviews.cacheDirectories() + pipImages.cacheDirectories() + archives.cacheDirectories() + pdfs.cacheDirectories() + readingPages.files(), leftovers, category)
+                PhotoCache.clear(app.cacheDir, photos.cacheDirectories() + photoPreloads.cacheDirectories() + photoPreviews.cacheDirectories() + comicPages.cacheDirectories() + pipImages.cacheDirectories() + archives.cacheDirectories() + pdfs.cacheDirectories() + readingPages.files(), leftovers, category)
             }
             true
         }.getOrElse { Log.w("QuestPhotoCache", "Photo cache cleanup failed", it); false }
@@ -928,6 +963,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         SignalInfo("photo_portrait", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_preload_portrait", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_preview_ready", Int::class.javaObjectType, String::class.java),
+        SignalInfo("comic_page_ready", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_depth", Int::class.javaObjectType, String::class.java),
         SignalInfo("decor_stereo_ready", Int::class.javaObjectType, String::class.java),
         SignalInfo("photo_scene_depth", Int::class.javaObjectType, String::class.java),
@@ -1564,6 +1600,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun comic_reader_prepare(epoch: Long,page: Int,block: Int): Boolean = !closed.get() && mpv.comicPrepare(epoch,page,block)
     @UsedByGodot fun comic_reader_preview(voice: String,language: String,volume: Double): Boolean = !closed.get() && mpv.comicPreview(voice,language,volume)
     @UsedByGodot fun comic_reader_begin(epoch: Long): Boolean = !closed.get() && mpv.comicBegin(epoch)
+    @UsedByGodot fun comic_reader_sections(epoch: Long): Boolean = !closed.get() && mpv.comicBegin(epoch,sections=true)
+    @UsedByGodot fun comic_reader_forget(epoch: Long,page: Int): Boolean = !closed.get() && mpv.comicForget(epoch,page)
+    @UsedByGodot fun comic_reader_queue(epoch: Long,page: Int,block: Int): Boolean = !closed.get() && mpv.comicQueue(epoch,page,block)
     @UsedByGodot fun comic_reader_page(epoch: Long,page: Int,width: Int,height: Int,rgb: ByteArray): Boolean = !closed.get() && mpv.comicPage(epoch,page,width,height,rgb)
     @UsedByGodot fun comic_reader_ahead(epoch: Long,page: Int,width: Int,height: Int,rgb: ByteArray): Boolean = !closed.get() && mpv.comicAhead(epoch,page,width,height,rgb)
     @UsedByGodot fun comic_reader_warm() { if(!closed.get())mpv.comicWarm() }
@@ -1885,6 +1924,6 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         WebBrowserDepthBridge.closeAll()
         WebBrowserQualityBridge.closeAll()
         activity?.let { ExternalInputProbe.close(it); CaptureProbe.close(it) }
-        if (closed.compareAndSet(false, true)) { photoDetail.close(); proxyTest.close(); localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); decorStereo.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
+        if (closed.compareAndSet(false, true)) { photoDetail.close(); proxyTest.close(); localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); decorStereo.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); comicPages.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
     }
 }

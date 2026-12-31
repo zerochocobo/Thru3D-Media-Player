@@ -176,8 +176,13 @@ func observe_ray(hand: String, origin: Vector3, direction: Vector3, tracked: boo
 	elif not hit.is_empty():
 		hit.point = to_local(host.to_global(hit.point))
 	_update_app_actions(hand, hit, tracked)
-	_hover[hand]=int(hit.get("target", NONE))
+	_update_hover(hand, int(hit.get("target", NONE)), now, tracked)
 	_update_highlights()
+
+## main.gd tells the browser window it drives, not the bars under the pages, what the hands hold.
+func _pressing(hand: String) -> bool:
+	var menu: Variant = host.browser.input_host() if host and host.browser else null
+	return menu != null and menu.press_held.is_valid() and menu.press_held.call(hand)
 
 func reveal_bounds() -> Rect2:
 	var bounds := Rect2(-0.605,-0.065,1.21,0.13)

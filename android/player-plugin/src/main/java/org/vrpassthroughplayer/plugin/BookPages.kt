@@ -316,11 +316,18 @@ internal class BookPages(private val book: Book, private val look: BookStyle, sa
         val sheet = sheets[page]
         val rows = org.json.JSONArray()
         var id = 0
-        fun speak(spoken: String, rect: org.json.JSONArray, next: Boolean) {
+        fun speak(piece: Piece, text: String, from: Int, to: Int, rect: org.json.JSONArray, next: Boolean) {
+            if (from >= to) return
+            var place = from
             // One paragraph is one target; its speech is split so no utterance outgrows the audio buffers.
-            for ((part, words) in utterances(spoken).withIndex()) rows.put(org.json.JSONObject().put("id", id++).put("text", words)
+            for ((part, words) in utterances(text.substring(from, to).trim()).withIndex()) {
+                // Where the sentence stands in the book, to find it again in another type size.
+                place = text.indexOf(words, place)
+                rows.put(org.json.JSONObject().put("id", id++).put("text", words).put("at", "${piece.chapter}/${piece.block}/$place")
                 .put("language", speech).put("eligible", words.any { it.isLetterOrDigit() }).put("solid", true)
                 .put("verified", true).put("follow_only", part > 0).put("hit_rect", rect).also { if (next) it.put("next", true) })
+                place += words.length
+            }
         }
         for ((index, piece) in sheet.pieces.withIndex()) {
             val block = book.chapters[piece.chapter].flow.blocks[piece.block] as? BookBlock.Text ?: continue
@@ -329,9 +336,9 @@ internal class BookPages(private val book: Book, private val look: BookStyle, sa
             val top = TOP + piece.top
             val rect = org.json.JSONArray(listOf(side, top, side + measure, top + piece.height))
             val split = to - piece.end > CARRY_OVER && from < piece.end
-            speak(if (from < to) block.text.substring(from, if (split) piece.end else to).trim() else "", rect, false)
+            speak(piece, block.text, from, if (split) piece.end else to, rect, false)
             // On the next page the carried words open it: the first line there.
-            if (split) speak(block.text.substring(piece.end, to).trim(), org.json.JSONArray(listOf(side, TOP, side + measure, TOP + line)), true)
+            if (split) speak(piece, block.text, piece.end, to, org.json.JSONArray(listOf(side, TOP, side + measure, TOP + line)), true)
         }
         return org.json.JSONObject().put("state", "ready").put("page_size", org.json.JSONArray(listOf(WIDTH, HEIGHT))).put("blocks", rows)
     }

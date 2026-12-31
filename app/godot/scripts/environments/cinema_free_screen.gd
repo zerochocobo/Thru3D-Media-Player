@@ -102,7 +102,7 @@ func set_curve(cfg: ConfigFile, degrees: float) -> void:
 	cfg.set_value(scene, "free_screen_curve_degrees", arc)
 
 func sync(video: Node3D) -> void:
-	var base: Vector2 = video._screen_base
+	var base: Vector2 = video.screen_base_at(video.base_screen_rotation if orbit else 0.)
 	if orbit:
 		# The film's own rotation stays with the film. What it covers then has to fit.
 		var rotation := deg_to_rad(video.base_screen_rotation)

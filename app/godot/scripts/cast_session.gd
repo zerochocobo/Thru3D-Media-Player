@@ -16,9 +16,42 @@ var photo_cast := false
 var _offer := {}
 ## Container names FFmpeg gives a still picture read as a "video" (jpeg_pipe, png_pipe, ...).
 const STILL_FORMATS := ["image2", "gif", "apng", "avif"]
+## Reception left on comes back with the next start, once the app is in front and the first page is drawn.
+const RESTORE_DELAY_MS := 3000
+## A headset just woken may not have its Wi-Fi yet, and the receiver gives up without a network.
+const RESTORE_RETRY_MS := 15000
+const RESTORE_TRIES := 8
+var _restore_at := 0
+var _restore_left := 0
 
 func bind(owner_node: Node, bridge: Object) -> void:
 	host = owner_node; platform = bridge
+	if supported() and _remembered():
+		_restore_at = Time.get_ticks_msec() + RESTORE_DELAY_MS; _restore_left = RESTORE_TRIES
+
+func _remembered() -> bool:
+	var settings: Variant = host.get("settings")
+	return settings is ConfigFile and settings.get_value("casting", "receive", false) is bool and settings.get_value("casting", "receive", false)
+
+## Only the viewer's own press is kept: closing the app or a failed start leaves the choice alone.
+func _remember() -> void:
+	var settings: Variant = host.get("settings")
+	if not settings is ConfigFile: return
+	settings.set_value("casting", "receive", enabled); settings.save(host.settings_path)
+
+func _restore() -> void:
+	if Time.get_ticks_msec() < _restore_at or (host.has_method("_input_focused") and not host._input_focused()): return
+	_restore_at = 0
+	if token > 0 or not pending.is_empty() or _mirroring(): return
+	_restore_left -= 1
+	enabled = platform.dlna_receiver_enable(true)
+	DiagnosticLog.record("cast_restored", {"enabled": enabled, "tries_left": _restore_left})
+	if not enabled and _restore_left > 0: _restore_at = Time.get_ticks_msec() + RESTORE_RETRY_MS
+	refresh()
+
+func _mirroring() -> bool:
+	var airplay: Object = host.get("airplay_session")
+	return is_instance_valid(airplay) and int(airplay.status.get("active", 0)) > 0
 
 func supported() -> bool:
 	return Methods.supports(platform, "dlna_receiver_enable")
@@ -54,10 +87,12 @@ func command(action: String) -> void:
 			if is_instance_valid(airplay): airplay.disconnect_sender()
 		"toggle":
 			if not supported(): return
+			_restore_at = 0; _restore_left = 0
 			if enabled:
 				finish(); detach(); platform.dlna_receiver_enable(false); enabled = false
 			else:
 				enabled = platform.dlna_receiver_enable(true); status = {}
+			_remember()
 		"accept": accept()
 		"reject":
 			if not pending.is_empty(): platform.dlna_receiver_reject(int(pending.token))
@@ -105,11 +140,15 @@ func _present_offer() -> void:
 	else: host._show_player_menu()
 
 func tick() -> void:
+	if _restore_at > 0: _restore()
 	if not enabled or Time.get_ticks_msec() < _next_poll: return
 	_next_poll = Time.get_ticks_msec() + 200
 	var data: Variant = JSON.parse_string(platform.dlna_receiver_poll())
 	if not data is Dictionary: return
 	status = data
+	if _restore_left > 0:
+		if data.get("running", false): _restore_left = 0
+		elif _restore_at == 0 and not str(data.get("error", "")).is_empty(): _restore_at = Time.get_ticks_msec() + RESTORE_RETRY_MS
 	if token > 0 and int(data.get("active_token", 0)) != token: finish()
 	if token > 0 and photo_cast and not host.photo_active: finish()
 	if not pending.is_empty() and int(data.get("pending_token", 0)) != int(pending.token): pending = {}

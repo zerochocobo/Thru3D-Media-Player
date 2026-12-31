@@ -8,13 +8,15 @@ const Logic := preload("res://scripts/wrist_watch_logic.gd")
 const Menu := preload("res://scripts/ray_menu.gd")
 const Icons := preload("res://scripts/menu_icons.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
+const I18n := preload("res://scripts/i18n.gd")
 const SHADER := preload("res://shaders/wrist_watch.gdshader")
 const Palette := preload("res://scripts/watch_palette.gd")
 enum Kind { FACE, RING, BUTTON, GUIDE, CONE, CURSOR, PLATE, TAG }
 
 const FACE_SIZE := 0.05
 const RING_WIDTH := 0.02
-const GUIDE_WIDTH := 0.005
+## Each finer lane is a band from where it starts to where the next one does.
+const LANES := [Vector2(Logic.MEDIUM_ZONE, Logic.FINE_ZONE), Vector2(Logic.FINE_ZONE, 0.1)]
 const PLATE_RADIUS := 0.098
 const UNDER_LAYER := 0.014
 const CURSOR_SIZE := 0.022
@@ -87,8 +89,8 @@ func _ready() -> void:
 	_plate = _quad(_holo_root, Vector2.ONE * PLATE_RADIUS * 2.0, Kind.PLATE, 29)
 	_ring = _annulus(Logic.PROGRESS_RING, RING_WIDTH, Kind.RING, 30)
 	_ring.material_override.set_shader_parameter("seed", 0.37)
-	for offset in [Logic.MEDIUM_ZONE, Logic.FINE_ZONE]:
-		_guides.append(_annulus(Logic.PROGRESS_RING + offset, GUIDE_WIDTH, Kind.GUIDE, 30))
+	for lane in LANES:
+		_guides.append(_annulus(Logic.PROGRESS_RING + (lane.x + lane.y) * 0.5, lane.y - lane.x - 0.003, Kind.GUIDE, 30))
 	for index in Logic.BUTTONS.size():
 		var id: String = Logic.BUTTONS[index]
 		var holder := Node3D.new()
@@ -176,7 +178,9 @@ func _present(head: Transform3D, delta: float) -> void:
 		var shown := dragging
 		var current := float(material.get_shader_parameter("reveal"))
 		material.set_shader_parameter("reveal", move_toward(current, 1.0 if shown else 0.0, delta / 0.25))
-		material.set_shader_parameter("active", 1.0 if shown and int(logic.level) > index else 0.0)
+		material.set_shader_parameter("active", 1.0 if shown and int(logic.level) == index + 1 else 0.0)
+		# Arrows in the next lane out show where finer control is.
+		material.set_shader_parameter("hover", 1.0 if shown and int(logic.level) == index else 0.0)
 	_present_buttons(delta, clampf((expand - 0.3) / 0.7, 0.0, 1.0))
 	_present_readout(head, media, dragging, ring)
 	_present_cursor(disc)
@@ -252,7 +256,7 @@ func _present_readout(head: Transform3D, media: Dictionary, dragging: bool, ring
 	if dragging:
 		var delta_ms := int(logic.scrub_value()) - int(float(logic.scrub.start))
 		_set_text(_readout, ("+" if delta_ms >= 0 else "-") + _time(absi(delta_ms)))
-		_set_text(_detail, "")
+		_set_text(_detail, I18n.t(["Move outward for finer control", "Fine scrubbing", "Finest scrubbing"][int(logic.level)]))
 	else:
 		_set_text(_readout, _time(int(media.get("position_ms", 0))) if duration > 0 else "")
 		# A run of skips shows how far it has moved.
@@ -260,7 +264,10 @@ func _present_readout(head: Transform3D, media: Dictionary, dragging: bool, ring
 		var jumped := ("+" if logic.skip_total >= 0 else "-") + "%ds" % absi(logic.skip_total)
 		_set_text(_detail, jumped if skipping else (_time(duration) if duration > 0 else ""))
 	# A panel standing beyond the far rim, turned to the eyes.
-	var far := Vector3(0, Logic.PROGRESS_RING + RING_WIDTH * 0.5 + 0.022, READOUT_LIFT)
+	# While dragging it makes way for the finer lanes, and its second line is about them.
+	var lanes := float(_guides[0].material_override.get_shader_parameter("reveal"))
+	var far := Vector3(0, Logic.PROGRESS_RING + lerpf(RING_WIDTH * 0.5, LANES[-1].y, lanes) + 0.022, READOUT_LIFT)
+	_detail.modulate = _dim.lerp(TEXT, lanes)
 	_billboard(_readout_root, logic.holo * far, head)
 	_readout.modulate.a = fade; _detail.modulate.a = fade * 0.9
 	_readout.outline_modulate.a = _glow.a * fade; _detail.outline_modulate.a = _glow.a * fade

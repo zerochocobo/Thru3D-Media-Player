@@ -34,10 +34,33 @@ var _speech_mode := ""
 var _speech_payload := ""
 var _speech_ready := {}
 var _speech_sync_at := 0
+var _speech_seen := -1
+var sections: RefCounted # of a strip or the pages around the reader, once one was open
+var _layout := 0         # comic_wrap.gd's, 0 for the flat ones
+var _flat_overlay: RefCounted
 
 func _init(owner: Node3D) -> void:
 	photo = owner
 	translation = preload("res://scripts/comic_translation.gd").new(owner)
+	_flat_overlay = translation.overlay
+
+## Which of the two ways of reading the open layout takes. True when it has changed.
+func _follow_layout() -> bool:
+	var wrap: Variant = photo.get("wrap")
+	var layout: int = wrap.mode if wrap is Node3D else 0
+	if layout == _layout: return false
+	_layout = layout
+	if sections == null: sections = preload("res://scripts/comic_sections.gd").new(self); wrap.notes = sections.notes
+	translation.overlay.close()
+	sections.reset()
+	if layout == 0: sections.notes.shut()
+	translation.overlay = sections.notes if layout != 0 else _flat_overlay
+	return true
+
+## Comics in this layout can be read out and translated here.
+func available() -> bool:
+	var wrap: Variant = photo.get("wrap")
+	return supported() and (not (wrap is Node3D and wrap.active()) or preload("res://scripts/comic_sections.gd").supported(photo.platform))
 
 func active() -> bool: return enabled or translation.enabled
 
@@ -49,6 +72,8 @@ func reads() -> bool: return enabled and not voiceless()
 func refresh_mode() -> void:
 	configure()
 	if not active(): clear(); return
+	_follow_layout()
+	if _layout != 0: return # the sections come by themselves
 	if pages.is_empty() and pending.is_empty() and state in ["off", "idle", "unavailable"]:
 		if not photo._display_result.is_empty(): accept(photo._display_result)
 		else: photo.magazine.reload()
@@ -57,7 +82,7 @@ func supported() -> bool:
 	return Methods.supports(photo.platform, "comic_reader_begin") and photo.platform.narration_supported()
 
 func set_enabled(value: bool) -> void:
-	enabled = value and supported()
+	enabled = value and available()
 	preferences.enabled = enabled
 	if not enabled: stop()
 	refresh_mode()
@@ -67,7 +92,7 @@ func configure() -> void:
 	if Methods.supports(photo.platform, "comic_reader_speed"): photo.platform.comic_reader_speed(preferences.speed)
 	var mode := str([translation.target, translation.source, translation.generation]) if translation.enabled else "original"
 	if mode != _speech_mode:
-		stop(); _speech_ready.clear(); _speech_payload = ""; _speech_sync_at = 0
+		stop(); _speech_ready.clear(); _speech_payload = ""; _speech_seen = -1; _speech_sync_at = 0
 		if voiceless(): _speech_mode = mode
 		elif Methods.supports(photo.platform, "comic_reader_translation_mode"):
 			if photo.platform.comic_reader_translation_mode(mode, translation.speech_language() if translation.enabled else ""):
@@ -93,23 +118,29 @@ func sync_speech(now: int) -> void:
 	if not translation.enabled or voiceless() or now < _speech_sync_at: return
 	_speech_sync_at = now + 100
 	if not Methods.supports(photo.platform, "comic_reader_translations"): return
+	# A strip has a hundred bubbles: they are gone through when one of them has changed.
+	var seen: int = sections.notes.revision if _layout != 0 else -1
+	if seen >= 0 and (seen == _speech_seen or not photo.wrap.resting()): return
 	var rows: Array = translation.speech_rows(pages, epoch)
 	var payload := JSON.stringify(rows)
-	if payload == _speech_payload: return
+	if payload == _speech_payload: _speech_seen = seen; return
 	if photo.platform.comic_reader_translations(epoch, _speech_mode, payload):
-		_speech_payload = payload; _speech_ready.clear()
+		_speech_payload = payload; _speech_seen = seen; _speech_ready.clear()
 		for row: Dictionary in rows: _speech_ready[str(row.page) + ":" + str(row.id)] = true
 
 func stop() -> void:
 	dwell.reset()
 	speech_state = "idle"
 	if marker: marker.visible = false
+	if sections: sections.notes.mark({}, 0.0)
 	if Methods.supports(photo.platform, "comic_reader_stop"): photo.platform.comic_reader_stop()
 
 func clear(release_models: bool = false) -> void:
 	epoch += 1; revision = -1; pages = []; pending = {}; state = "idle" if active() else "off"
+	_follow_layout()
+	if sections: sections.reset()
 	translation.reset(release_models or not translation.enabled)
-	_speech_payload = ""; _speech_ready.clear(); _speech_sync_at = 0
+	_speech_payload = ""; _speech_seen = -1; _speech_ready.clear(); _speech_sync_at = 0
 	_ahead_key = ""
 	_ready_at = -1
 	stop()
@@ -156,20 +187,27 @@ func poll(now: int) -> void:
 	if not worker and not pending.is_empty():
 		var job := pending; pending = {}; worker = Thread.new()
 		if worker.start(prepare.bind(job)) != OK: worker = null; state = "unavailable"
-	if not supported() or now < poll_at: return
-	poll_at = now + 100
-	var result: Variant = JSON.parse_string(photo.platform.comic_reader_status(epoch, revision))
-	if not result is Dictionary: return
-	speech_state = str(result.get("speech", "idle")); ready_audio = int(result.get("ready_audio", 0))
-	latency = {"first_audio_ms": result.get("first_audio_ms", -1), "hover_audio_ms": result.get("hover_audio_ms", -1), "warm_hit": result.get("warm_hit", false)}
-	if int(result.get("epoch", -1)) != epoch: return
-	revision = int(result.get("revision", revision)); state = str(result.get("state", state))
+	var result := read_status(now)
+	if result.is_empty(): return
+	state = str(result.get("state", state))
 	if result.has("pages"):
 		pages = result.pages
 		translation.observe(pages, rects, epoch)
 	if state == "ready" and not pages.any(func(page): return page.get("blocks", []).any(func(block): return block.get("eligible", false))): state = "no_dialogue"
 	if result.get("speech") == "error": state = "speech_error"
 	prefetch_next()
+
+## What the recogniser and the voice have to say, ten times a second. Empty in between, or when it is about another page.
+func read_status(now: int) -> Dictionary:
+	if not supported() or now < poll_at: return {}
+	poll_at = now + 100
+	var result: Variant = JSON.parse_string(photo.platform.comic_reader_status(epoch, revision))
+	if not result is Dictionary: return {}
+	speech_state = str(result.get("speech", "idle")); ready_audio = int(result.get("ready_audio", 0))
+	latency = {"first_audio_ms": result.get("first_audio_ms", -1), "hover_audio_ms": result.get("hover_audio_ms", -1), "warm_hit": result.get("warm_hit", false)}
+	if int(result.get("epoch", -1)) != epoch: return {}
+	revision = int(result.get("revision", revision))
+	return result
 
 func prefetch_next(now: int = -1) -> void:
 	# Reuse the existing decoded neighbour window (including its spread geometry).
@@ -226,7 +264,9 @@ static func hit(pages_data: Array, regions: Array, uv: Vector2) -> Dictionary:
 
 func tick(rays: Array, allowed: bool, voice: String, volume: float, active_view: bool = true) -> void:
 	var now := Time.get_ticks_msec()
+	if _follow_layout(): clear()
 	configure() if active() else null
+	if _layout != 0: _tick_wrap(rays, allowed, voice, volume, active_view, now); return
 	poll(now)
 	if translation.enabled and (translation.epoch != epoch or translation._signature.is_empty()): translation.observe(pages, rects, epoch)
 	translation.tick(active_view and not photo.loading and photo.panel.visible and photo.geometry == 0 and not photo.stereo_sbs \
@@ -256,24 +296,59 @@ func tick(rays: Array, allowed: bool, voice: String, volume: float, active_view:
 		if not selected.is_empty(): break
 	update_selection(selected, now, voice, volume)
 
+## A strip or the pages around the reader: the same switches, voices and timing, over sections that come and go.
+func _tick_wrap(rays: Array, allowed: bool, voice: String, volume: float, active_view: bool, now: int) -> void:
+	var wrap: Node3D = photo.wrap
+	sections.tick(now)
+	if translation.enabled and (translation.epoch != epoch or translation._signature.is_empty()): translation.observe(pages, rects, epoch)
+	var shown: bool = active_view and wrap.visible and not wrap.covered
+	translation.tick(shown)
+	if active(): configure(); sync_speech(now)
+	var resting: bool = wrap.resting()
+	var usable: bool = allowed and shown and active() and not wrap.adjusting
+	var selected := {}
+	if usable:
+		for ray: Variant in rays:
+			if ray == null: continue
+			selected = sections.hit(ray[0], ray[1])
+			if not selected.is_empty(): break
+	sections.notes.peek_at([selected.key] if resting and not selected.is_empty() and translation.enabled and not reads() else [])
+	var key := voice + "/" + str(volume)
+	if key != voice_key: stop(); voice_key = key
+	if not reads() or not usable or voice.is_empty() or volume <= 0:
+		if not blocked: stop()
+		blocked = true; return
+	blocked = false
+	sections.prepare_speech(resting, now)
+	if resting: update_selection(selected, now, voice, volume); return
+	# Sliding. What is being read is read to its end, and not again when the pages stop under the same ray;
+	# a bubble that was only pointed at starts from nothing once they rest.
+	if dwell.fired: dwell.update(dwell.target if selected.get("key", "") == dwell.target else "", now)
+	else: dwell.reset()
+	mark({}, 0.0)
+
 # Keep the real hover-to-speech path replayable with a monotonic clock. Corpus
 # checks can exercise missing bubbles and dwell without an XR device or audio.
 func update_selection(selected: Dictionary, now: int, voice: String, volume: float) -> void:
 	# Do not consume the dwell while a translation is pending; re-arm when it arrives.
 	if translation.enabled and not selected.is_empty() and not _speech_ready.has(selected.key):
 		if not dwell.target.is_empty(): stop()
-		draw_marker(selected.rect, 0.0)
+		mark(selected, 0.0)
 		return
 	var fire := dwell.update(str(selected.get("key", "")), now)
 	if dwell.switched:
 		photo.platform.comic_reader_stop()
 		photo.platform.comic_reader_prepare(epoch, selected.page, selected.id)
-	if marker: marker.visible = not selected.is_empty()
+	mark(selected, dwell.progress)
 	if selected.is_empty(): return
-	draw_marker(selected.rect, dwell.progress)
 	if fire:
 		read_requests += 1
 		photo.platform.comic_reader_read(epoch, selected.page, selected.id, voice, volume)
+
+func mark(selected: Dictionary, progress: float) -> void:
+	if _layout != 0: sections.notes.mark(selected, progress)
+	elif not selected.is_empty(): draw_marker(selected.rect, progress)
+	elif marker: marker.visible = false
 
 func position(uv: Vector2) -> Vector3:
 	uv = photo.mirror_uv(uv)
@@ -361,4 +436,5 @@ func end_batch() -> void:
 func close() -> void:
 	end_batch()
 	translation.close()
+	if sections: sections.close()
 	if worker: worker.wait_to_finish(); worker = null

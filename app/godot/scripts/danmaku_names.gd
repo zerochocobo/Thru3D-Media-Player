@@ -25,6 +25,10 @@ static func _re(pattern: String) -> RegEx:
 	_making.unlock()
 	return made
 
+## A recording or loop clip with the range kept of its film in its name (CaptureName.kt).
+static func excerpt(name: String) -> bool:
+	return _re("(?:^|[_\\- ])\\d{2,}-\\d{2}-\\d{2}\\.\\d{3}--\\d{2,}-\\d{2}-\\d{2}\\.\\d{3}(?=$|[_\\- .])").search(name) != null
+
 ## "十二" -> 12, "03" -> 3.
 static func number(text: String) -> int:
 	if text.is_valid_int(): return int(text)

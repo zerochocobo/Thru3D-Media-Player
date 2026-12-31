@@ -7,8 +7,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 /** Disposable photo/archive caches; never model programs, media originals or credentials. */
 internal object PhotoCache {
     val lock = Any()
-    private val photoNames = listOf("photos", "photo-preloads", "photo-gallery", "pip-images")
-    private val readingNames = listOf("comic-pages", "pdf-pages", "pdf-sources", "book-pages")
+    private val photoNames = listOf("photos", "photo-preloads", "photo-gallery", "pip-images", "comic-wrap")
+    private val readingNames = listOf("comic-pages", "pdf-pages", "pdf-sources", "book-pages", WindowSources.BOOKS)
     // Kept between runs: the user's cache cleanup and its size count include them, the cleanup at start does not.
     private val lasting = listOf(PhotoDepthStore.NAME, DecorStereoStore.NAME)
     private val lastingReading = listOf("book-layouts")

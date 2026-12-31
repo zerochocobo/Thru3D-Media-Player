@@ -371,7 +371,7 @@ func _photo_splat_from_seat() -> void:
 		"The grid uses the restored eye height", [viewer.space.floor_grid.global_position.y, floor_y])
 	check(viewer.space.plate.visible and viewer.space.plate.global_position.y < hand.y
 		and viewer.space.plate.global_position.y > floor_y, "The hand-size base plate sits under the model")
-	viewer.command("size", "real")
+	viewer.command("hand", false)
 	await process_frame
 	check(is_equal_approx(viewer.space.measured().base, floor_y) and not viewer.space.plate.visible,
 		"1:1 stands on the restored floor", [viewer.space.measured().base, floor_y])

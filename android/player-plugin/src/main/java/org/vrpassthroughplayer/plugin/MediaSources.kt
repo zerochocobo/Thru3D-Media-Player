@@ -70,7 +70,8 @@ internal class MediaSources(
         dlna.thumbnailChildren(server, objectId, job)
     private val smbBrowseRequests = SmbBrowseRequests(stalled = { smb.retire(it) }) { id, json -> if (!stopped) emit(id, json) }
     private val localLibrary = LocalLibrary(::context, emit)
-    private val mediaServers = MediaServerLibrary(::context, ::streams, ::nextId, local = localLibrary, emit = emit)
+    private val mediaServers = MediaServerLibrary(::context, ::streams, ::nextId, reports = MediaServerPlaybackReporter(log = {
+        if (PlaybackPrivacy.diagnostics) android.util.Log.i("QuestPlayer", it) }), local = localLibrary, emit = emit)
     fun libraryFileGone(uri: String): Boolean = localLibrary.gone(uri)
     fun serverRequest(json: String): Int { stayAwake(); return mediaServers.request(json) }
     fun serverCancel(id: Int) = mediaServers.cancel(id)
@@ -221,7 +222,7 @@ internal class MediaSources(
     private fun smbFailure(error: Throwable): JSONObject {
         android.util.Log.w("ThruSmb", "failure ${SmbClientPolicy.failureChain(error)}")
         return JSONObject().put("state", "error")
-            .put("error", SmbClientPolicy.nameFailure(error) ?: error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
+            .put("error", SmbClientPolicy.nameFailure(error) ?: SmbClientPolicy.FULL.takeIf { SmbRecovery.full(error) } ?: error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
     }
     fun smbBrowse(serverId: String, path: String, subtitlesOnly: Boolean = false): Int {
         val id = nextId()

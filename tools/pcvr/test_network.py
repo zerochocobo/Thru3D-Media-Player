@@ -29,6 +29,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/Users/user/FavoriteItems/movie" and self.authorized():
             self.server.stars.append(False)
             return self.send(204)
+        if self.path == "/Users/user/FavoriteItems/actor" and self.authorized():
+            self.server.actor = False
+            return self.send(204)
         self.send(403)
 
     # A DLNA server that names a file's address only in the list of its folder ("quiet").
@@ -57,6 +60,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.browse(self.rfile.read(int(self.headers["Content-Length"])).decode())
         if self.path == "/Users/user/FavoriteItems/movie" and self.authorized():
             self.server.stars.append(True)
+            return self.send(204)
+        if self.path == "/Users/user/FavoriteItems/actor" and self.authorized():
+            self.server.actor = True
             return self.send(204)
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path.startswith("/Sessions/Playing") and self.authorized() and data["ItemId"] == "movie":
@@ -173,6 +179,13 @@ class Handler(BaseHTTPRequestHandler):
                 "TotalRecordCount":len(rows)})
         if path == "/Users/user/Items/movie":
             return self.send(200,movie)
+        actor = {"Id":"actor","Name":"Performer","Type":"Person","UserData":{"IsFavorite":self.server.actor},"ImageTags":{"Primary":"face"}}
+        if path == "/Users/user/Items/actor":
+            return self.send(200,actor)
+        if path == "/Persons":
+            if args.get("Filters") != ["IsFavorite"] or args.get("UserId") != ["user"] or "ParentId" in args:
+                return self.send(400)
+            return self.send(200,{"Items":[actor] if self.server.actor else [],"TotalRecordCount":int(self.server.actor)})
         if path == "/Items/movie/PlaybackInfo":
             base = f"http://127.0.0.1:{self.server.server_port}/"
             return self.send(200,{"MediaSources":[{"Id":"unsupported","SupportsDirectPlay":False},
@@ -212,6 +225,7 @@ def main(engine, project, sample):
         server.reads = []
         server.attempts = set()
         server.stars = []
+        server.actor = False
         server.pictures = []
         server.reports = []
         server.proxied, server.checks, server.leaked = set(), 0, False

@@ -2,6 +2,408 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.16",
+      "date": "2026-12-31",
+      "title": {
+        "zh": "漫画环绕阅读、串流手柄与视角截图",
+        "zh_Hant": "漫畫環繞閱讀、串流控制器與視角截圖",
+        "en": "Wrap-around comics, streaming controls and view capture",
+        "ja": "漫画の周囲表示、ストリーミング操作と視点の撮影",
+        "es": "Cómics envolventes, mandos para streaming y capturas de la vista",
+        "ko": "만화 둘러보기, 스트리밍 조작 및 시점 캡처",
+        "de": "Comics im Rundum-Modus, Streaming-Steuerung und Bildschirmfotos"
+      },
+      "items": [
+        {
+          "id": "comic-reading-layouts",
+          "text": {
+            "zh": "看漫画时可选择纵向条漫或横向环绕。两种布局都支持朗读和翻译。",
+            "zh_Hant": "閱讀漫畫時可選擇縱向條漫或橫向環繞。兩種版面都支援朗讀和翻譯。",
+            "en": "Read comics in a vertical strip or wrap the pages around you. Both layouts support read-aloud and translation.",
+            "ja": "漫画を縦スクロールまたは横方向にぐるりと並べて読めます。どちらも読み上げと翻訳に対応しています。",
+            "es": "Lee cómics en una tira vertical o con las páginas a tu alrededor. Ambas vistas permiten la lectura en voz alta y la traducción.",
+            "ko": "만화를 세로로 이어 보거나 좌우로 둘러볼 수 있습니다. 두 배치 모두 소리 내어 읽기와 번역을 지원합니다.",
+            "de": "Lies Comics als vertikalen Streifen oder ordne die Seiten rund um dich an. In beiden Ansichten kannst du dir den Text vorlesen und übersetzen lassen."
+          }
+        },
+        {
+          "id": "book-drag",
+          "text": {
+            "zh": "眼动、手势、头控和鼠标可拖动书页下方的白点移动书本。",
+            "zh_Hant": "眼動、手勢、頭部控制和滑鼠可拖曳書頁下方的白點移動書本。",
+            "en": "Move a book by dragging the white dot below the pages with gaze, hand tracking, head pointing or a mouse.",
+            "ja": "視線、ハンドトラッキング、頭の向き、マウスでページ下の白い点をドラッグして本を移動できます。",
+            "es": "Mueve el libro arrastrando el punto blanco bajo las páginas con la mirada, las manos, la cabeza o el ratón.",
+            "ko": "시선, 손 추적, 머리 방향 또는 마우스로 책 아래 흰 점을 끌어 책을 옮길 수 있습니다.",
+            "de": "Ziehe den weißen Punkt unter den Seiten mit Blick-, Hand- oder Kopfsteuerung oder der Maus, um das Buch zu verschieben."
+          }
+        },
+        {
+          "id": "depth-model-update",
+          "text": {
+            "zh": "更新 Thru3D 视频 2D 转 3D 模型，减小远景视差，近景强度不变。",
+            "zh_Hant": "更新 Thru3D 影片 2D 轉 3D 模型，減小遠景視差，近景強度不變。",
+            "en": "Updated Thru3D’s video depth model to reduce parallax in distant scenes while preserving the 3D strength of close-ups.",
+            "ja": "Thru3Dの動画用深度モデルを更新し、近景の立体感を保ちながら遠景の視差を抑えました。",
+            "es": "Actualizamos el modelo de profundidad de Thru3D para reducir el paralaje en planos lejanos y mantener la intensidad 3D en primeros planos.",
+            "ko": "Thru3D 영상 깊이 모델을 업데이트해 가까운 장면의 입체감을 유지하면서 먼 장면의 시차를 줄였습니다.",
+            "de": "Das aktualisierte Thru3D-Tiefenmodell für Videos verringert die Parallaxe bei Fernaufnahmen und behält die 3D-Stärke bei Nahaufnahmen bei."
+          }
+        },
+        {
+          "id": "pc-stream-vr-pad",
+          "text": {
+            "zh": "电脑串流可将左右 VR 手柄合用为一只 Xbox 手柄，也可切换到外接手柄。每次连接默认使用鼠标模式。",
+            "zh_Hant": "電腦串流可將左右 VR 控制器合用為一支 Xbox 控制器，也可切換至外接遊戲控制器。每次連線預設使用滑鼠模式。",
+            "en": "Use both VR controllers as one Xbox gamepad when streaming from a PC, or switch to an external gamepad. Each session starts in mouse mode.",
+            "ja": "PCストリーミングで左右のVRコントローラーを1台のXboxコントローラーとして使えます。外付けゲームパッドにも切り替えられます。接続時は毎回マウスモードで始まります。",
+            "es": "Usa los dos mandos de VR como un mando de Xbox al transmitir desde el PC o cambia a un mando externo. Cada sesión empieza en modo ratón.",
+            "ko": "PC 스트리밍에서 양손 VR 컨트롤러를 하나의 Xbox 게임패드로 사용하거나 외부 게임패드로 전환할 수 있습니다. 연결할 때마다 마우스 모드로 시작합니다.",
+            "de": "Beim PC-Streaming kannst du beide VR-Controller zusammen als ein Xbox-Gamepad nutzen oder zu einem externen Gamepad wechseln. Jede Sitzung beginnt im Mausmodus."
+          }
+        },
+        {
+          "id": "stream-vr-feedback",
+          "text": {
+            "zh": "PS5 和电脑串流新增 VR 手柄震动开关，可在「按键对照」中分别选择右手按键布局。修复 PS5 串流首帧较慢时误报画质模式不可用的问题。",
+            "zh_Hant": "PS5 和電腦串流新增 VR 控制器震動開關，可在「按鍵對照」中分別選擇右手按鍵配置。修正 PS5 串流首幀較慢時誤報畫質模式無法使用的問題。",
+            "en": "PS5 and PC streaming now offer a VR controller vibration toggle. Choose a separate right-hand button layout for each in Controller map. Fixed a false picture quality warning when PS5 video takes longer to start.",
+            "ja": "PS5とPCのストリーミングでVRコントローラーの振動をオン・オフできます。「ボタン対応図」で右手のボタン配置を個別に選べます。PS5の映像開始が遅いと画質モードを使えないと誤表示される問題を修正しました。",
+            "es": "Activa o desactiva la vibración de los mandos de VR al transmitir desde PS5 o PC. En «Mapa de botones» puedes elegir una distribución distinta para la mano derecha en cada caso. Corregimos el aviso erróneo de calidad de imagen al tardar en llegar el video de PS5.",
+            "ko": "PS5와 PC 스트리밍에서 VR 컨트롤러 진동을 켜거나 끌 수 있습니다. ‘버튼 배치도’에서 오른손 버튼 배치를 각각 선택하세요. PS5 영상 시작이 늦을 때 화질 모드를 사용할 수 없다고 잘못 표시되던 문제를 수정했습니다.",
+            "de": "Beim PS5- und PC-Streaming kannst du die Vibration der VR-Controller ein- und ausschalten. Unter „Tastenbelegung“ wählst du für beide getrennt die Belegung der rechten Hand. Die falsche Warnung zum Bildqualitätsmodus bei verzögertem PS5-Videostart entfällt."
+          }
+        },
+        {
+          "id": "ps5-motion",
+          "text": {
+            "zh": "PS5 串流支持用右手 VR 手柄模拟 DualSense 的六轴感应，默认关闭。",
+            "zh_Hant": "PS5 串流支援用右手 VR 控制器模擬 DualSense 的六軸感應，預設關閉。",
+            "en": "When streaming from PS5, you can use the right VR controller to emulate the DualSense controller’s six-axis motion sensors. Off by default.",
+            "ja": "PS5のストリーミング時に、右手のVRコントローラーでDualSenseの6軸モーションセンサーを再現できます。初期設定ではオフです。",
+            "es": "Al transmitir desde PS5, puedes usar el mando de VR derecho para emular los sensores de movimiento de seis ejes del DualSense. Esta opción está desactivada de forma predeterminada.",
+            "ko": "PS5 스트리밍 시 오른손 VR 컨트롤러로 DualSense의 6축 모션 센서를 에뮬레이션할 수 있습니다. 기본값은 꺼짐입니다.",
+            "de": "Beim PS5-Streaming kannst du mit dem rechten VR-Controller die Sechsachsen-Bewegungssensoren des DualSense-Controllers nachbilden. Diese Option ist standardmäßig deaktiviert."
+          }
+        },
+        {
+          "id": "stream-depth",
+          "text": {
+            "zh": "电脑和 PS5 串流可在「2D 转 3D」中切换 Thru3D 和 ZipDepth 模型。",
+            "zh_Hant": "電腦和 PS5 串流可在「2D 轉 3D」中切換 Thru3D 和 ZipDepth 模型。",
+            "en": "Switch between Thru3D and ZipDepth in 2D-to-3D settings while streaming from a PC or PS5.",
+            "ja": "PC・PS5のストリーミング中に2Dから3Dへの変換設定でThru3DとZipDepthを切り替えられます。",
+            "es": "Cambia entre Thru3D y ZipDepth en los ajustes de 2D a 3D al transmitir desde PC o PS5.",
+            "ko": "PC와 PS5 스트리밍 중 2D→3D 설정에서 Thru3D와 ZipDepth를 전환할 수 있습니다.",
+            "de": "Wechsle beim PC- und PS5-Streaming in den 2D-zu-3D-Einstellungen zwischen Thru3D und ZipDepth."
+          }
+        },
+        {
+          "id": "ps5-wake",
+          "text": {
+            "zh": "PS5 休眠时点连接会自动唤醒并连上，主机列表显示已开机、休眠中或离线。",
+            "zh_Hant": "PS5 待命時點選連線會自動喚醒並連上，主機清單會顯示已開機、待命中或離線。",
+            "en": "Connecting to a PS5 in rest mode now wakes it and starts streaming automatically. The console list shows whether each one is powered on, in rest mode or not reachable.",
+            "ja": "レストモード中のPS5に接続すると、自動で起動してそのままつながります。本体の一覧には、電源オン、レストモード中、オフラインの状態が表示されます。",
+            "es": "Al conectar con una PS5 en reposo, se enciende y se conecta automáticamente. La lista de consolas muestra si cada una está encendida, en reposo o sin conexión.",
+            "ko": "대기 모드인 PS5에 연결하면 자동으로 켜져 바로 연결됩니다. 콘솔 목록에는 켜짐, 대기 모드, 오프라인 상태가 표시됩니다.",
+            "de": "Verbindest du dich mit einer PS5 im Ruhemodus, wird sie automatisch geweckt und verbunden. Die Konsolenliste zeigt, ob eine Konsole eingeschaltet, im Ruhemodus oder nicht erreichbar ist."
+          }
+        },
+        {
+          "id": "ps5-reconnect",
+          "text": {
+            "zh": "修复 PS5 重连后已选的外接手柄无响应的问题。",
+            "zh_Hant": "修正 PS5 重新連線後已選的外接控制器沒有反應的問題。",
+            "en": "Fixed an issue where the selected external gamepad stopped responding after reconnecting to a PS5.",
+            "ja": "PS5に再接続した後、選択中の外付けゲームパッドが反応しない問題を修正しました。",
+            "es": "Corregimos un fallo que impedía usar el mando externo seleccionado al volver a conectar la PS5.",
+            "ko": "PS5 재연결 후 선택한 외부 게임패드가 반응하지 않던 문제를 수정했습니다.",
+            "de": "Das ausgewählte externe Gamepad reagiert nach dem erneuten Verbinden mit der PS5 wieder."
+          }
+        },
+        {
+          "id": "capture-single-eye",
+          "text": {
+            "zh": "截图和录像可分别选择双眼、左眼或右眼。无法分离单眼时保留完整画面并提示。",
+            "zh_Hant": "截圖和錄影可分別選擇雙眼、左眼或右眼。無法分離單眼時保留完整畫面並提示。",
+            "en": "Choose both eyes, the left eye or the right eye separately for screenshots and recordings. If the views cannot be separated, the player saves the full image and lets you know.",
+            "ja": "スクリーンショットと録画で両目・左目・右目を個別に選べます。片目を取り出せない場合は映像全体を保存してお知らせします。",
+            "es": "Elige ambos ojos, el izquierdo o el derecho por separado para capturas y grabaciones. Si no se pueden separar las vistas, se guarda la imagen completa y se muestra un aviso.",
+            "ko": "스크린샷과 녹화에 각각 양쪽 눈, 왼쪽 눈 또는 오른쪽 눈을 지정할 수 있습니다. 분리할 수 없으면 전체 화면을 저장하고 알려 줍니다.",
+            "de": "Wähle für Screenshots und Aufnahmen getrennt beide Augen, das linke oder das rechte Auge. Lassen sich die Ansichten nicht trennen, wird das ganze Bild mit einem Hinweis gespeichert."
+          }
+        },
+        {
+          "id": "capture-current-view",
+          "text": {
+            "zh": "「当前视角」可将 180°、360° 和鱼眼视频截图保存为 16:9 平面照片，不影响录像。",
+            "zh_Hant": "「目前視角」可將 180°、360° 和魚眼影片截圖儲存為 16:9 平面相片，不影響錄影。",
+            "en": "Save your current view of a 180°, 360° or fisheye video as a flat 16:9 screenshot. This leaves recording settings unchanged.",
+            "ja": "180°、360°、魚眼動画で今見ている範囲を16:9の平面写真として保存できます。録画設定には影響しません。",
+            "es": "Guarda la vista actual de un video de 180°, 360° u ojo de pez como una captura plana de 16:9 sin cambiar la configuración de grabación.",
+            "ko": "180°, 360° 및 어안 영상에서 현재 보이는 부분을 16:9 평면 사진으로 저장할 수 있습니다. 녹화 설정은 그대로 유지됩니다.",
+            "de": "Speichere deinen Blick auf ein 180°-, 360°- oder Fischaugenvideo als flaches 16:9-Bild. Die Aufnahmeeinstellungen bleiben unverändert."
+          }
+        },
+        {
+          "id": "capture-names",
+          "text": {
+            "zh": "截图、录像和循环片段默认按片名和片中时间命名，也可自定义规则。",
+            "zh_Hant": "截圖、錄影和循環片段預設依片名與片中時間命名，也可自訂規則。",
+            "en": "Screenshots, recordings and loop clips use the film title and playback time in their filenames by default. You can set your own naming rules.",
+            "ja": "スクリーンショット、録画、ループ区間のファイル名には標準で作品名と再生位置が入ります。命名ルールも変更できます。",
+            "es": "Las capturas, grabaciones y clips de bucles usan por defecto el título y la posición en el video. Puedes personalizar los nombres.",
+            "ko": "스크린샷, 녹화 및 반복 구간 파일 이름에는 기본적으로 제목과 재생 위치가 들어갑니다. 이름 규칙을 직접 설정할 수도 있습니다.",
+            "de": "Screenshots, Aufnahmen und Schleifenclips enthalten standardmäßig Filmtitel und Wiedergabeposition im Dateinamen. Du kannst eigene Namensregeln festlegen."
+          }
+        },
+        {
+          "id": "window-style-audio",
+          "text": {
+            "zh": "窗口模式采用现代版布局和主题色，缩小窗口也能使用进度条。支持 5.1 和 7.1 环绕声，切换时沿用影片的声音设置。",
+            "zh_Hant": "視窗模式採用現代版配置與主題色，縮小視窗仍能使用進度列。支援 5.1 和 7.1 環繞音效，切換時沿用影片的音效設定。",
+            "en": "Window mode now uses the Modern layout and theme colors, with a seek bar that stays usable in smaller windows. It supports 5.1 and 7.1 surround sound and keeps the film’s audio settings when you switch.",
+            "ja": "ウィンドウモードがモダン版の配色とレイアウトに対応し、小さなウィンドウでもシークバーを使えます。5.1・7.1chサラウンドに対応し、切り替え時に動画の音声設定を引き継ぎます。",
+            "es": "El modo ventana adopta el diseño moderno y los colores del tema. La barra de progreso sigue disponible en ventanas pequeñas. Admite sonido envolvente 5.1 y 7.1 y conserva los ajustes de audio al cambiar de modo.",
+            "ko": "창 모드에 모던 레이아웃과 테마 색상을 적용했습니다. 작은 창에서도 탐색 막대를 사용할 수 있습니다. 5.1 및 7.1채널 서라운드를 지원하고 전환 시 영상의 오디오 설정을 유지합니다.",
+            "de": "Der Fenstermodus übernimmt das moderne Layout und die Designfarben. Die Zeitleiste bleibt auch in kleinen Fenstern bedienbar. Beim Wechsel bleiben die Toneinstellungen des Films erhalten, einschließlich 5.1- und 7.1-Surround-Sound."
+          },
+          "scope": [
+            "quest",
+            "pico"
+          ]
+        },
+        {
+          "id": "window-book",
+          "text": {
+            "zh": "支持的 TXT、EPUB、MOBI 和 AZW3 电子书可在沉浸与窗口模式间接续阅读和朗读，保留阅读位置、字号和语速。暂不支持 PDF 和漫画。",
+            "zh_Hant": "支援的 TXT、EPUB、MOBI 和 AZW3 電子書可在沉浸與視窗模式間接續閱讀和朗讀，保留閱讀位置、字級和語速。暫不支援 PDF 和漫畫。",
+            "en": "Switch between immersive and window modes while reading or listening to a supported TXT, EPUB, MOBI or AZW3 book. Your place, text size and reading speed carry over. PDFs and comics are not yet supported in window mode.",
+            "ja": "対応するTXT、EPUB、MOBI、AZW3の電子書籍の閲覧中や読み上げ中に、没入モードとウィンドウモードを切り替えられます。読書位置、文字サイズ、読み上げ速度を引き継ぎます。PDFと漫画は対象外です。",
+            "es": "Continúa leyendo o escuchando un libro compatible en TXT, EPUB, MOBI o AZW3 al cambiar entre los modos inmersivo y ventana. Se mantienen la posición, el tamaño de letra y la velocidad de lectura. Por ahora se excluyen los PDF y los cómics.",
+            "ko": "몰입 모드와 창 모드를 오가며 지원되는 TXT, EPUB, MOBI, AZW3 전자책을 이어서 읽거나 들을 수 있습니다. 읽던 위치, 글자 크기와 낭독 속도가 유지됩니다. PDF와 만화는 아직 지원하지 않습니다.",
+            "de": "Lies oder höre ein unterstütztes E-Book (TXT, EPUB, MOBI oder AZW3) beim Wechsel zwischen immersivem Modus und Fenstermodus weiter. Leseposition, Schriftgröße und Vorlesetempo bleiben erhalten. PDFs und Comics sind davon ausgenommen."
+          },
+          "scope": [
+            "quest",
+            "pico"
+          ]
+        },
+        {
+          "id": "window-return",
+          "text": {
+            "zh": "修复关闭窗口时偶尔退出应用或中断投屏接收的问题，恢复 AirPlay 接收窗口。",
+            "zh_Hant": "修正關閉視窗時偶爾退出應用程式或中斷投放接收的問題，恢復 AirPlay 接收視窗。",
+            "en": "Fixed cases where closing a window quit the app or stopped cast reception. The AirPlay receiver window appears again.",
+            "ja": "ウィンドウを閉じるとアプリが終了したりキャスト受信が止まったりする問題を修正し、AirPlay受信画面を再び表示できるようにしました。",
+            "es": "Corregimos los cierres de la aplicación y las interrupciones de recepción al cerrar una ventana. La ventana de AirPlay vuelve a aparecer.",
+            "ko": "창을 닫을 때 앱이 종료되거나 캐스트 수신이 중단되던 문제를 수정했습니다. AirPlay 수신 창도 다시 표시됩니다.",
+            "de": "Beim Schließen eines Fensters wird die App nicht mehr versehentlich beendet oder der Casting-Empfang gestoppt. Das AirPlay-Empfangsfenster erscheint wieder."
+          },
+          "scope": [
+            "quest",
+            "pico"
+          ]
+        },
+        {
+          "id": "vr-photo-flip",
+          "text": {
+            "zh": "沉浸式图片支持左右和上下翻转，按图片记忆。左右翻转立体图时自动换眼，保持正确的远近关系。",
+            "zh_Hant": "沉浸式圖片支援左右與上下翻轉，逐張記憶。左右翻轉立體圖時自動交換左右眼，維持正確的遠近關係。",
+            "en": "Flip immersive photos horizontally or vertically. The player remembers each photo’s settings and swaps eyes when mirroring a 3D photo to preserve depth.",
+            "ja": "没入型写真を左右・上下に反転でき、設定は写真ごとに保存されます。3D写真を左右反転するときは左右の目の映像を入れ替えて奥行きを保ちます。",
+            "es": "Voltea fotos inmersivas en horizontal o vertical. Se recuerda el ajuste de cada foto y se intercambian las vistas al reflejar una foto 3D para conservar la profundidad.",
+            "ko": "몰입형 사진을 좌우 또는 상하로 반전할 수 있으며 설정은 사진별로 저장됩니다. 3D 사진을 좌우 반전하면 양쪽 눈의 영상을 바꿔 깊이감을 유지합니다.",
+            "de": "Spiegle immersive Fotos horizontal oder vertikal. Der Player merkt sich die Einstellung pro Foto und tauscht beim horizontalen Spiegeln von 3D-Fotos die Augenansichten, damit die Tiefe erhalten bleibt."
+          }
+        },
+        {
+          "id": "stereo-flip-eyes",
+          "text": {
+            "zh": "修复上下格式的 3D 图片和视频翻转后左右眼颠倒的问题。",
+            "zh_Hant": "修正上下格式的 3D 圖片和影片翻轉後左右眼顛倒的問題。",
+            "en": "Fixed reversed eye views after flipping over-under 3D photos and videos.",
+            "ja": "上下分割の3D写真や動画を反転した際に左右の目の映像が逆になる問題を修正しました。",
+            "es": "Corregimos la inversión de las vistas de cada ojo al voltear fotos y videos 3D de formato superior e inferior.",
+            "ko": "상하 분할 3D 사진과 영상을 반전할 때 좌우 눈의 영상이 뒤바뀌던 문제를 수정했습니다.",
+            "de": "Beim Spiegeln von 3D-Fotos und Videos im Oben-unten-Format werden die Augenansichten wieder richtig zugeordnet."
+          }
+        },
+        {
+          "id": "photo-portrait-view",
+          "text": {
+            "zh": "修复空间视图中无法重新开启 AI 人像透视的问题。",
+            "zh_Hant": "修正空間檢視中無法重新開啟 AI 人像透視的問題。",
+            "en": "Fixed the AI portrait passthrough button becoming unavailable in spatial photo view.",
+            "ja": "写真の空間表示でAI人物パススルーを再び有効にできない問題を修正しました。",
+            "es": "Corregimos el botón de passthrough de personas con IA que se desactivaba en la vista espacial de fotos.",
+            "ko": "사진 공간 보기에서 AI 인물 패스스루를 다시 켤 수 없던 문제를 수정했습니다.",
+            "de": "In der räumlichen Fotoansicht lässt sich KI-Passthrough für Personen wieder einschalten."
+          }
+        },
+        {
+          "id": "turned-video",
+          "text": {
+            "zh": "横屏影片旋转 90° 后按竖屏比例适配，避免画面过高。",
+            "zh_Hant": "橫向影片旋轉 90° 後依直向比例調整，避免畫面過高。",
+            "en": "Landscape videos rotated 90° now fit the screen like portrait videos.",
+            "ja": "横向き動画を90°回転した際に縦向き動画と同じ大きさで表示します。",
+            "es": "Los videos horizontales girados 90° se ajustan como los verticales.",
+            "ko": "가로 영상을 90° 회전하면 세로 영상처럼 화면에 맞춰 표시합니다.",
+            "de": "Um 90° gedrehte Querformatvideos werden wie Hochformatvideos eingepasst."
+          }
+        },
+        {
+          "id": "loop-row-adjust",
+          "text": {
+            "zh": "可直接在循环段列表微调 A、B 点，点按调整 0.1 秒，长按每次调整 0.5 秒。画面随之跳转，松手自动保存。",
+            "zh_Hant": "可直接在循環片段清單微調 A、B 點，點按調整 0.1 秒，長按每次調整 0.5 秒。畫面同步跳轉，放開自動儲存。",
+            "en": "Fine-tune A and B directly in the loop list. Tap for 0.1-second steps or hold for 0.5-second steps. The video follows each change and saves the points on release.",
+            "ja": "ループ一覧でA点とB点を直接調整できます。タップで0.1秒、長押しで0.5秒ずつ移動します。映像で位置を確認でき、指を離すと保存されます。",
+            "es": "Ajusta A y B en la lista de bucles. Pulsa para avanzar en pasos de 0,1 s o mantén pulsado para pasos de 0,5 s. El video muestra cada cambio y los puntos se guardan al soltar.",
+            "ko": "반복 구간 목록에서 A와 B 지점을 직접 조정할 수 있습니다. 누르면 0.1초씩, 길게 누르면 0.5초씩 이동합니다. 영상이 해당 위치로 이동하고 손을 떼면 저장됩니다.",
+            "de": "Passe A und B direkt in der Schleifenliste an. Tippe für Schritte von 0,1 Sekunden oder halte für 0,5 Sekunden pro Schritt gedrückt. Das Bild folgt der Änderung. Beim Loslassen werden die Punkte gespeichert."
+          }
+        },
+        {
+          "id": "seek-release",
+          "text": {
+            "zh": "改善手表和播放栏进度条松手时位置跳动的问题，手表上也能看清精细调节区域。",
+            "zh_Hant": "改善手錶與播放列進度條放開時位置跳動的問題，手錶上也能看清微調區域。",
+            "en": "Reduced jumps when releasing the seek bar on the watch or playback controls. The watch now shows where to drag for finer adjustments.",
+            "ja": "腕時計と再生バーで、シーク操作を終えた瞬間に位置がずれる現象を軽減しました。腕時計にも微調整エリアを表示します。",
+            "es": "Reducimos los saltos al soltar la barra de progreso del reloj o del reproductor. El reloj muestra dónde arrastrar para ajustar con precisión.",
+            "ko": "시계와 재생 막대에서 손을 뗄 때 재생 위치가 튀는 현상을 줄였습니다. 시계에도 미세 조정 영역을 표시합니다.",
+            "de": "Beim Loslassen der Zeitleiste auf der Uhr oder in der Wiedergabeleiste springt die Position seltener. Die Uhr zeigt die Bereiche für die Feineinstellung an."
+          }
+        },
+        {
+          "id": "gaze-highlight-steady",
+          "text": {
+            "zh": "眼动操作时，按钮高亮更稳、更柔和，视线扫过不再频繁闪烁。",
+            "zh_Hant": "眼動操作時，按鈕的醒目顯示更穩定、更柔和，視線掃過時不再頻繁閃爍。",
+            "en": "With eye tracking, button highlights are steadier and softer, and no longer flicker repeatedly as your gaze moves across them.",
+            "ja": "視線操作時のボタンの強調表示がより安定して柔らかくなり、視線を動かしても頻繁にちらつかなくなりました。",
+            "es": "Con seguimiento ocular, el resaltado de los botones es más estable y suave, y ya no parpadea constantemente al recorrerlos con la mirada.",
+            "ko": "시선 추적 시 버튼 강조 표시가 더 안정적이고 부드러워져, 시선이 지나갈 때 자주 깜박이지 않습니다.",
+            "de": "Bei Blicksteuerung werden Schaltflächen ruhiger und sanfter hervorgehoben und flackern nicht mehr ständig, wenn dein Blick darüber wandert."
+          }
+        },
+        {
+          "id": "jellyfin-resume",
+          "text": {
+            "zh": "Jellyfin 续播采用本机和服务器中较新的进度，首页新增「继续观看」。同一季按集号连播，缺少季数或集号时沿用列表顺序。",
+            "zh_Hant": "Jellyfin 續播採用本機和伺服器中較新的進度，首頁新增「繼續觀看」。同一季依集數連播，缺少季或集數時沿用清單順序。",
+            "en": "Jellyfin now resumes from the more recent local or server position and adds Continue Watching to the home screen. Episodes play in order within a season, falling back to list order when numbers are missing.",
+            "ja": "Jellyfinは端末とサーバーの新しい方の再生位置を使い、ホームに「視聴を続ける」を表示します。同じシーズンは話数順に、シーズンや話数がない場合は一覧順に再生します。",
+            "es": "Jellyfin reanuda desde la posición más reciente del dispositivo o del servidor y añade Seguir viendo al inicio. Los episodios se reproducen por número dentro de la temporada o por orden de lista si faltan datos.",
+            "ko": "Jellyfin은 기기와 서버 중 더 최근의 재생 위치에서 이어지며 홈에 이어보기가 추가됩니다. 같은 시즌은 회차순으로, 시즌이나 회차 정보가 없으면 목록순으로 재생합니다.",
+            "de": "Jellyfin nutzt den zuletzt gespeicherten Wiedergabestand vom Gerät oder Server und zeigt „Weiterschauen“ auf der Startseite. Folgen laufen nach Nummer innerhalb einer Staffel, bei fehlenden Angaben in Listenreihenfolge."
+          }
+        },
+        {
+          "id": "server-performers",
+          "text": {
+            "zh": "Emby 和 Jellyfin 可收藏演员，在「收藏 → 人物」中查看作品。",
+            "zh_Hant": "Emby 和 Jellyfin 可收藏演員，在「收藏 → 人物」中查看作品。",
+            "en": "Favorite actors in Emby and Jellyfin and browse their films under Favorites → Performers.",
+            "ja": "EmbyとJellyfinで俳優をお気に入りに追加し、「お気に入り → 出演者」から出演作を探せます。",
+            "es": "Guarda intérpretes en Emby y Jellyfin y consulta sus películas en Favoritos → Intérpretes.",
+            "ko": "Emby와 Jellyfin에서 배우를 즐겨찾기에 추가하고 즐겨찾기 → 출연자에서 출연작을 볼 수 있습니다.",
+            "de": "Markiere in Emby und Jellyfin Schauspieler als Favoriten und finde ihre Filme unter Favoriten → Darsteller."
+          }
+        },
+        {
+          "id": "server-pages",
+          "text": {
+            "zh": "改进 Stash、XBVR 首页、海报墙和详情页的横向封面及文字排版，优化媒体库长文本换行。",
+            "zh_Hant": "改善 Stash、XBVR 首頁、海報牆與詳細資料頁的橫向封面及排版，改善媒體庫長文字換行。",
+            "en": "Stash and XBVR now use wider artwork and more readable text on home, grid and detail pages. Long text wraps more naturally in the library.",
+            "ja": "StashとXBVRのホーム、一覧、詳細画面で横長の画像を使い、文字を読みやすくしました。ライブラリの長文の折り返しも改善しました。",
+            "es": "Stash y XBVR muestran imágenes apaisadas y texto más legible en el inicio, la cuadrícula y las fichas. Mejoramos los saltos de línea en la biblioteca.",
+            "ko": "Stash와 XBVR 홈, 포스터 목록, 상세 화면에서 가로형 이미지와 글자 배치를 개선했습니다. 라이브러리의 긴 글도 더 자연스럽게 줄바꿈됩니다.",
+            "de": "Stash und XBVR zeigen auf der Startseite, im Raster und auf Detailseiten breitere Bilder und besser lesbaren Text. Lange Texte in der Bibliothek werden besser umbrochen."
+          }
+        },
+        {
+          "id": "model-scale",
+          "text": {
+            "zh": "模型查看器可用滑杆连续调整大小。点「放到手边」将模型移到手边，再点一次放回原位。",
+            "zh_Hant": "模型檢視器可用滑桿連續調整大小。點「放到手邊」將模型移到手邊，再點一次放回原位。",
+            "en": "Resize models with a slider in the model viewer. Bring a model to your hand with one tap and tap again to return it to its original position.",
+            "ja": "モデルビューアーのスライダーで大きさを調整できます。タップでモデルを手元に呼び、もう一度タップすると元の場所に戻せます。",
+            "es": "Ajusta el tamaño del modelo con un deslizador. Toca una vez para acercarlo a la mano y otra para devolverlo a su sitio.",
+            "ko": "모델 뷰어에서 슬라이더로 크기를 조절할 수 있습니다. 한 번 누르면 모델이 손 가까이 오고 다시 누르면 원래 위치로 돌아갑니다.",
+            "de": "Im Modellbetrachter passt du die Größe mit einem Schieberegler an. Hole das Modell mit einem Tipp zur Hand und bringe es mit einem weiteren Tipp zurück."
+          }
+        },
+        {
+          "id": "cast-remember",
+          "text": {
+            "zh": "重新启动播放器时沿用上次的投屏接收设置。未在投屏时，摘下头显会暂停等待 AirPlay 连接，戴上后恢复。",
+            "zh_Hant": "重新啟動播放器時沿用上次的投放接收設定。未在投放時，取下頭戴裝置會暫停等待 AirPlay 連線，戴上後恢復。",
+            "en": "The player remembers your casting preference across restarts. When idle, the AirPlay receiver pauses as you take off the headset and resumes when you put it back on.",
+            "ja": "キャスト受信の設定を再起動後も保持します。AirPlayの待機中にヘッドセットを外すと受信待機を一時停止し、装着すると再開します。",
+            "es": "La recepción de transmisiones conserva su ajuste al reiniciar. Si no hay una transmisión activa, el receptor AirPlay se pausa al quitarte el visor y se reactiva al ponértelo.",
+            "ko": "재시작 후에도 캐스트 수신 설정을 유지합니다. 전송 중이 아닐 때 헤드셋을 벗으면 AirPlay 수신 대기가 일시 정지되고 다시 쓰면 재개됩니다.",
+            "de": "Die Einstellung für den Casting-Empfang bleibt nach einem Neustart erhalten. Ohne laufende Übertragung pausiert der AirPlay-Empfänger beim Absetzen des Headsets und startet beim Aufsetzen wieder."
+          }
+        },
+        {
+          "id": "network-read",
+          "text": {
+            "zh": "改善慢速网盘播放时的读取稳定性。SMB 连接数达到上限时会释放空闲连接并重试，DLNA 服务器离线时给出明确提示。",
+            "zh_Hant": "改善慢速雲端硬碟的播放穩定性。SMB 連線數達上限時會釋放閒置連線並重試，DLNA 伺服器離線時提供明確提示。",
+            "en": "Improved playback on slow cloud drives. If an SMB server reaches its connection limit, the player releases idle connections and retries. Offline DLNA servers are now identified clearly.",
+            "ja": "低速なクラウドからの再生を安定させました。SMBの接続上限に達すると未使用の接続を解放して再試行し、DLNAサーバーがオフラインの場合は明示します。",
+            "es": "Mejoramos la reproducción en unidades lentas en la nube. Si se alcanza el límite de conexiones SMB, se liberan las inactivas y se reintenta. Ahora se indica si el servidor DLNA está desconectado.",
+            "ko": "느린 클라우드 드라이브의 재생 안정성을 개선했습니다. SMB 연결 한도에 도달하면 유휴 연결을 해제하고 재시도합니다. DLNA 서버가 오프라인이면 알려 줍니다.",
+            "de": "Die Wiedergabe von langsamen Cloud-Laufwerken läuft stabiler. Am SMB-Verbindungslimit trennt der Player ungenutzte Verbindungen und versucht es erneut. Offline-DLNA-Server werden klar benannt."
+          }
+        },
+        {
+          "id": "seat-tilt",
+          "text": {
+            "zh": "修复调整座椅倾斜角度时可能闪退的问题。",
+            "zh_Hant": "修正調整座椅傾斜角度時可能閃退的問題。",
+            "en": "Fixed a crash when adjusting the seat tilt.",
+            "ja": "座席の傾きを調整するとアプリが終了することがある問題を修正しました。",
+            "es": "Corregimos un cierre inesperado al ajustar la inclinación del asiento.",
+            "ko": "좌석 기울기를 조절할 때 앱이 종료될 수 있는 문제를 수정했습니다.",
+            "de": "Ein Absturz beim Einstellen der Sitzneigung wurde behoben."
+          }
+        },
+        {
+          "id": "spatial-recording-layout",
+          "text": {
+            "zh": "修复部分空间视频录像首次打开时可能显示为左右并排平面画面的问题。",
+            "zh_Hant": "修正部分空間影片錄影首次開啟時可能顯示為左右並排平面畫面的問題。",
+            "en": "Fixed an issue where some spatial video recordings opened as two flat images side by side on first playback.",
+            "ja": "空間ビデオの録画を初めて開いたときに、左右の映像が平面で並んで表示されることがある問題を修正しました。",
+            "es": "Corregimos un problema que mostraba algunas grabaciones de video espacial como dos imágenes planas una junto a otra al abrirlas por primera vez.",
+            "ko": "일부 공간 비디오 녹화를 처음 열 때 두 개의 평면 영상이 나란히 표시되던 문제를 수정했습니다.",
+            "de": "Einige räumliche Videoaufnahmen erschienen beim ersten Öffnen als zwei flache Bilder nebeneinander. Dieser Fehler wurde behoben."
+          },
+          "scope": [
+            "quest"
+          ]
+        },
+        {
+          "id": "alpha-picture-settings",
+          "text": {
+            "zh": "修复已开启画质模式时，带 Alpha 遮罩的影片可能无法使用合成层透视的问题。播放期间会暂停画质模式、伽马和饱和度调整，并显示原因。",
+            "zh_Hant": "修正開啟畫質模式時，帶 Alpha 遮罩的影片可能無法使用合成層透視的問題。播放期間會停用畫質模式、伽瑪與飽和度調整並顯示原因。",
+            "en": "Fixed a conflict between picture quality mode and passthrough for videos with built-in alpha masks. The player explains why picture quality, gamma and saturation controls are unavailable during native passthrough.",
+            "ja": "アルファマスク付き動画で画質モードがパススルーの表示に干渉する問題を修正しました。ネイティブパススルー中は画質モード、ガンマ、彩度を調整できない理由を表示します。",
+            "es": "Corregimos un conflicto entre el modo de calidad de imagen y el passthrough en videos con máscara alfa integrada. Durante el passthrough nativo se explica por qué no se pueden ajustar la calidad de imagen, la gamma y la saturación.",
+            "ko": "알파 마스크가 포함된 영상에서 화질 모드가 패스스루 표시를 방해하던 문제를 수정했습니다. 네이티브 패스스루 중에는 화질 모드, 감마 및 채도를 조절할 수 없는 이유를 표시합니다.",
+            "de": "Ein Konflikt zwischen Bildqualitätsmodus und Passthrough bei Videos mit integrierter Alphamaske wurde behoben. Der Player erklärt, warum Bildqualität, Gamma und Sättigung bei nativem Passthrough nicht einstellbar sind."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.15",
       "date": "2026-12-30",
       "title": {

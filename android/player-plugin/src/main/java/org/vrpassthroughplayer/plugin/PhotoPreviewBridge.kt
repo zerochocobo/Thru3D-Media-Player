@@ -24,6 +24,8 @@ internal class PhotoPreviewBridge(
     private val cacheName: String = "photo-gallery",
     private val edge: Int = EDGE,
     private val original: Boolean = false,
+    private val resolveRequest: ((Int, String) -> String)? = null,
+    private val pixels: ((Int, File, File, () -> Unit) -> JSONObject)? = null,
     private val emit: (Int, String) -> Unit,
 ) : Closeable {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PhotoGalleryPreview") }
@@ -58,7 +60,7 @@ internal class PhotoPreviewBridge(
                     references[id] = 1
                 }
                 val source = File(directory, "source")
-                resolved = resolve(uri); checkCurrent()
+                resolved = resolveRequest?.invoke(id, uri) ?: resolve(uri); checkCurrent()
                 val location = Uri.parse(resolved)
                 val input = when (location.scheme) {
                     "file" -> File(location.path ?: error("PHOTO_UNAVAILABLE")).inputStream()
@@ -93,6 +95,12 @@ internal class PhotoPreviewBridge(
                     return@execute
                 }
                 phase = "decode"
+                if (pixels != null) {
+                    val made = pixels.invoke(id, source, File(directory, "page.t3di"), ::checkCurrent)
+                    source.delete()
+                    checkCurrent(); published = true; emit(id, made.toString())
+                    return@execute
+                }
                 val heif = HeifPhotoInfo.read(source)
                 val metadata = JSONObject().put("state", "ready").put("orientation", 1)
                 var bitmap: Bitmap
@@ -161,12 +169,13 @@ internal class PhotoPreviewBridge(
                 }
             } finally {
                 connection?.disconnect(); connection = null
-                if (uri.startsWith("smb://") || uri.startsWith("cloud://") || uri.startsWith("usb://") || uri.startsWith("pdfpage://")) releaseStream(resolved)
+                if (uri.startsWith("smb://") || uri.startsWith("cloud://") || uri.startsWith("usb://") || uri.startsWith("pdfpage://") || uri.startsWith("comic://")) releaseStream(resolved)
                 if (!published) { synchronized(lock) { directories.remove(id); references.remove(id) }; directory?.deleteRecursively() }
             }
         }
         return true
     }
+    fun wanted(id: Int): Boolean = !closed && current.get() == id
     fun cancel(id: Int) { if (current.compareAndSet(id, 0)) connection?.disconnect() }
     /** Pin an already displayed local preview without touching the source or decoding on the caller. */
     fun retain(id: Int): File? = synchronized(lock) {

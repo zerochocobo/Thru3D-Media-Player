@@ -19,6 +19,8 @@ internal object LocalLibraryNames {
     val extraFolders = setOf("extras", "extra", "featurettes", "behind the scenes", "deleted scenes", "interviews", "scenes", "shorts",
         "trailers", "trailer", "samples", "sample", "other", "others", "clips", "花絮", "预告", "預告")
 
+    private val excerptRange = Regex("""(?:^|[_\- ])\d{2,}-\d{2}-\d{2}\.\d{3}--\d{2,}-\d{2}-\d{2}\.\d{3}(?=$|[_\- ])""")
+
     data class Episode(val season: Int, val episode: Int, val end: Int, val prefix: String)
 
     fun base(name: String): String {
@@ -71,6 +73,9 @@ internal object LocalLibraryNames {
     }
 
     fun immersive(name: String): Boolean = immersive.containsMatchIn(base(name))
+
+    /** A recording or loop clip with the range kept of its film in its name, wherever the viewer's rule puts it (CaptureName). */
+    fun excerpt(name: String): Boolean = excerptRange.containsMatchIn(base(name))
 
     fun extra(name: String): Boolean = extraSuffix.containsMatchIn(base(name))
 

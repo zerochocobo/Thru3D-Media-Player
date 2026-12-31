@@ -2,10 +2,12 @@
 #include <android/native_window_jni.h>
 #include <media/NdkMediaCodec.h>
 #include "audio_output.h"
+#include "pad_shake.h"
 #include <algorithm>
 #include <android/log.h>
 #include <opus_multistream.h>
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <string>
 #include <vector>
@@ -67,6 +69,12 @@ struct Audio {
     std::vector<int16_t> pcm;
 } audio;
 bool active = false;
+int64_t nowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+PadShake padShake;
+std::atomic<int> padShakes{0};       // vibration messages
 
 void closeCodec() {
     video.running = false;
@@ -285,6 +293,13 @@ API jint JNICALL PC(start)(JNIEnv* env, jobject, jstring host, jstring version, 
     LiInitializeConnectionCallbacks(&events);
     events.connectionTerminated = [](int reason){ video.failed = reason ? reason : -1; };
     events.stageStarting = [](int stage) { video.stage = stage; };
+    padShake.reset();
+    padShakes = 0;
+    events.rumble = [](unsigned short pad, unsigned short heavy, unsigned short light) {
+        if (pad) return;
+        padShake.set(heavy, light, nowMs());
+        ++padShakes;
+    };
     DECODER_RENDERER_CALLBACKS images{};
     LiInitializeVideoCallbacks(&images);
     images.setup = configure; images.submitDecodeUnit = submit; images.cleanup = cleanupVideo;
@@ -323,13 +338,14 @@ API jintArray JNICALL PC(stats)(JNIEnv* env, jobject) {
     jint values[] = {video.received, video.displayed, video.audioFrames, video.failed, video.stage,
                      video.width, video.height, video.fps, video.codecId, video.targetKbps,
                      static_cast<jint>(v.byteCountReceived), static_cast<jint>(a.byteCountReceived),
-                     timed ? static_cast<jint>(rtt) : -1,
+                     timed ? static_cast<jint>(rtt) : psActive ? psEcho.milliseconds() : -1,
 #ifdef __ANDROID__
                      audio.decoded, audio.nonzero, audio.output.failures, audio.output.lastError,
                      // A PS5 only: sound frames restored from copies, lost, times the queue ran dry,
-                     // frames dropped to catch up, vibration messages.
+                     // frames dropped to catch up, vibration messages and packets.
                      psTrail.order.repaired, psTrail.order.missing, psTrail.queue.dry, psTrail.queue.trimmed,
-                     psTrail.rumbles,
+                     // The vibration messages of a computer are counted in the same place.
+                     active ? padShakes.load() : psTrail.rumbles.load(), psTrail.waves,
 #endif
     };
     constexpr jsize count = sizeof(values) / sizeof(values[0]);
@@ -338,21 +354,32 @@ API jintArray JNICALL PC(stats)(JNIEnv* env, jobject) {
     return result;
 }
 
-// The local gamepad is opt-in per connection. A zero mask releases every button and removes slot 0.
+// Slot 0 is opt-in per connection: a gamepad connected to the headset, or both VR controllers as one
+// (flags of the arrival set), which can vibrate. A zero mask releases every button and removes it.
 API jint JNICALL PC(gamepad)(JNIEnv*, jobject, jint op, jint flags, jint lt, jint rt,
                              jint x, jint y, jint rx, jint ry) {
-    if (psActive) return psPad(op, flags, lt, rt, x, y, rx, ry);
-    if (!active) return -1;
+    if (!active) return psPad(op, flags, lt, rt, x, y, rx, ry); // -1 without a console either
     switch (op) {
-        case 0: return LiSendMultiControllerEvent(0,0,0,0,0,0,0,0,0);
-        case 1: return LiSendControllerArrivalEvent(0,1,LI_CTYPE_XBOX,
-            A_FLAG | B_FLAG | X_FLAG | Y_FLAG | UP_FLAG | DOWN_FLAG | LEFT_FLAG | RIGHT_FLAG |
-            LB_FLAG | RB_FLAG | PLAY_FLAG | BACK_FLAG | LS_CLK_FLAG | RS_CLK_FLAG | SPECIAL_FLAG,
-            LI_CCAP_ANALOG_TRIGGERS);
+        case 0:
+            padShake.reset();
+            return LiSendMultiControllerEvent(0,0,0,0,0,0,0,0,0);
+        case 1: {
+            const int plugged = LiSendControllerArrivalEvent(0,1,LI_CTYPE_XBOX,
+                A_FLAG | B_FLAG | X_FLAG | Y_FLAG | UP_FLAG | DOWN_FLAG | LEFT_FLAG | RIGHT_FLAG |
+                LB_FLAG | RB_FLAG | PLAY_FLAG | BACK_FLAG | LS_CLK_FLAG | RS_CLK_FLAG | SPECIAL_FLAG,
+                LI_CCAP_ANALOG_TRIGGERS | (flags ? LI_CCAP_RUMBLE : 0));
+            // Windows' virtual gamepad starts with its sticks a tenth off centre, and the host drops a
+            // first report that is all zero as no change. One step off centre replaces both.
+            if (plugged == 0) LiSendMultiControllerEvent(0,1,0,0,0,1,0,0,0);
+            return plugged;
+        }
         case 2: return LiSendMultiControllerEvent(0,1,flags,lt,rt,x,y,rx,ry);
         default: return -1;
     }
 }
+
+// heavy motor << 8 | light motor, 0..255 each.
+API jint JNICALL PC(rumble)(JNIEnv*, jobject) { return active ? padShake.look(nowMs()) : 0; }
 
 API void JNICALL PC(input)(JNIEnv* env, jobject, jint type, jint x, jint y, jbyteArray text) {
     switch (type) {

@@ -77,9 +77,11 @@ func places(layers: Array, eye: int, at: Vector2, across: int, part: Vector2, wh
 		var slot := int(layer[26])
 		if (int(layer[1]) not in [0, eye]) or (slot < VideoLayer.DETAIL_SLOT) != whole: continue
 		var cell := Vector2.ZERO if whole else Vector2((slot - VideoLayer.DETAIL_SLOT) % across, (slot - VideoLayer.DETAIL_SLOT) / across) * part
-		var rect := Rect2(cell + Vector2(layer[9], layer[10]), Vector2(layer[11], layer[12]))
-		if not Rect2(rect.position, rect.size + Vector2(0.01, 0.01)).has_point(at): continue
-		var uv := (at - rect.position) / rect.size
+		var rect := Rect2(Vector2(layer[9], layer[10]), Vector2(layer[11], layer[12]))
+		var inside := at - cell
+		if not Rect2(rect.position, rect.size + Vector2(0.01, 0.01)).has_point(inside): continue
+		var uv := (inside - rect.position) / rect.size
+		if layer[17] == 0.0: uv.y = 1.0 - uv.y # read from its last row up
 		var longitude := (uv.x - 0.5) * float(layer[14])
 		var latitude := lerpf(float(layer[15]), float(layer[16]), uv.y)
 		var local := Vector3(sin(longitude) * cos(latitude), sin(latitude), -cos(longitude) * cos(latitude))
@@ -87,16 +89,24 @@ func places(layers: Array, eye: int, at: Vector2, across: int, part: Vector2, wh
 		found.append(Vector3(layer[2], layer[3], layer[4]) + turn * local * float(layer[13]))
 	return found
 
-func check_places(geometry: int, stereo: bool, below: bool, swap: bool, across: int, down: int, part: Vector2i, layers_expected: int, name: String) -> void:
+func rows(values: PackedFloat32Array) -> Array:
+	var result := []
+	for i in values.size() / VideoLayer.STRIDE: result.append(values.slice(i * VideoLayer.STRIDE, (i + 1) * VideoLayer.STRIDE))
+	return result
+
+func check_places(geometry: int, stereo: bool, below: bool, swap: bool, across: int, down: int, part: Vector2i, layers_expected: int, name: String, axes := Vector2i.ZERO) -> void:
+	if axes != Vector2i.ZERO: name += " flipped %s" % axes
 	var photo := make_photo()
 	photo.geometry = geometry; photo.stereo_sbs = stereo; photo.top_bottom = below; photo.swap_eyes = swap
 	photo.panel.rotation = Vector3(0.2, -0.9, 0.1); photo._apply_geometry()
 	var layer: Layer = photo.video_layer
 	var origin: XROrigin3D = photo._origin()
 	var whole := Vector2(across, down) * Vector2(part)
-	var base := []
-	var reference := layer.layer_values(photo, origin, VideoLayer.PICTURE, whole, -1)
-	for i in reference.size() / VideoLayer.STRIDE: base.append(reference.slice(i * VideoLayer.STRIDE, (i + 1) * VideoLayer.STRIDE))
+	layer._flip = true
+	var plain := rows(layer.layer_values(photo, origin, VideoLayer.PICTURE, whole, -1))
+	photo._mirror_axes = axes; photo._apply_geometry()
+	var base := rows(layer.layer_values(photo, origin, VideoLayer.PICTURE, whole, -1))
+	var panel: Transform3D = (origin.global_transform.affine_inverse() * photo.panel.global_transform).orthonormalized()
 	layer.runtime_layers = 16
 	layer.detail = {"across":across, "down":down, "part":part}
 	check(layer.show(photo, origin, VideoLayer.PICTURE, whole) and layer.detail_shown and layer.detail.is_empty(), name + ": the parts are shown once per call")
@@ -128,6 +138,13 @@ func check_places(geometry: int, stereo: bool, below: bool, swap: bool, across: 
 			var edge := Vector2(minf(fposmod(at.x, part.x), part.x - fposmod(at.x, part.x)), minf(fposmod(at.y, part.y), part.y - fposmod(at.y, part.y)))
 			if under > 0 and minf(edge.x, edge.y) <= VideoLayer.DETAIL_JOIN and shown.is_empty(): continue
 			check(expected.size() == shown.size(), name + ": a pixel is shown to the eyes that saw it")
+			if axes != Vector2i.ZERO:
+				# Over on the other side of straight ahead, and there for the other eye: else near would be far.
+				var before := places(plain, 3 - eye if axes.x and stereo else eye, at, 1, whole, true)
+				check(before.size() == expected.size(), name + ": the eyes trade their pictures")
+				if before.size() == 1 and expected.size() == 1:
+					var over: Vector3 = panel.affine_inverse() * before[0] * Vector3(1 - 2 * axes.x, 1 - 2 * axes.y, 1)
+					check((panel * over).distance_to(expected[0]) < 0.01, name + ": a pixel is over on the other side")
 			if expected.size() == 1 and shown.size() == 1:
 				hits += 1
 				check((expected[0] as Vector3).distance_to(shown[0]) < 0.01 * photo.SPHERE_RADIUS / 5.0, name + ": a pixel stays where it was")
@@ -220,6 +237,11 @@ func check_fisheye() -> void:
 	check(host.opened.size() == 1 and host.closed.is_empty(), "And stays")
 	photo.swap_eyes = true; photo._apply_geometry(); frames(photo, 1)
 	check(photo.layer_shown and host.closed.is_empty() and int(layer.sent[0][26]) == VideoLayer.DETAIL_SLOT + 1, "Swapped eyes need no new work")
+	photo.swap_eyes = false; layer._flip = true
+	for axes in [Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN, Vector2i.ZERO]:
+		photo._mirror_axes = axes; photo._apply_geometry(); frames(photo, 1)
+		check(photo.layer_shown and host.closed.is_empty() and host.opened.size() == 1 and int(layer.sent[0][26]) == VideoLayer.DETAIL_SLOT + axes.x \
+			and is_zero_approx(layer.sent[0][17]) == ((axes.x != 0) != (axes.y != 0)), "A flip needs no new work either, and trades the eyes left to right: %s" % axes)
 	photo.fisheye_fov = 200; photo._apply_geometry(); frames(photo, 1)
 	check(not photo.layer_shown and not photo._hole.visible and host.closed.size() == 1 and photo.material.get_shader_parameter("layer_cut") == Vector4.ZERO, "Another lens shows in the same frame, in the eye buffers")
 	host.state = "refused"
@@ -263,6 +285,9 @@ func check_wanted() -> void:
 	var detail: Detail = photo.detail_parts
 	detail.platform = photo.platform
 	check(detail.wanted(photo), "A reduced VR picture has more to show")
+	photo._mirror_axes = Vector2i.ONE
+	check(detail.wanted(photo), "Flipped as well")
+	photo._mirror_axes = Vector2i.ZERO
 	photo._metadata.width = 280
 	check(not detail.wanted(photo), "A few percent more is not worth it")
 	photo._metadata.width = 512; photo._metadata.orientation = 6
@@ -299,6 +324,12 @@ func run() -> void:
 	check_places(full, true, true, false, 2, 2, Vector2i(8192, 8192), 6, "360 top and bottom")
 	check_places(full, true, false, false, 3, 1, Vector2i(6000, 6000), 6, "360 side by side in three")
 	check_places(half, false, false, false, 2, 2, Vector2i(6000, 6000), 5, "Mono 180 in four")
+	for axes in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
+		check_places(half, true, false, true, 2, 1, Vector2i(6000, 7000), 2, "180 with the eyes swapped", axes)
+		check_places(half, true, true, false, 1, 2, Vector2i(8192, 8192), 2, "180 top and bottom", axes)
+		check_places(full, true, true, false, 2, 2, Vector2i(8192, 8192), 6, "360 top and bottom", axes)
+		check_places(full, true, false, false, 3, 1, Vector2i(6000, 6000), 6, "360 side by side in three", axes)
+		check_places(half, false, false, false, 2, 2, Vector2i(6000, 6000), 5, "Mono 180 in four", axes)
 	check_wanted()
 	check_masked()
 	check_flow()

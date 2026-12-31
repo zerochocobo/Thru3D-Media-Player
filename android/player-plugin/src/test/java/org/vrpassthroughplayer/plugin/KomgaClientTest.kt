@@ -15,6 +15,27 @@ class KomgaClientTest {
         .put("media",JSONObject().put("mediaProfile",format).put("status",status).put("pagesCount",9))
         .put("metadata",JSONObject().put("title","中文").put("number","2"))
         .put("readProgress",JSONObject().put("page",4))
+    @Test fun theSeriesSaysHowItsBooksAreRead() {
+        val asked = CopyOnWriteArrayList<String>()
+        var way = "WEBTOON"
+        Fixture { path,_,_ ->
+            asked.add(path)
+            if ("S1" in path) reply(JSONObject().put("id","S1").put("metadata",JSONObject().put("readingDirection",way)).toString()) else Reply(code=404,body=ByteArray(0))
+        }.use { server ->
+            val a = account(server.url)
+            MediaServerHttp(a).use {
+                val client = KomgaClient(a,it)
+                assertEquals("WEBTOON",KomgaReading.direction(client,raw()))
+                assertTrue(asked.toString(),"/api/v1/series/S1" in asked.single())
+                way = ""
+                assertNull("Left open on the server",KomgaReading.direction(client,raw()))
+                way = "SIDEWAYS"
+                assertNull(KomgaReading.direction(client,raw()))
+                assertNull("A series out of reach does not keep the book shut",KomgaReading.direction(client,raw().put("seriesId","S2")))
+            }
+        }
+    }
+
     @Test fun starsMergeIndependentEditsAcrossDevices() {
         fun request(ids: List<String>, known: List<String>) = JSONObject()
             .put("local",org.json.JSONArray(ids)).put("known",org.json.JSONArray(known))

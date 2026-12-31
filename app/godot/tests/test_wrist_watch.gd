@@ -199,6 +199,54 @@ func grab(logic: Logic, angle: float) -> void:
 	run(logic, at(logic, p, 0.045), 12)
 	run(logic, at(logic, p, 0.004), 12)
 
+func ring(degrees: float, radius: float = Logic.PROGRESS_RING) -> Vector2:
+	return Vector2(sin(deg_to_rad(degrees)), cos(deg_to_rad(degrees))) * radius
+
+## The finger never leaves the disc straight up. [side] is how far it drifts along the arc on the way.
+func lift(logic: Logic, degrees: float, radius: float, side: float, inward: float, seconds: float) -> Array[Dictionary]:
+	var actions: Array[Dictionary] = []
+	var frames := int(seconds * 72)
+	for i in range(1, frames + 1):
+		var t := float(i) / frames
+		actions.append_array(run(logic, at(logic, ring(degrees + rad_to_deg(side * t / radius), radius - inward * t), lerpf(0.004, 0.06, t))))
+	actions.append_array(run(logic, at(logic, ring(degrees + rad_to_deg(side / radius), radius - inward), 0.07), 10))
+	return actions
+
+func leaving() -> void:
+	for seconds in [0.15, 0.3, 0.8]:
+		for side in [-0.015, 0.005, 0.015]:
+			var logic := expanded()
+			grab(logic, 70.0)
+			drag(logic, 70.0, 100.0, Logic.PROGRESS_RING)
+			var chosen := logic.scrub_value()
+			var landed := seeks(lift(logic, 100.0, Logic.PROGRESS_RING, side, 0.0, seconds))
+			check(landed.size() == 1 and absf(landed[0] - chosen) < 3_000, "Lifting for %.2f s with a %d mm drift keeps the time: %s vs %d" % [seconds, side * 1000, landed, chosen])
+	var fine := Logic.PROGRESS_RING + Logic.FINE_ZONE + 0.02
+	var logic := expanded()
+	grab(logic, 70.0)
+	drag(logic, 70.0, 100.0, Logic.PROGRESS_RING)
+	drag(logic, 100.0, 102.0, fine)
+	var chosen := logic.scrub_value()
+	check(logic.level == Logic.Level.FINE, "The finger is in the fine lane")
+	var landed := seeks(lift(logic, 102.0, fine, 0.01, 0.07, 0.3))
+	check(landed.size() == 1 and absf(landed[0] - chosen) < 500, "Pulling back over the coarser lanes on the way out keeps a fine choice: %s vs %d" % [landed, chosen])
+	logic = expanded()
+	grab(logic, 70.0)
+	drag(logic, 70.0, 100.0, Logic.PROGRESS_RING)
+	chosen = logic.scrub_value()
+	for i in 12: run(logic, at(logic, ring(100.0 + i * 0.3), lerpf(0.004, 0.03, i / 11.0)))
+	check(logic.lifting and absf(logic.scrub_value() - chosen) < 3_000, "A rising finger holds the time")
+	run(logic, at(logic, ring(103.3), 0.03), 20)
+	check(not logic.lifting and not logic.scrub.is_empty() and absf(logic.scrub_value() - chosen) < 3_000, "A finger that stops short of letting go has not moved the time")
+	for i in 41: run(logic, at(logic, ring(lerpf(103.3, 120.0, i / 40.0)), 0.03))
+	check(logic.scrub_value() > chosen + 300_000, "And goes on dragging from there")
+	logic = expanded()
+	grab(logic, 70.0)
+	for i in 73: run(logic, at(logic, ring(lerpf(70.0, 130.0, i / 72.0)), lerpf(0.0, 0.035, i / 72.0)))
+	run(logic, at(logic, ring(130.0), 0.035), 20)
+	var expected := 600_000 + 6_000_000 * (deg_to_rad(60.0) * Logic.PROGRESS_RING - Logic.GRAB_SLOP) / (PI * Logic.PROGRESS_RING)
+	check(absf(logic.scrub_value() - expected) < 60_000, "A sweep that drifts away from the disc still scrubs: %d vs %d" % [logic.scrub_value(), expected])
+
 func scrubbing() -> void:
 	var logic := expanded()
 	grab(logic, 70.0)
@@ -231,6 +279,7 @@ func scrubbing() -> void:
 	grab(logic, 10.0)
 	drag(logic, 10.0, 178.0, Logic.PROGRESS_RING)
 	check(logic.scrub_value() <= 6_000_000 - 500, "Scrubbing clamps before the end")
+	leaving()
 	logic = expanded()
 	actions = press(logic, Vector2(-0.03, -0.075))
 	check(ops(actions).is_empty(), "The left half of the disc carries no timeline")

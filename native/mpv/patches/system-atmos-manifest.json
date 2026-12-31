@@ -1,0 +1,13 @@
+{
+  "purpose": "Try that decoder on a track with Atmos and keep it only if speakers above come out of it",
+  "base_files_sha256": {
+    "audio/decode/ad_lavc.c": "118f06a7ea2e8225d4e51e7d34e1b2118bd75be4f00db88561866aba9cc2e7a6",
+    "audio/quest_layout.h": "47cd0fe6a64bdb34251ddd3ec96fe48cdb749dbb35be2c7e9a64e488db3fbaa6"
+  },
+  "patched_files_sha256": {
+    "audio/decode/ad_lavc.c": "e38155b20b5b2d821519e956baa560a755e9375fa25601c43ea5d6697a5380ea",
+    "audio/quest_layout.h": "ada84da7a3d28b9e3d7f3675fd0ad522d691792b78387278eaa86da7da67744f",
+    "audio/decode/quest_atmos.h": "5105dd19230b7f026d6fa8059d41081ac4c2f8de9d37b797eee826117c53d3a4"
+  },
+  "patch_sha256": "38f68087e9239fa4e83b23d7a9e0d638b5025de93ecbc28b644653560308bb33"
+}

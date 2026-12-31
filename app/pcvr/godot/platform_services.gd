@@ -318,6 +318,16 @@ func comic_reader_begin(epoch: int) -> bool:
 	comic_reader_stop()
 	return narration_supported() and _comic().begin(epoch)
 
+func comic_reader_sections(epoch: int) -> bool:
+	comic_reader_stop()
+	return narration_supported() and _comic().begin(epoch,true)
+
+func comic_reader_forget(epoch: int,index: int) -> bool:
+	return is_instance_valid(_comics) and _comics.forget(epoch,index)
+
+func comic_reader_queue(epoch: int,index: int,block: int) -> bool:
+	return is_instance_valid(_comics) and _comics.queue(epoch,index,block)
+
 func comic_reader_page(epoch: int,index: int,width: int,height: int,rgb: PackedByteArray) -> bool:
 	return is_instance_valid(_comics) and _comics.page(epoch,index,width,height,rgb)
 

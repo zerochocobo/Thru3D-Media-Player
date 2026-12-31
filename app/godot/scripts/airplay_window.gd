@@ -57,7 +57,8 @@ func bind(owner_node: Node, bridge: Object) -> void:
 	Layer.initialize()
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	if xr and xr.is_initialized():
-		_presenting = false
+		# The launch scene has started the session: its signals are over, and none follows until the headset comes off.
+		_presenting = shows(xr.get_session_state()) if xr.has_method("get_session_state") else true
 		xr.session_stopping.connect(_suspend_display)
 		xr.session_synchronized.connect(_suspend_display)
 		xr.session_loss_pending.connect(_suspend_display)
@@ -71,6 +72,9 @@ func bind(owner_node: Node, bridge: Object) -> void:
 		window.requested.connect(_live_action))
 	pip.changed.connect(func():
 		if epoch > 0 and pip.windows.is_empty(): disconnect_sender())
+
+static func shows(session: int) -> bool:
+	return session in [OpenXRInterface.SESSION_STATE_VISIBLE, OpenXRInterface.SESSION_STATE_FOCUSED]
 
 func supported() -> bool:
 	return Methods.supports(platform, "airplay_receiver_poll")

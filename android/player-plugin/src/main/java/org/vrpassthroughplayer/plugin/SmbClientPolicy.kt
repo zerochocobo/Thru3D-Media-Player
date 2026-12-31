@@ -30,6 +30,8 @@ internal object SmbClientPolicy {
         generateSequence(error) { it.cause }.take(16).any { it is SmbNames.Unanswered }
     }
     const val NAME_UNANSWERED = "This server name does not answer. Enter its IP address instead"
+    /** As playback_errors.gd says it for a film (smb_full). */
+    const val FULL = "The SMB server accepts no more connections. Close the connections from other devices, or restart the server, then try again."
 
     /** The server answered that the file, its folder or the share is not there. */
     fun missing(error: SmbException): Boolean = error.ntStatus in setOf(

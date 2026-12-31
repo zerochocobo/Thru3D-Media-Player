@@ -28,6 +28,17 @@ class WindowListingTest {
         assertEquals("smb://n1/v/片.mkv", rows[1].getString("uri"))
     }
 
+    @Test fun booksOfSharesAndDrivesAreListed() {
+        val answer = """{"state":"ready","entries":[{"id":"1","title":"雾岛.epub","container":false,"kind":"book","uri":"URI1/1/雾岛.epub"},{"id":"2","title":"a.pdf","container":false,"kind":"pdf","uri":"URI1/1/a.pdf"}]}"""
+        for ((source, scheme) in listOf("smb" to "smb://n", "cloud" to "cloud://c")) {
+            val rows = entries(listing(answer.replace("URI1", scheme)).list(place("source" to source, "server" to "n", "path" to "v")))
+            assertEquals(listOf("雾岛.epub"), rows.map { it.getString("title") })
+            assertTrue(rows[0].getBoolean("book") && rows[0].getString("uri").startsWith(scheme))
+        }
+        // The hidden 115 space does not cross over.
+        assertEquals(0, entries(listing(answer.replace("URI1", "cloud://hidden115-1")).list(place("source" to "cloud", "path" to "v"))).size)
+    }
+
     @Test fun cloudPagesGoOn() {
         val first = listing("""{"state":"ready","next_offset":100,"entries":[{"id":"/a/d","title":"d","container":true,"cloud_id":"77"}]}""").list(place("source" to "cloud", "path" to "/a"))
         assertEquals(100, first.getJSONObject("next").getInt("offset"))

@@ -10,7 +10,7 @@ fingerprint=$(sha256sum "$repo/tools/Test-PipClipHost.sh" | cut -d' ' -f1)
 if [[ ! -f config.h || ! -f pip-config.sha256 || $(cat pip-config.sha256) != "$fingerprint" ]]; then
     "$source/configure" --disable-everything --disable-autodetect --disable-doc --disable-programs \
         --disable-debug --disable-x86asm --enable-shared --disable-static --disable-avdevice --disable-avfilter --disable-swresample \
-        --enable-demuxer=mov,matroska --enable-muxer=matroska --enable-decoder=h264,hevc,pcm_f32le --enable-parser=h264,hevc --enable-protocol=file
+        --enable-demuxer=mov,matroska --enable-muxer=matroska --enable-decoder=h264,hevc,pcm_f32le --enable-parser=h264,hevc --enable-bsf=h264_metadata,hevc_metadata --enable-protocol=file
     printf '%s' "$fingerprint" >pip-config.sha256
 fi
 make -j4

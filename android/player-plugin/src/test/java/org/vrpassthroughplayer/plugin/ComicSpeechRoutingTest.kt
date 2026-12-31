@@ -48,6 +48,15 @@ class ComicSpeechRoutingTest {
         assertEquals("",r.resolve(0,3,"待って！","ja")!!.suffix)
         assertFalse(r.update(2,"original",JSONArray().put(row())))
     }
+    @Test fun aStripHasManySectionsAndFacingPagesTwo(){
+        val r=ComicSpeechRouting();r.page(1);r.mode("a","en")
+        assertThrows(IllegalArgumentException::class.java){r.update(1,"a",JSONArray().put(row(page=2)))}
+        r.pages=ComicSpeechRouting.SECTIONS
+        assertTrue(r.update(1,"a",JSONArray().put(row(page=2)).put(row(page=31,text="Go!"))))
+        assertThrows(IllegalArgumentException::class.java){r.update(1,"a",JSONArray().put(row(page=32)))}
+        r.forget(2)
+        assertNull(r.resolve(2,3,"","ja"));assertEquals("Go!",r.resolve(31,3,"","ja")!!.text)
+    }
     @Test fun cacheIdentityTracksTextAndTargetAndInvalidBatchIsAtomic(){
         val r=ComicSpeechRouting();r.page(4);r.mode("a","en")
         r.update(4,"a",JSONArray().put(row()));val first=r.resolve(0,3,"","ja")!!

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "backend": "MNN 3.6.1 CPU",
-  "model": "Thru3D depth r4",
-  "weights_sha256_start": "e2b5f433",
+  "model": "Thru3D depth b6c",
+  "weights_sha256_start": "58bd6b9a",
   "architecture": "MobileNetV4-Conv-Small encoder, project decoder",
   "license": "project model; notices for its encoder and training material in third_party/player-licenses/thru3d-depth.txt",
   "input": "src float32 1x3x192x320 RGB 0..1 (normalization inside)",
@@ -18,28 +18,33 @@
   "compute_precision": "fp16",
   "weight_precision": "fp16",
   "gpu_mode": 16,
-  "frozen_onnx_sha256": "8d49968c0fb4c4c954745c1173920f930aa9e84d1c8bad44ff5b9024556ef4de",
-  "mnn_sha256": "aed3fe7d0be9e8f6135e977304a4353a460786c10d1b3cc49b7ba458f52418a8",
+  "frozen_onnx_sha256": "af3d22da6f773c20068bade1ac88af902e3b838a31b7ba08f0475f186d23baeb",
+  "mnn_sha256": "e0785214964727e5850026b7987024595c3606c15c2f4c899e709ee776b2bd5f",
   "validation": [
     {
-      "input": "person0.png",
-      "relative_max": 0.006835120264440775
+      "input": "rgb_0000363.png",
+      "relative_max": 0.005292994901537895,
+      "relative_mean": 0.0003442373708821833
     },
     {
-      "input": "person1.png",
-      "relative_max": 0.0051488191820681095
+      "input": "rgb_0000629.png",
+      "relative_max": 0.005585686303675175,
+      "relative_mean": 0.0008459080127067864
     },
     {
-      "input": "person2.png",
-      "relative_max": 0.004937118850648403
+      "input": "rgb_0000757.png",
+      "relative_max": 0.007421223446726799,
+      "relative_mean": 0.000832726655062288
     },
     {
-      "input": "diode20.jpg",
-      "relative_max": 0.011998588219285011
+      "input": "rgb_0000919.png",
+      "relative_max": 0.0033523072488605976,
+      "relative_mean": 0.0004954906180500984
     },
     {
       "input": "seed42-noise",
-      "relative_max": 0.005375129170715809
+      "relative_max": 0.002736202906817198,
+      "relative_mean": 0.0007743549649603665
     }
   ]
 }

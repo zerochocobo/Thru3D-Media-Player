@@ -40,8 +40,8 @@ class WindowFilmTest {
         for (uri in listOf("smb://nas/片 #1.mkv", "cloud://id/%E7%89%87.mkv", "medialib://nas/scene/7?source=1", "http://192.168.1.2:8200/MediaItems/1.mp4")) {
             val moved = WindowFilm.parse(JSONObject().put("uri", uri).put("name", "a").toString())!!
             assertEquals(uri, moved.uri)
-            moved.leave(folder.root, 1_000)
-            assertEquals(uri, JSONObject(WindowFilm.take(folder.root, 2_000)).getString("uri"))
+            WindowLeft(moved).leave(folder.root, 1_000)
+            assertEquals(uri, JSONObject(WindowLeft.take(folder.root, 2_000)).getString("uri"))
         }
     }
 
@@ -52,18 +52,18 @@ class WindowFilmTest {
 
     @Test fun theFilmsBeforeItComeAlong() {
         assertFalse(JSONObject(film.json()).has("passed"))
-        film.copy(passed = listOf(WindowFilm.Passed("smb://n/a.mkv", 5_000, 60_000))).leave(folder.root, 1_000)
-        assertEquals("smb://n/a.mkv|5000|60000", JSONObject(WindowFilm.take(folder.root, 2_000)).getJSONArray("passed").getJSONObject(0)
+        WindowLeft(film.copy(passed = listOf(WindowFilm.Passed("smb://n/a.mkv", 5_000, 60_000)))).leave(folder.root, 1_000)
+        assertEquals("smb://n/a.mkv|5000|60000", JSONObject(WindowLeft.take(folder.root, 2_000)).getJSONArray("passed").getJSONObject(0)
             .run { getString("uri") + "|" + getLong("position_ms") + "|" + getLong("duration_ms") })
     }
 
     @Test fun returningFilmIsReadOnce() {
-        film.leave(folder.root, 1_000)
-        val back = JSONObject(WindowFilm.take(folder.root, 17_000))
+        WindowLeft(film).leave(folder.root, 1_000)
+        val back = JSONObject(WindowLeft.take(folder.root, 17_000))
         assertEquals(film.uri, back.getString("uri"))
         assertEquals(61_250, back.getLong("position_ms"))
         assertTrue(back.getBoolean("playing") && back.getBoolean("open"))
-        assertEquals("", WindowFilm.take(folder.root, 17_000))
+        assertEquals("", WindowLeft.take(folder.root, 17_000))
         assertEquals(0, folder.root.list()!!.size)
     }
 
@@ -73,6 +73,19 @@ class WindowFilmTest {
         assertNull(film.depth)
         assertFalse(JSONObject(film.json()).has("depth"))
         for (on in listOf(true, false)) assertEquals(on, JSONObject(film.copy(depth = on).json()).getBoolean("depth"))
+    }
+
+    @Test fun soundSettings() {
+        assertEquals(WindowSound(false, 3), WindowSound.parse("""{"sound":{"around":false,"ears":3}}"""))
+        assertEquals(WindowSound(true, 0), WindowSound.parse("""{"sound":{"around":true,"ears":-1}}"""))
+        // An app that was updated has sent none yet: as a fresh one, from around.
+        for (text in listOf(null, "", "{}", """{"sound":true}""", """{"sound":{"ears":1}}""")) assertNull(WindowSound.parse(text))
+        assertTrue(WindowSound().around)
+    }
+
+    @Test fun aFilmsOwnSoundComesAlong() {
+        fun sent(field: String) = WindowFilm.parse("""{"uri":"file:///sdcard/a.mkv","name":"a.mkv"$field}""")!!.around
+        assertEquals(listOf(null, true, false), listOf(sent(""), sent(""","around":true"""), sent(""","around":false""")))
     }
 
     @Test fun conversionSettings() {
@@ -93,8 +106,8 @@ class WindowFilmTest {
 
     @Test fun lateFilmKeepsItsPlaceButDoesNotOpen() {
         for (now in listOf(200_000L, 500L)) { // long after, and after a restart of the headset
-            film.leave(folder.root, 1_000)
-            val back = JSONObject(WindowFilm.take(folder.root, now))
+            WindowLeft(film).leave(folder.root, 1_000)
+            val back = JSONObject(WindowLeft.take(folder.root, now))
             assertFalse(back.getBoolean("open"))
             assertEquals(61_250, back.getLong("position_ms"))
         }

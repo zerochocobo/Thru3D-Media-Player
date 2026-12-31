@@ -16,8 +16,9 @@ class Host extends RefCounted:
 	func original_capture_request(request: String) -> int:
 		exports.append(JSON.parse_string(request)); return exports.size()
 	func original_capture_status(_id: int) -> String: return '{"state":"saved","kind":"clip","directory":"Movies/Thru3D","name":"test.mkv"}'
+	var playing := false
 	func close_mpv_video(_id: int) -> void: pass
-	func set_mpv_playing(_id: int, _playing: bool) -> void: pass
+	func set_mpv_playing(_id: int, value: bool) -> void: playing = value
 	func revise_mpv_video(_id: int, _stereo: bool, _alpha: bool, _profile: String, time: int, _depth: bool, _top_bottom: bool, exact: bool = false, forward_keyframe: bool = false) -> int:
 		requests.append([time, exact]); return 100 + requests.size()
 
@@ -142,6 +143,132 @@ func check_moved_ends(video: Node3D, menu: Node3D, host: Host, a: Dictionary, b:
 	check(menu.bookmarks.editing.b_ms == 12600 and not menu._buttons.filter(func(button): return button.target == Marks.NUDGE + 2)[0].enabled and not menu._buttons.filter(func(button): return button.target == Marks.NUDGE + 1)[0].enabled, "Both ends stop one second apart")
 	tap(menu, Marks.CANCEL_EDIT)
 
+## The trigger as main.gd routes it over the playback bar: a press that meets nothing puts the bar away.
+func pull(menu: Node3D, at: Vector3) -> void:
+	var ahead: Vector3 = -menu.global_basis.z
+	if not menu.press_pointer("left_hand", at, ahead, true) and menu.ray_hit(at, ahead).is_empty(): menu.dismiss()
+	else: menu.release_pointer("left_hand", at, ahead, true)
+
+## Reported on 0.20.13: pressing + again and again "crashed" and lost every change. Each press seeks, a
+## seek starts a session without a report yet, and the greyed + let the next press through to the film.
+func check_rapid_presses(path: String) -> void:
+	var video := Video.new(); video.bookmark_store = Store.new(path)
+	root.add_child(video); video.set_process(false)
+	video.media.begin(8); video.control.duration_ms = 120000; video.local_uri = "file:///rapid.mp4"
+	video._bookmark_metadata = {"basename": "rapid.mp4", "size": 5000}; video._bookmark_resolve()
+	var a := video.bookmark_store.add(video.local_uri, "rapid.mp4", 5000, 10000)
+	var b := video.bookmark_store.add(video.local_uri, "rapid.mp4", 5000, 30000)
+	video.bookmark_store.save_loop(video._bookmark_media_id, a.id, b.id)
+	var host := Host.new(); video.platform = host; landed(video, 5000)
+	var menu := Menu.new()
+	menu.state_provider = func():
+		var state: Dictionary = video.bookmarks_snapshot()
+		state.merge({"has_video": true, "duration_ms": 120000, "position_ms": video.control.observed_position_ms})
+		return state
+	menu.bookmark_loop_requested.connect(func(operation, data, scope): video.bookmark_loop.action(operation, data, scope); menu.refresh())
+	root.add_child(menu); menu.toggle(); menu.set_process(false)
+	var Marks: GDScript = menu.BookmarkMenu
+	var loop: RefCounted = video.bookmark_loop
+	tap(menu, Marks.LIST); tap(menu, Marks.LOOP_EDIT)
+	var at := origin(menu, Marks.NUDGE + 1)
+	for press in 20: pull(menu, at)
+	check(menu.visible and menu.bookmarks.opened and menu.bookmarks.editing.get("a_ms") == 12000, "Twenty quick presses of + are two seconds, without waiting for a picture: " + str([menu.visible, menu.bookmarks.editing]))
+	check(host.requests == [[10100, true]], "Only one seek is under way: the presses behind it wait")
+	arrive(video, host, 10100); loop.tick()
+	check(host.requests == [[10100, true], [12000, true]], "The next seek goes straight to where the end stands now")
+	arrive(video, host, 12000); loop.tick()
+	check(not host.playing and video.requested_play, "The picture stands on the end while it is being set, though the film is meant to play")
+	loop._tune_until = 0; loop.tick()
+	check(host.playing and loop.tune_ms < 0 and host.requests.size() == 2, "Left alone, the film goes on from there")
+	# A press on the bare panel, and one beside it with a draft open.
+	pull(menu, menu.to_global(Vector3(0.0, 0.52, 1)))
+	check(menu.visible and not menu.bookmarks.editing.is_empty(), "A press between the buttons is no press on the film")
+	menu.dismiss(); menu.toggle(); tap(menu, Marks.LIST)
+	check(menu.bookmarks.editing.get("a_ms") == 12000 and menu.bookmarks.editing.get("id") == video.bookmark_store.list_loops(video._bookmark_media_id)[0].id, "A draft is still there when the panel opens again")
+	tap(menu, Marks.CANCEL_EDIT); tap(menu, Marks.CLOSE); tap(menu, Marks.LIST)
+	check(menu.bookmarks.editing.is_empty(), "A cancelled one is not")
+	check_row_steps(video, menu, host)
+	menu.free(); video._binding.ticket.clear(); video.free()
+
+## The frame of a seek arrives the way the native report says it: playing again unless something holds it.
+func arrive(video: Node3D, host: Host, position: int) -> void:
+	var wanted: bool = video.requested_play
+	landed(video, position, wanted)
+	host.playing = wanted and not video._scrub_hold
+
+func pull_down(menu: Node3D, at: Vector3) -> void:
+	menu.press_pointer("left_hand", at, -menu.global_basis.z, true)
+
+## − and + in the loop's own row: no Edit, no Save.
+func check_row_steps(video: Node3D, menu: Node3D, host: Host) -> void:
+	var Marks: GDScript = menu.BookmarkMenu
+	var loop: RefCounted = video.bookmark_loop
+	var id: String = video._bookmark_media_id
+	var stored := func() -> Array: return Store.new(video.bookmark_store.directory).list_loops(id).map(func(item): return [item.a_ms, item.b_ms])
+	var shown := func(target: int) -> String: return menu._buttons.filter(func(button): return button.target == target)[0].node.get_child(0).text
+	host.requests.clear()
+	var later := origin(menu, Marks.LOOP_NUDGE + 1)
+	for press in 25: pull(menu, later)
+	check(stored.call() == [[12500, 30000]] and shown.call(Marks.LOOP_ROW) == "A 00:12.5" and menu.bookmarks.editing.is_empty(), "Presses beside the time itself move and keep it: " + str(stored.call()))
+	arrive(video, host, 10100); loop.tick(); arrive(video, host, 12500); loop.tick()
+	check(host.requests == [[10100, true], [12500, true]], "The picture follows a row as it does the editor: " + str(host.requests))
+	loop._tune_until = 0; loop.tick()
+	# Held: half seconds, kept however the hold ends.
+	pull_down(menu, origin(menu, Marks.LOOP_NUDGE + 2))
+	for step in 4:
+		menu.bookmarks.capture.next_ms = 0
+		menu.bookmarks.update("left_hand", origin(menu, Marks.LOOP_NUDGE + 2), -menu.global_basis.z, true)
+	check(shown.call(Marks.LOOP_END) == "B 00:27.9" and stored.call() == [[12500, 30000]], "Held, the row shows the time on its way")
+	host.requests.clear(); arrive(video, host, 29900); loop.tick()
+	check(host.requests.is_empty(), "A source that is costly to seek is left alone until the hand lets go")
+	menu.bookmarks.update("left_hand", Vector3.ZERO, Vector3.ZERO, false)
+	check(stored.call() == [[12500, 27900]] and host.requests == [[27900, true]], "Losing the controller keeps the time as letting go does: " + str(host.requests))
+	arrive(video, host, 27900); loop._tune_until = 0; loop.tick()
+	pull_down(menu, origin(menu, Marks.LOOP_NUDGE + 3)); menu.dismiss()
+	check(stored.call() == [[12500, 28000]], "So does the bar going away under the hand")
+	arrive(video, host, 28000); loop._tune_until = 0; loop.tick()
+	# A running loop stays on while its ends are set, and goes round with the new ones.
+	menu.toggle(); tap(menu, Marks.LIST); tap(menu, Marks.LOOP_ROW); arrive(video, host, 12500); loop.tick(); menu.refresh()
+	host.requests.clear()
+	pull(menu, origin(menu, Marks.LOOP_NUDGE + 2)); arrive(video, host, 27900); loop.tick()
+	check(loop.active and host.requests == [[27900, true]], "Moving B shows B and does not stop the loop")
+	loop._tune_until = 0; loop.tick()
+	check(loop.active and host.requests.back() == [12500, true], "Then it goes round from A")
+	arrive(video, host, 12500); loop.tick()
+	# Somebody else's seek ends the setting.
+	pull(menu, origin(menu, Marks.LOOP_NUDGE)); arrive(video, host, 12400); loop.tick()
+	video.seek_absolute(20000); arrive(video, host, 20000); loop.tick()
+	check(loop.tune_ms < 0 and host.playing and host.requests.back() == [20000, true], "A seek of the viewer's own is not pulled back to the end")
+	# Paused stays paused; the very end of the film is not played out.
+	loop.stop(); video.requested_play = false; menu.refresh()
+	pull(menu, origin(menu, Marks.LOOP_NUDGE + 3)); arrive(video, host, 28000); loop._tune_until = 0; loop.tick()
+	check(not host.playing and not video.requested_play, "A paused film stays on the end that was set")
+	loop.tune(119999, false)
+	check(host.requests.back()[0] == 120000 - loop.TUNE_END_GUARD_MS, "The last moment of the film can be shown without ending it")
+	arrive(video, host, 119750); loop._tune_until = 0; loop.tick()
+	# Rows keep their places while a start is moved past the next loop's.
+	var c: Dictionary = video.bookmark_store.add(video.local_uri, "rapid.mp4", 5000, 13500)
+	var d: Dictionary = video.bookmark_store.add(video.local_uri, "rapid.mp4", 5000, 60000)
+	var other: Dictionary = video.bookmark_store.save_loop(id, c.id, d.id); menu.refresh()
+	var first: String = menu.bookmarks.targets[Marks.LOOP_ROW].id
+	for press in 15: pull(menu, origin(menu, Marks.LOOP_NUDGE + 1))
+	check(first != other.id and menu.bookmarks.targets[Marks.LOOP_ROW].id == first and stored.call() == [[13500, 60000], [13900, 28000]], "The row under the ray stays the same loop: " + str(stored.call()))
+	arrive(video, host, 13900); loop._tune_until = 0; loop.tick()
+	tap(menu, Marks.LOOP_EDIT)
+	check(range(8).all(func(step): return not menu._buttons.filter(func(button): return button.target == Marks.LOOP_NUDGE + step)[0].enabled), "The rows rest while the editor is open")
+	tap(menu, Marks.CANCEL_EDIT)
+	# No film at all is not the film a draft was kept for.
+	var state: Dictionary = menu._state
+	menu._state = {}; menu.bookmarks.editing = {"id": "", "a": "x", "b": ""}; menu.bookmarks._restore_draft()
+	check(menu.bookmarks.editing.get("a", "") == "x" and menu.bookmarks.kept.is_empty(), "Nothing kept, nothing restored")
+	menu.bookmarks.editing = {}; menu._state = state
+	# Another film opens under a held trigger: its loops are not touched.
+	var before: Array = stored.call()
+	pull_down(menu, origin(menu, Marks.LOOP_NUDGE + 1))
+	video._bookmark_scope_sequence += 1; host.requests.clear(); menu.refresh()
+	menu.release_pointer("left_hand", later, -menu.global_basis.z, true)
+	check(stored.call() == before and host.requests.is_empty() and menu.bookmarks.tuned.is_empty(), "A change of film drops the hold without writing")
+
 func run() -> void:
 	preload("res://scripts/i18n.gd").use("en")
 	var desktop := Desktop.new()
@@ -149,6 +276,7 @@ func run() -> void:
 	desktop.free()
 	var path := ProjectSettings.globalize_path("res://../../build/output/bookmark-loops/store-" + str(Time.get_ticks_usec()))
 	check_two_marker_loop(path.path_join("two-marker-player"))
+	check_rapid_presses(path.path_join("rapid-presses"))
 	var store := Store.new(path)
 	var uri := "file:///loop-test.mp4"
 	var id := store.resolve(uri, "loop-test.mp4", 5000)

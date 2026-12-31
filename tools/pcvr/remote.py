@@ -34,9 +34,12 @@ def without_console(source):
     source=re.sub(r"(?m)^#ifdef __ANDROID__\n(?:(?!#).*\n)*#endif\n","",source)
     for line in ('#include "../ps5-stream/remote_play.inc"\n',
                  '    else if (psActive) v.byteCountReceived = video.psVideoBytes.load();\n',
-                 '    if (psActive) return psPad(op, flags, lt, rt, x, y, rx, ry);\n'):
+                 ' : psActive ? psEcho.milliseconds()'):
         if source.count(line)!=1: raise ValueError("Review PS5 boundary "+line.strip())
         source=source.replace(line,"")
+    pad="return psPad(op, flags, lt, rt, x, y, rx, ry); // -1 without a console either"
+    if source.count(pad)!=1: raise ValueError("Review PS5 boundary "+pad)
+    source=source.replace(pad,"return -1;")
     if left:=re.search(r".*(?:\bps[A-Z]|[Pp][Ss]5).*",source):
         raise ValueError("Review PS5 streaming in the PC client: "+left[0].strip())
     return source
@@ -63,10 +66,11 @@ def prepare(work):
         return original[a:original.index(stop,a)]
     # Keep native identity/pairing, encrypted connection startup, session stats,
     # controller and pointer events. No Android surfaces or audio APIs.
-    source = ('#include <jni.h>\n#define __android_log_print(...) ((void)0)\n' + cut('#include <opus_multistream.h>', 'struct Video {')
-              + '#include "output.h"\n}\n' + cut("API jobjectArray", "API jboolean JNICALL PC(attach)")
+    source = ('#include <jni.h>\n#include "pad_shake.h"\n#define __android_log_print(...) ((void)0)\n' + cut('#include <opus_multistream.h>', 'struct Video {')
+              + '#include "output.h"\n}\n' + cut("int64_t nowMs() {", "void closeCodec() {") + cut("API jobjectArray", "API jboolean JNICALL PC(attach)")
               + without_console(original[original.index("API jint JNICALL PC(start)"):]) + '\n#include "windows.h.inc"\n#include "discovery.h"\n')
     (work/"remote.cpp").write_text(source,encoding="utf8")
+    shutil.copyfile(safe(ROOT/"native/pc-stream/pad_shake.h"),work/"pad_shake.h")
     src = safe(ROOT/"native/pc-stream/CMakeLists.txt").read_text(encoding="utf8")
     src = src[src.index("foreach(opt"):src.index("target_link_libraries(quest_pc_stream")]
     src = src.replace("pc_stream.cpp","remote.cpp").replace("quest_pc_stream","receiver")
@@ -100,7 +104,7 @@ def build(out):
     ssl=windows_ssl.build()
     key=hashlib.sha256()
     for p in [Path(__file__),ROOT/INPUTS[1],ROOT/"native/pc-stream/CMakeLists.txt",
-              ROOT/"native/pc-stream/pc_stream.cpp",*sorted(SHIM.glob("*")),ssl/"libcrypto.lib"]:
+              ROOT/"native/pc-stream/pc_stream.cpp",ROOT/"native/pc-stream/pad_shake.h",*sorted(SHIM.glob("*")),ssl/"libcrypto.lib"]:
         key.update(bytes.fromhex(vault.sha(safe(p))))
     cache=safe(ROOT/"build/pcvr/remote"/key.hexdigest()[:16])
     for marker in cache.glob("*/ready.json"):

@@ -345,7 +345,7 @@ const PICTURE_QUALITY_HINT := "Sharper picture, with gamma and saturation adjust
 ## Such a film plays as it is; what works on copies of its pictures does not (mpv_video_display.oversized_source).
 const OVERSIZED := "Unavailable for video larger than 8192×4320"
 const PICTURE_QUALITY_BLOCKERS := {"alpha": "Unavailable while AI portrait passthrough is on", "3d": "Unavailable while 2D to 3D is on",
-	"chroma": "Unavailable while Chroma key passthrough is on",
+	"chroma": "Unavailable while Chroma key passthrough is on", "packed": "Unavailable while Native passthrough is on",
 	"alpha_background": "Unavailable for AI portrait passthrough while Keep background during passthrough is on", "alpha_flat": "Unavailable for AI portrait passthrough on flat video", "alpha_memory": "Unavailable for AI portrait passthrough while Memory is set to Saver",
 	"alpha_fisheye": "Unavailable for AI portrait passthrough on fisheye video",
 	"source": "Unavailable for this video", "size": OVERSIZED}
@@ -519,6 +519,15 @@ func show_bar_appearance() -> void:
 var _seek_hand := ""
 var _seek_start := -1
 var _seek_preview := -1
+## Letting go moves the ray: the fingers open, the trigger springs back. A ray that had come to rest
+## commits the time it rested on; one let go in mid-sweep commits where it is.
+const SEEK_LET_GO_MS := 120
+## A headset may report the open pinch this late, the ray already 30 ms into its jerk (Quest 3 at 50 fps).
+const SEEK_LATE_MS := 200
+const SEEK_REST_MS := 160
+const SEEK_REST := 0.008 # of the bar's length
+## The drag so far as (clock ms, previewed ms), oldest first, no longer than those two need.
+var _seek_trail: Array[Vector2i] = []
 ## Where each hand's ray rests on the seek bar without pressing, in whole seconds.
 var _seek_hover := {}
 var _chapter_fit := ["", ""]
@@ -1351,7 +1360,7 @@ func _grade_rows(keys: Array) -> Array:
 		var key: String = keys[index]
 		return [func(y: float) -> void:
 			_adjustment_row(450 + index, key, "Brightness" if key == "exposure" and not _picture_advanced else Grade.NAMES[key], Grade.limits(key), y)
-			if _grade_locked(key): _lock_row(450 + index)
+			if _grade_locked(key): _lock_row(450 + index, _grade_lock_reason())
 			elif key == "saturation" and _mono_on(): _lock_row(450 + index, PICTURE_MONO_REPLACES), 1])
 
 func _settings_open() -> bool:
@@ -2924,6 +2933,7 @@ func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: b
 		_seek_hand = hand
 		_seek_start = _seek_at(_input_point(hit).x)
 		_seek_preview = _seek_start
+		_seek_trail = [Vector2i(Time.get_ticks_msec(), _seek_start)]
 		_refresh_status()
 		return true
 	if not hit.is_empty() and hit.get("enabled", false) and not _nudge_row(int(hit.target)).is_empty():
@@ -3019,6 +3029,8 @@ func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: 
 		else:
 			var seek_point: Variant = _plane_point(origin, direction, SEEK)
 			if seek_point != null: _seek_preview = _seek_at(float(seek_point.x))
+			_seek_trail.append(Vector2i(Time.get_ticks_msec(), _seek_preview))
+			while _seek_trail.size() > 2 and _seek_trail[-1].x - _seek_trail[1].x > SEEK_LATE_MS + SEEK_REST_MS: _seek_trail.remove_at(0)
 			if _seek_card_possible(): _refresh_status(); _refresh_seek_card()
 	_track_seek_hover(hand, origin, direction, tracked)
 	if hand == _volume_hand and (not visible or not tracked): _volume_hand = ""
@@ -3066,7 +3078,7 @@ func release_pointer(hand: String, _origin: Vector3, _direction: Vector3, _track
 		choices.release(hand, _origin, _direction, _tracked); _sync_adjust_clear(); return
 	bookmarks.release(hand, _origin, _direction, _tracked)
 	if hand == _seek_hand:
-		var target := _seek_preview
+		var target := settled_seek(_seek_trail, Time.get_ticks_msec(), _seek_preview, int(_state.get("duration_ms", 0)))
 		_seek_hand = ""
 		_seek_preview = -1
 		_refresh_status(); _refresh_seek_card()
@@ -3094,6 +3106,24 @@ func _base_bar_key() -> String:
 		_state.get("subtitle_browse_available", false), _state.get("subtitle_files_available", false), _state.get("subtitle_files_revision", 0), _state.get("subtitle_files_state", "idle"), _state.get("subtitle_file_loading", ""), _state.get("subtitle_file_error", ""), _state.get("subtitle_timing_key", ""),
 		_state.get("subtitle_distance", SubtitleDepth.DEFAULT), _state.get("subtitle_follow_view", false), _state.get("subtitle_distance_measured", false), _state.get("subtitle_direction", 0), _state.get("subtitle_position", SubtitleDepth.DEFAULT_POSITION), _state.get("subtitle_horizontal_position", 0.0), _state.get("subtitle_vertical_position", 0.0), _state.get("subtitle_direction", 0), _state.get("subtitle_size", 100), _state.get("subtitle_transparency", 0.0), _state.get("subtitle_style", SubtitleStyle.DEFAULT), _state.get("subtitle_pgs_tint", SubtitleStyle.PGS_DEFAULT), _state.get("subtitle_line", 0), _state.get("subtitle_flat_position", 0), _state.get("subtitle_auto_load", true), _state.get("subtitle_delay", 0.0),
 		_state.get("narration_configurable", false), _state.get("narration_available", false), _state.get("narration_enabled", false), _state.get("narration_source", -1), _state.get("narration_sources", []), _state.get("narration_language", "auto"), _state.get("narration_resolved_language", ""), _state.get("narration_voice", ""), _state.get("narration_status", "off"), _state.get("narration_preview_busy", false), _state.get("narration_missing", 0), _state.get("narration_timing", "continuous"), _state.get("narration_delay", 0), _state.get("narration_progress", -1), _state.get("narration_profile", ""), _state.get("narration_voice_origin", "default"), _state.get("narration_line", 0), _state.get("narration_hide_subtitles", true), _state.get("narration_miss_reason", ""), _state.get("narration_language_required", false), _state.get("narration_preview_progress", -1)])
+
+static func settled_seek(trail: Array[Vector2i], now: int, last: int, duration: int) -> int:
+	var newest := true
+	for index in range(trail.size() - 1, -1, -1):
+		var ended := trail[index].x
+		if ended > now - SEEK_LET_GO_MS: continue
+		if not newest and ended < now - SEEK_LATE_MS: break
+		var times: Array[int] = [trail[index].y]
+		var first := index
+		while first > 0 and trail[first].x > ended - SEEK_REST_MS:
+			first -= 1
+			times.append(trail[first].y)
+		times.sort()
+		# Looking further back takes a full rest, or a quick flick would return to where it began.
+		# The middle time: the last samples may already belong to the jerk.
+		if times[-1] - times[0] <= duration * SEEK_REST and (newest or trail[first].x <= ended - SEEK_REST_MS): return times[times.size() / 2]
+		newest = false
+	return last
 
 func _seek_at(x: float) -> int:
 	return roundi(clampf((x + BAR_SEEK / 2) / BAR_SEEK, 0.0, 1.0) * int(_state.get("duration_ms", 0)))
@@ -3774,6 +3804,10 @@ func _lock_row(target: int, reason: String = PICTURE_LOCKED_HINT) -> void:
 
 func _grade_locked(key: String) -> bool:
 	return key in EYE_BUFFER_GRADES and _state.get("grade_curves_locked", false)
+
+func _grade_lock_reason() -> String:
+	if _state.get("picture_quality_available", false): return PICTURE_LOCKED_HINT
+	return PICTURE_QUALITY_BLOCKERS.get(str(_state.get("picture_quality_blocker", "")), PICTURE_QUALITY_BLOCKERS.source)
 
 ## A row that folds the settings beneath it.
 func _group_header(target: int, title: String, expanded: bool, y: float, icon: String = "", preview_keys: Array = [], width: float = 1.02, brief: String = "") -> void:
@@ -4537,8 +4571,8 @@ func _surface_color(button: Dictionary, color: Color) -> Color:
 	if button.target == 104 and button.enabled and not hovered and _state.get("alpha_requested", false): return UiTheme.color("selected")
 	if button.target == _depth_icon_target() and button.enabled:
 		var active: bool = _state.get("depth_requested", false) or _state.get("native_stereo", false)
-		return SELECTED if active else (UiTheme.color("muted_hover") if hovered else button.base_color)
-	if button.target == DEPTH_OFF and button.enabled: return UiTheme.color("danger_hover") if hovered else button.base_color
+		return SELECTED if active else (_hover_fill(button, UiTheme.color("muted_hover")) if hovered else button.base_color)
+	if button.target == DEPTH_OFF and button.enabled: return _hover_fill(button, UiTheme.color("danger_hover")) if hovered else button.base_color
 	if button.target == 111 and button.enabled and not hovered and _audio_open: return SELECTED
 	return color
 
@@ -5438,7 +5472,7 @@ func _end_nudge() -> void:
 ## A grade value the compositor layer cannot carry: gamma and saturation, or any grade when the
 ## runtime lacks colour scale/bias.
 func _leaves_layer(key: String) -> bool:
-	if not Grade.DEFAULTS.has(key): return false
+	if not Grade.DEFAULTS.has(key) or _grade_locked(key): return false
 	# Picture quality mode carries the whole grade on the layer; while off it locks what the layer cannot.
 	if _state.get("picture_quality_available", false) and (_state.get("picture_quality", false) or key in EYE_BUFFER_GRADES): return false
 	return key in EYE_BUFFER_GRADES or not _state.get("grade_on_layer", true)

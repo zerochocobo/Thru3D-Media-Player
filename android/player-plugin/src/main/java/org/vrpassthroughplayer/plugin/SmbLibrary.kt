@@ -178,14 +178,31 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
     private fun connection(server: Server): SmbConnection<CIFSContext> = synchronized(contexts) {
         contexts.getOrPut(server.id) { mutableMapOf() }.getOrPut(server.login) {
             val home = home(server)
-            SmbConnection(create = { server.newContext(home = home) }, dispose = { home?.doubt(); closeLater(it) })
+            SmbConnection(create = { server.newContext(home = home).also { pools.incrementAndGet() } }, dispose = { home?.doubt(); closeLater(it) },
+                spare = { giveBackOthers(server) }, release = ::closeLater)
         }
+    }
+
+    /** Pools open or still closing: what a refusal for too many connections is judged by in a log. */
+    private val pools = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Previews and other logins of this computer, whichever record they were opened from. */
+    private fun giveBackOthers(server: Server) {
+        fun computer(host: String) = host.substringBefore('/').lowercase()
+        val ids = servers().filter { computer(it.host) == computer(server.host) }.map { it.id } + server.id
+        val (kept, shown) = synchronized(contexts) {
+            ids.flatMap { id -> contexts[id].orEmpty().entries.filter { id != server.id || it.key != server.login }.map { it.value } } to
+                ids.flatMap { previews[it].orEmpty().values }
+        }
+        SmbLanScan.log("smb full: pools=${pools.get()} reading=${connection(server).busy} others=${kept.size} others_reading=${kept.count { it.busy }} previews=${shown.size}")
+        kept.forEach { it.giveBack() }
+        shown.forEach { it.giveBack() }
     }
 
     private fun previewConnection(server: Server): SmbConnection<CIFSContext> = synchronized(contexts) {
         previews.getOrPut(server.id) { mutableMapOf() }.getOrPut(server.login) {
             val home = home(server)
-            SmbConnection(create = { server.newContext(preview = true, home = home) }, dispose = ::closeLater)
+            SmbConnection(create = { server.newContext(preview = true, home = home).also { pools.incrementAndGet() } }, dispose = ::closeLater)
         }
     }
 
@@ -250,7 +267,7 @@ internal class SmbLibrary(private val store: File, private val nsdManager: () ->
 
     /** Closing a pool whose server went silent can block on its transport; never on a request thread. */
     private fun closeLater(context: CIFSContext) {
-        Thread({ runCatching { context.close() } }, "QuestSmbClose").apply { isDaemon = true }.start()
+        Thread({ try { runCatching { context.close() } } finally { pools.decrementAndGet() } }, "QuestSmbClose").apply { isDaemon = true }.start()
     }
 
     /** A listing outlived its deadline: drop the pool so the next request reconnects. */

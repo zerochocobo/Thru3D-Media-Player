@@ -63,8 +63,10 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name="org.vrpassthroughplayer.plugin.VoiceCloneService"
             android:exported="false" android:process=":voice_clone" android:stopWithTask="true" />
+        <!-- Not stopWithTask: window mode's window is a task of this package too, and the headset removes it whenever it
+             closes. That ended reception, or, just as this service was starting, the whole app. See onTaskRemoved. -->
         <service android:name="org.vrpassthroughplayer.plugin.AirplayReceiverService"
-            android:exported="false" android:stopWithTask="true" android:foregroundServiceType="connectedDevice" />
+            android:exported="false" android:foregroundServiceType="connectedDevice" />
         <meta-data android:name="org.godotengine.plugin.v2.QuestPlayer"
             android:value="org.vrpassthroughplayer.plugin.QuestPlayerPlugin" />
         <!-- MNN dlopens the vendor OpenCL driver for RVM; the app linker namespace

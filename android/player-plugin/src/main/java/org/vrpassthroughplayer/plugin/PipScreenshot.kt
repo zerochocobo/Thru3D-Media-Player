@@ -7,11 +7,15 @@ import java.io.File
 import java.util.function.BooleanSupplier
 
 internal object PipScreenshotNative {
-    private val loaded = try { System.loadLibrary("quest_mpv"); version() == 2 } catch (_: UnsatisfiedLinkError) { false }
+    private val loaded = try { System.loadLibrary("quest_mpv"); version() == 3 } catch (_: UnsatisfiedLinkError) { false }
     @JvmStatic private external fun version(): Int
     fun available() = loaded
     @JvmStatic external fun compose(source: Bitmap, images: Array<Bitmap>, output: String, mode: IntArray,
                                     windows: FloatArray, cancelled: BooleanSupplier): Boolean
+    @JvmStatic external fun region(source: Bitmap, images: Array<Bitmap>, target: Bitmap, mode: IntArray,
+                                   windows: FloatArray, region: IntArray, cancelled: BooleanSupplier): Boolean
+    @JvmStatic external fun look(source: Bitmap, target: Bitmap, mode: IntArray, region: IntArray, view: FloatArray,
+                                 cancelled: BooleanSupplier): Boolean
 }
 
 /** Small immutable recipe and pinned preview files. No GPU access or second video/PiP source reader. */
@@ -62,7 +66,19 @@ internal class PipScreenshot(pip: JSONObject, retain: (Int) -> File?, private va
     fun hasWindows() = parameters.isNotEmpty()
     fun packed() = parameters.toFloatArray()
     fun previews() = leases.toList()
-    fun compose(source: Bitmap, target: File, mode: JSONObject, cancelled: BooleanSupplier) {
+    fun compose(source: Bitmap, target: File, mode: JSONObject, cancelled: BooleanSupplier) = withPreviews(cancelled) { images ->
+        PipScreenshotNative.compose(source, images, target.path, flags(mode), packed(), cancelled)
+    }
+    /** One part of the composed picture, for a still that keeps only that; null when no window is open. */
+    fun region(source: Bitmap, region: IntArray, mode: JSONObject, cancelled: BooleanSupplier): Bitmap? {
+        if (!hasWindows()) return null
+        val target = Bitmap.createBitmap(region[2], region[3], Bitmap.Config.ARGB_8888)
+        try {
+            withPreviews(cancelled) { images -> PipScreenshotNative.region(source, images, target, flags(mode), packed(), region, cancelled) }
+            return target
+        } catch (failure: Throwable) { target.recycle(); throw failure }
+    }
+    private fun withPreviews(cancelled: BooleanSupplier, compose: (Array<Bitmap>) -> Boolean) {
         check(PipScreenshotNative.available()) { "Picture in picture capture unavailable" }
         val images = mutableListOf<Bitmap>()
         try {
@@ -74,15 +90,16 @@ internal class PipScreenshot(pip: JSONObject, retain: (Int) -> File?, private va
                     inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false
                 }) ?: error("Picture in picture capture unavailable"))
             }
-            val flags = intArrayOf(mode.getInt("geometry"), if (mode.optBoolean("stereo_sbs")) 1 else 0,
-                if (mode.optBoolean("top_bottom")) 1 else 0, if (mode.optBoolean("stereo_half")) 1 else 0,
-                if (mode.optBoolean("swap_eyes")) 1 else 0, mode.getInt("fisheye_fov"))
-            check(!cancelled.asBoolean && PipScreenshotNative.compose(source, images.toTypedArray(), target.path,
-                flags, parameters.toFloatArray(), cancelled)) { "Picture in picture capture unavailable" }
+            check(!cancelled.asBoolean && compose(images.toTypedArray())) { "Picture in picture capture unavailable" }
         } finally { images.forEach { it.recycle() } }
     }
     override fun close() {
         val held=leases.toList(); leases.clear()
         held.forEach { runCatching { release(it.first) } }
+    }
+    companion object {
+        fun flags(mode: JSONObject) = intArrayOf(mode.getInt("geometry"), if (mode.optBoolean("stereo_sbs")) 1 else 0,
+            if (mode.optBoolean("top_bottom")) 1 else 0, if (mode.optBoolean("stereo_half")) 1 else 0,
+            if (mode.optBoolean("swap_eyes")) 1 else 0, mode.getInt("fisheye_fov"))
     }
 }

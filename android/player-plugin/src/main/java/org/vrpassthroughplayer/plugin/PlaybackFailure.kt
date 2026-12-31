@@ -88,6 +88,9 @@ internal data class PlaybackFailure(
                 SmbClientPolicy.needsCredentials(error) -> "access_denied"
                 // A file moved away on the share; the panel said "no specific cause".
                 smb != null && SmbClientPolicy.missing(smb) -> "not_found"
+                // both ended in "no specific cause".
+                SmbRecovery.full(error) -> "smb_full"
+                chain.any { it is DlnaLibrary.ServerMissing } -> "dlna_server_missing"
                 server != null && server.httpStatus in 400..599 -> http(server.httpStatus).reason
                 typed is SocketTimeoutException -> "network_timeout"
                 typed is SSLException -> "tls_failed"

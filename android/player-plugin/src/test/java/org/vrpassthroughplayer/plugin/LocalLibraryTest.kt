@@ -137,6 +137,36 @@ class LocalLibraryTest {
         assertEquals(listOf("ok"), data.locations.map { it.state })
     }
 
+    @Test fun savedPiecesOfFilmsAreNeitherEpisodesNorFilms() {
+        val range = "_00-12-34.567--00-13-00.000"
+        file("Movies/Thru3D/S01E01$range.mkv"); file("Movies/Thru3D/S01E02$range.mp4")
+        file("Movies/Thru3D/Dark.S01E02$range.mkv"); file("Movies/Thru3D/Dark.S01E02.mp4")
+        file("Movies/Thru3D/Heat (1995)$range.mkv"); file("Movies/Thru3D/clip_180_LR$range.mkv")
+        file("Movies/Thru3D/Film.cd1$range.mkv"); file("Movies/Thru3D/Film.cd2$range.mkv")
+        file("Movies/Thru3D/recording_20261231_153012_123.mkv")
+        file("Shows/Dark/Season 01/Dark.S01E02.mkv"); file("Shows/Dark/Season 01/Dark.S01E02${range}_left_2.mkv")
+        // By a viewer's own rule: more behind the time, other separators.
+        file("Shows/Dark/Season 01/00-12-34.567--00-13-00.000 Dark.S01E02 trip.mkv"); file("Shows/Dark/Season 01/clip-Dark.S01E02-00-12-34.567--00-13-00.000-20261231.mkv")
+        file("Heat (1995)/Heat.mkv"); file("Heat (1995)/poster.jpg"); file("Heat (1995)/Heat$range (1).mp4")
+        val data = scan()
+        val pieces = data.entries.filter { it.folder.endsWith("/Thru3D") || range.drop(1) in it.basename }
+        assertEquals(13, pieces.size)
+        assertTrue(pieces.all { it.seriesId.isEmpty() && it.seasonId.isEmpty() && it.episode < 0 && it.partKey.isEmpty() })
+        assertEquals("the show itself is still there, with its one episode", 1, data.entries.count { it.category == "episode" })
+        assertEquals(listOf("Dark"), data.groups.filter { it.type == "series" }.map { it.title })
+        val byName = data.entries.associateBy { it.basename }
+        assertEquals("other", byName.getValue("Heat (1995)$range.mkv").category)
+        assertEquals("vr", byName.getValue("clip_180_LR$range.mkv").category)
+        assertEquals("the range tells two pieces of a film apart", "Heat (1995)$range", byName.getValue("Heat (1995)$range.mkv").title)
+        val heat = byName.getValue("Heat.mkv")
+        assertEquals("movie", heat.category); assertNotNull("a piece beside a film takes nothing from it", heat.poster)
+        assertEquals("other", byName.getValue("Heat$range (1).mp4").category); assertNull(byName.getValue("Heat$range (1).mp4").poster)
+        // An index of the version before is read anew once, though no folder changed.
+        val old = LocalLibraryData.from(data.json().put("version", 3))!!
+        assertTrue(LocalLibraryChanges.check(old).total > 0)
+        assertEquals(0, LocalLibraryChanges.check(scan(old)).total)
+    }
+
     @Test fun libraryRoundTripsThroughJson() {
         sample()
         val data = scan()

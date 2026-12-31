@@ -105,6 +105,16 @@ int main() {
     assert(angle(wide, "FL") == -30 && angle(wide, "FR") == 30 && angle(wide, "FC") == 0 && angle(wide, "BL") == -150 && angle(wide, "SR") == 90 && angle(wide, "LFE") == 999);
     assert(angle(film, "BL") == -110 && angle(ring("5.1(side)"), "SR") == 110);
 
+    // Speakers above: half way up, in the order FFmpeg gives them, up to the largest set a film's sound comes in.
+    const char* const tall = "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr";
+    for (const char* above : {"7.1(top)", "fl-fr-fc-lfe-sl-sr-tsl-tsr", "fl-fr-fc-lfe-bl-br-tfl-tfr-tbl-tbr", tall}) {
+        const auto plan = ring(above); int high = 0;
+        for (const auto& each : plan.sources) if (overhead(plan.channels[each.channel])) { ++high; assert(std::abs(each.toward[1] - std::sqrt(.5)) < 1e-9); }
+        assert(high == (std::strlen(above) > 30 ? 4 : 2) && plan.sources.size() == plan.channels.size() - 1);
+        assert(angle(plan, "TFL") == (std::strstr(above, "tfl") || above[0] == '7' ? -45 : 999) && (angle(plan, "TBR") == 135 || !std::strstr(above, "tbr")) && (angle(plan, "TSL") == -90 || !std::strstr(above, "tsl")));
+    }
+    assert(ring("fl-fr-fc-lfe-bl-br-sl-sr-bc").sources.empty() && ring("fl-fr-fc-tcc").sources.empty());
+
     // Nobody turns: exactly the measured ring that the player has always had.
     for (const char* layout : {"5.1", "7.1", "6.1"}) {
         const auto plan = ring(layout); const auto in = noise(9000, plan.channels.size(), .05f);
@@ -118,6 +128,23 @@ int main() {
         Room room(film, looking(left));
         const double wrong = off(play(room, in, 6), expected(film, in, left));
         std::cout << "turned " << left << ": " << wrong << " dB off\n"; assert(wrong < -60);
+    }
+    // What is above adds itself to what is around and changes nothing in it, and turns with the rest.
+    {
+        const auto plan = ring(tall); const auto around = noise(9000, 8, .05f); Sound in(9000 * 12);
+        for (size_t at = 0; at < 9000; ++at) for (int channel = 0; channel < 8; ++channel) in[at * 12 + channel] = around[at * 8 + channel];
+        Room high(plan, looking(35)), flat(ring("7.1"), looking(35));
+        const auto one = play(high, in, 12), two = play(flat, around, 8);
+        for (size_t at = 0; at < one.size(); ++at) assert(std::abs(one[at] - two[at]) < 1e-6);
+        const auto drop = noise(24000, 12, .05f, 8); // Front left, above.
+        Room still(plan, looking(0)), round(plan, looking(-90)); // Turned right it is above and behind.
+        const auto before = levels(play(still, drop, 12)), after = levels(play(round, drop, 12));
+        std::cout << "above front left: left ear " << before[0] - before[1] << " dB louder, " << after[0] - after[1] << " after a turn to the right\n";
+        assert(before[0] - before[1] > 3 && after[0] - after[1] > 3);
+        const auto voice = levels(play(still, noise(24000, 12, .05f, 2), 12)); // About as loud as from the front.
+        assert(std::abs(10 * std::log10((std::pow(10, before[0] / 10) + std::pow(10, before[1] / 10)) / (std::pow(10, voice[0] / 10) + std::pow(10, voice[1] / 10)))) < 3);
+        Sound recorded; play(still, drop, 12, 480, &recorded); // Sent elsewhere as stereo it is there too, at its side.
+        const auto sent = levels(recorded); assert(sent[0] > -60 && sent[1] < -150);
     }
     // The size of the device's steps changes nothing, and nothing is left after a flush.
     {
@@ -255,6 +282,17 @@ int main() {
         const auto out = play(room, in, 4);
         for (size_t at = 0; at < out.size(); ++at) assert(std::abs(out[at] - (at == Room::kDelay * 2 ? .5f : at == (Room::kDelay + 3000) * 2 + 1 ? .25f : 0)) < 1e-5);
         stage->closed(); assert(!stage->state().renders && !stage->state().echo);
+        // Overhead speakers in it: straight from above, no echo of their own, no change to the others.
+        const auto high = track_channels(tall); const auto placed = scene->direct(high);
+        assert(scene->heard(high) == scene->heard(track_channels("7.1")) && placed.size() == 11);
+        const auto usual = scene->direct(track_channels("7.1"));
+        for (size_t at = 0; at < usual.size(); ++at) assert(placed[at].toward == usual[at].toward && placed[at].gain == usual[at].gain && placed[at].delay == usual[at].delay);
+        assert(placed[7].gain == 1 && placed[7].delay == 0 && placed[7].toward[0] < 0 && placed[7].toward[1] > .7 && placed[7].toward[2] < 0);
+        // FFmpeg puts the two of the echo before TSL and TSR, behind all the others.
+        plan = stage->open("fl-fr-fc-lfe-sl-sr-dl-dr-tsl-tsr"); assert(plan && plan->echo == 6 && plan->channels.size() == 10 && plan->channels[8] == "TSL");
+        for (const auto& each : plan->sources) assert(each.channel < 6 || (each.channel > 7 && overhead(plan->channels[each.channel])));
+        plan = stage->open(std::string(tall) + "-dl-dr"); assert(plan && plan->echo == 12 && plan->channels.size() == 14 && plan->sources.size() == 11);
+        stage->closed();
         plan = stage->open("mono"); assert(plan && plan->echo < 0 && !stage->state().echo && plan->sources.size() == 1); // The echo follows with the next opening.
         assert(!stage->open("ambisonic 1") && !stage->state().renders && stage->state().current);
         stage->ask(std::string(Stage::kAround), {}); assert(!stage->state().current);

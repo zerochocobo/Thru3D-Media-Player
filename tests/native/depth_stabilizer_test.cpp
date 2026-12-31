@@ -505,6 +505,60 @@ int main() {
         fresh.process(inv.data(), rgb.data(), 1, out.data());
         check(near == out, "set_grow while playing starts the scene again");
     }
+    // set_floor: a scene whose model output spans less than it keeps that share of the near range; a deeper one is as before.
+    {
+        const auto a = texture(w, h, 51);
+        for (size_t p = 0; p < n; ++p) rgb[p] = rgb[n + p] = rgb[2 * n + p] = a[p];
+        const auto run = [&](float depth, float floor, bool grow) {
+            DepthStabilizer s(w, h); s.set_dilation(0); s.set_detail_hold(true); s.set_grow(grow);
+            if (floor >= 0) s.set_floor(floor);
+            std::vector<float> out(n);
+            for (int f = 0; f < 6; ++f) {
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) inv[y * w + x] = 2.f + depth * (float(x) / (w - 1) + .002f * f);
+                s.process(inv.data(), rgb.data(), 1, out.data());
+            }
+            return out;
+        };
+        const auto spread = [&](const std::vector<float>& v) { const auto r = std::minmax_element(v.begin(), v.end()); return *r.second - *r.first; };
+        for (bool grow : {false, true}) {
+            check(run(.4f, 0, grow) == run(.4f, -1, grow) && run(1.2f, .8f, grow) == run(1.2f, -1, grow), "set_floor: off, or under a deep scene, nothing changes");
+            const float whole = spread(run(.4f, -1, grow)), share = spread(run(.4f, .8f, grow));
+            std::printf("floor: a scene half as deep spans %.3f of the near range, %.3f before\n", share, whole);
+            check(whole > .97f && std::fabs(share - .475f) < .03f, "set_floor: a scene half as deep gets half of the near range");
+        }
+    }
+    // set_far_ease: what is far loses parallax, what is near keeps its place; a shallow shot loses more. It changes the output alone.
+    {
+        const auto a = texture(w, h, 52), b = texture(w, h, 53);
+        const auto run = [&](float depth, float floor, bool ease, bool grow, bool black) {
+            DepthStabilizer s(w, h); s.set_dilation(0); s.set_detail_hold(true); s.set_grow(grow); s.set_floor(floor); s.set_far_ease(ease);
+            std::vector<std::vector<float>> all;
+            for (int f = 0; f < 12; ++f) {
+                const auto& picture = f < 8 ? a : b;
+                for (size_t p = 0; p < n; ++p) rgb[p] = rgb[n + p] = rgb[2 * n + p] = picture[p];
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) inv[y * w + x] = black && f == 5 ? 1.f : 2.f + depth * (float(x) / (w - 1) + .002f * (f % 3));
+                std::vector<float> out(n);
+                s.process(inv.data(), rgb.data(), 1, out.data());
+                all.push_back(out);
+            }
+            return all;
+        };
+        for (bool grow : {false, true}) {
+            check(run(1.2f, 0, true, grow, false) == run(1.2f, 0, false, grow, false), "set_far_ease: without a floor nothing changes");
+            const auto plain = run(1.2f, .8f, false, grow, true), eased = run(1.2f, .8f, true, grow, true), shallow = run(.4f, .8f, false, grow, true), low = run(.4f, .8f, true, grow, true);
+            bool kept = true, pressed = true, order = true, gain = true;
+            for (size_t f = 0; f < plain.size(); ++f) for (size_t p = 0; p < n; ++p) {
+                const float v = plain[f][p], e = eased[f][p];
+                if (v >= .6f) kept &= e == v; else pressed &= std::fabs(e - v * (.4f + v)) < 1e-5f;
+                if (p % w) order &= (e >= eased[f][p - 1]) == (v >= plain[f][p - 1]) || std::fabs(v - plain[f][p - 1]) < 1e-5f;
+                const float u = shallow[f][p], g = u * (u < .6f ? .4f + u : 1.f);
+                if (g > .02f) gain &= low[f][p] / g > .42f && low[f][p] / g < .5f;
+            }
+            check(kept, "set_far_ease: what is near keeps its place, to the bit");
+            check(pressed && order, "set_far_ease: what is far is pressed together, in the same order, also in a repeated frame");
+            check(gain, "set_far_ease: a shot half as deep keeps half of its parallax, and the same half all along");
+        }
+    }
     std::printf("depth stabilizer checks=%d failures=%d\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

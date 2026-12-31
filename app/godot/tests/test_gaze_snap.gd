@@ -5,6 +5,7 @@ extends SceneTree
 ## (gaze_pinch.gd BUTTON_SMOOTH_SECONDS).
 const Menu := preload("res://scripts/ray_menu.gd")
 const Gaze := preload("res://scripts/gaze_pinch.gd")
+const UiTheme := preload("res://scripts/ui_theme.gd")
 const EYE := Vector3(0, 1.6, 0)
 var checks := 0
 var failures: Array[String] = []
@@ -38,6 +39,82 @@ func hit(menu: Node3D, ray: Array, hand := "") -> Dictionary:
 
 func target(result: Dictionary) -> int: return int(result.get("target", Menu.NONE)) if not result.is_empty() else Menu.NONE
 
+## _update_hover in its own time: [ms since the last step, target] -> what is lit.
+func _dwell(menu: Node3D) -> void:
+	var hand := "right_hand"
+	var clock := [1000]
+	var step := func(ms: int, id: int) -> Array:
+		clock[0] += ms
+		menu._update_hover(hand, id, clock[0])
+		return menu.highlighted_targets()
+	Menu.eye_rays[hand] = aim(0, 0)
+	step.call(0, 1)
+	expect(step.call(140, 1) == [] and step.call(10, 1) == [1], "The eyes light a menu told of them only by eye_rays, after 150 ms")
+	expect(step.call(11, 2) == [1] and step.call(11, 1) == [1], "One sample on the next button leaves A lit")
+	expect(step.call(11, Menu.NONE) == [1] and step.call(80, Menu.NONE) == [1] and step.call(11, 1) == [1], "as a moment beside it does")
+	step.call(11, 2)
+	expect(step.call(140, 2) == [1] and step.call(10, 2) == [2], "B takes over from A with no dark gap")
+	step.call(11, Menu.NONE)
+	expect(step.call(80, Menu.NONE) == [2] and step.call(20, Menu.NONE) == [], "Off every button the light goes in a tenth of a second")
+	step.call(11, 1); step.call(150, 1)
+	for id in [2, 1002, 2]: step.call(80, id)
+	expect(step.call(20, 1002) == [], "Roaming too fast for anything to light, the old one goes too")
+
+	# A pinch before the dwell.
+	step.call(11, 1); step.call(150, 1)
+	var held := {"on": false}
+	menu.press_held = func(which: String) -> bool: return held.on and which == hand
+	Menu.eye_rays["left_hand"] = Menu.eye_rays[hand]
+	menu._update_hover("left_hand", 1, clock[0]); menu._update_hover("left_hand", 1, clock[0] + 150)
+	step.call(150, 2)
+	held.on = true
+	expect(step.call(11, 2) == [2, 2], "A pinch lights what it takes for both hands, and A goes out")
+	expect(menu.highlighted_targets(true).is_empty(), "but nothing comes up under a pinch already made")
+	held.on = false
+	step.call(150, 2)
+	expect(menu.highlighted_targets(true).has(2), "until the eyes have rested there")
+	menu._update_hover("left_hand", 2, clock[0])
+	held.on = true
+	expect(step.call(11, Menu.NONE).is_empty(), "A pinch beside a lit button puts it out at once")
+	held.on = false
+	Menu.eye_rays.erase("left_hand"); menu._update_hover("left_hand", Menu.NONE, clock[0])
+
+	# Redrawn layouts.
+	step.call(11, 1); step.call(150, 1)
+	menu._hover.clear()
+	expect(menu.highlighted_targets().is_empty() and step.call(11, 1) == [1], "A redraw keeps what is under the eyes lit")
+	menu._hover.clear()
+	expect(step.call(11, 2) == [], "and carries nothing over to another button")
+	menu._update_hover(hand, 2, clock[0], false)
+	expect(menu.highlighted_targets() == [2], "An untracked hand holds no light of the eyes")
+	Menu.eye_rays.clear(); menu.press_held = Callable(); menu.clear_pointer_visuals()
+
+## Under the eyes the hover is quieter; under a hand or a controller it is as it was.
+func _quiet(menu: Node3D) -> void:
+	var fill := func(id: int) -> Color:
+		return menu._buttons.filter(func(button): return button.target == id)[0].node.material_override.get_shader_parameter("surface_color")
+	var saved := UiTheme.current
+	for theme in [UiTheme.DEFAULT] + UiTheme.SCHEMES.keys():
+		UiTheme._colors = UiTheme._live(UiTheme.palette(theme))
+		var tile := UiTheme.color("tile"); var hover := UiTheme.color("hover"); var selected := UiTheme.color("selected")
+		var quiet := UiTheme.eye_hover(tile, hover)
+		var ratio := UiTheme._contrast(quiet, tile)
+		expect(ratio <= UiTheme.EYE_HOVER_CONTRAST + 0.001 and ratio >= minf(1.45, UiTheme._contrast(hover, tile)), "%s: eyes %.2f" % [theme, ratio])
+		expect(UiTheme._contrast(UiTheme.color("text"), quiet) >= minf(4.5, UiTheme._contrast(UiTheme.color("text"), hover)) - 0.01, "%s: text reads on it" % theme)
+		expect(UiTheme._contrast(UiTheme.eye_hover(selected, hover), selected) >= 1.15, "%s: a selected button still answers the eyes" % theme)
+		expect(UiTheme.eye_hover(Color(tile, 0.0), hover) != UiTheme.color("panel"), "%s: so does a bare one" % theme)
+	UiTheme._colors = UiTheme._live(UiTheme.palette(saved))
+	menu._buttons[0].base_color = UiTheme.color("tile"); menu._buttons[1].base_color = UiTheme.color("tile")
+	menu._update_hover("left_hand", 1, 0); menu._update_highlights()
+	expect(fill.call(1).is_equal_approx(UiTheme.color("hover")), "A controller's hover keeps the full fill")
+	menu.eye_pointers.right_hand = true
+	menu._update_hover("right_hand", 2, 1000); menu._update_hover("right_hand", 2, 1150); menu._update_highlights()
+	expect(fill.call(2).is_equal_approx(UiTheme.eye_hover(UiTheme.color("tile"), UiTheme.color("hover"))) and not fill.call(2).is_equal_approx(UiTheme.color("hover")), "The eyes' is quieter")
+	menu._update_hover("left_hand", 2, 0); menu._update_highlights()
+	expect(fill.call(2).is_equal_approx(UiTheme.color("hover")), "unless a hand's ray is on it too")
+	menu.eye_pointers.clear(); menu.clear_pointer_visuals(); menu._update_highlights()
+	expect(fill.call(2).is_equal_approx(UiTheme.color("tile")), "and it goes back to rest")
+
 func _run() -> void:
 	var menu := PaintMenu.new()
 	root.add_child(menu)
@@ -58,18 +135,24 @@ func _run() -> void:
 	menu._highlight_due = Time.get_ticks_msec() + 1000
 	menu.update_pointer("right_hand", EYE, b[1], true)
 	expect(menu.passes == before and menu.highlighted_targets().is_empty(), "Scanning skips the colour pass")
-	expect(menu.press_pointer("right_hand", EYE, b[1], true) and menu.activated == 2, "A quick pinch activates B")
-	menu._eye_highlight_due.right_hand = Time.get_ticks_msec()
+	menu._eye_lights.right_hand.since -= Menu.EYE_HIGHLIGHT_MS
 	menu.update_pointer("right_hand", EYE, b[1], true)
-	expect(menu.passes == before + 1 and menu.highlighted_targets().has(2), "Dwell paints before periodic refresh")
+	expect(menu.passes == before + 1 and menu.highlighted_targets() == [2], "Dwell paints before periodic refresh")
 	menu.update_pointer("right_hand", EYE, a[1], true)
-	expect(menu.highlighted_targets().is_empty(), "Changing targets drops the old highlight immediately")
+	expect(menu.passes == before + 1 and menu.highlighted_targets() == [2], "B stays lit until A is")
+	expect(menu.press_pointer("right_hand", EYE, a[1], true) and menu.activated == 1, "A pinch takes what the eyes are on, not what is still lit")
+	expect(menu.highlighted_targets() == [1], "and that lights at once")
+	menu.activated = Menu.NONE
+	expect(not menu.press_pointer("right_hand", EYE, aim(0.0, 0.2)[1], true) and menu.activated == Menu.NONE, "A pinch on nothing takes nothing")
+	expect(menu.highlighted_targets().is_empty(), "and puts out what was still lit")
 	menu.update_pointer("left_hand", EYE, a[1], true)
-	expect(menu.highlighted_targets().has(1), "Another hand highlights A immediately")
+	expect(menu.highlighted_targets() == [1], "A hand's own ray highlights A immediately")
 	menu.update_pointer("right_hand", EYE, a[1], false)
-	expect(menu._eye_highlight_due.is_empty(), "Losing tracking cancels the dwell")
+	expect(not menu._eye_lights.has("right_hand"), "Losing tracking drops the eyes' highlight")
 	menu.clear_pointer_visuals()
 	menu.eye_pointers.clear()
+	_dwell(menu)
+	_quiet(menu)
 
 	expect(target(hit(menu, aim(0.0, 0.0), "right_hand")) == 1, "A gaze ray on A is A")
 	var gap := hit(menu, aim(0.062, 0.0), "right_hand")

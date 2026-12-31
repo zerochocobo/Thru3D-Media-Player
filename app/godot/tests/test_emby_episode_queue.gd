@@ -33,7 +33,7 @@ func open_home_episode(latest := false, local := false) -> void:
 	answer("home_latest", {"latest":[{"library":library,"items":[episode(5)]}]})
 	check(b.gallery.action(Home.LATEST if latest else Gallery.RECENT), "Open home card")
 	answer("detail", {"detail":episode(5)})
-	answer("episode_group", {})
+	if b.server.provider == "emby": answer("episode_group", {}) # The picker is Emby's alone.
 	var previous: Array = b.entries.duplicate(true)
 	press(Browser.ACTION + 30)
 	check(main.video.local_uri == episode(5).uri and main.video.start == 800000, "Resume E05 at the selected position before the season loads")
@@ -102,9 +102,21 @@ func season_selection() -> void:
 	unknown.erase("season_id")
 	b._play(unknown, 0)
 	check(ids() == ["ep5"] and not main.video_directory.loading and not main.video_queue_pages.has_more(), "Unknown season cannot leak into another queue")
-	b.server.provider = "jellyfin"
+	b.server.provider = "fnos"
 	b._play(episode(5), 0)
 	check(ids() == ["ep6","ep5","ep4"] and not main.video_queue_pages.context.has("episode"), "Other providers keep their original order")
+	# Jellyfin plays a season by number as Emby does. What it has no number or season for still plays through the list.
+	b.server.provider = "jellyfin"
+	b._play(episode(5), 0)
+	check(ids() == ["ep4","ep5","ep6"] and main.video_directory.loading, "Jellyfin plays a descending library in episode order")
+	reply([episode(7),episode(5),episode(6),episode(4)])
+	check(ids() == ["ep4","ep5","ep6","ep7"], "Jellyfin's season reaches past the page being browsed")
+	for missing in ["episode_number", "season_id", "series_id"]:
+		var loose := episode(5)
+		loose.erase(missing)
+		b._play(loose, 0)
+		check(ids() == ["ep6","ep5","ep4"] and not main.video_queue_pages.context.has("episode"), "Jellyfin without %s keeps the list's order" % missing)
+	b.server.provider = "emby"
 	main.video_directory.cancel()
 
 func compact_history() -> void:
@@ -138,9 +150,11 @@ func _run() -> void:
 	menu.chosen.connect(main._on_library_chosen)
 	for layout in ["classic","modern"]:
 		menu.ui_prefs.layout = layout
+		for provider in ["emby","jellyfin"]:
+			b.server = {"id":"profile","name":"NAS","provider":provider}
+			navigation()
+			compact_history()
 		b.server = {"id":"profile","name":"NAS","provider":"emby"}
-		navigation()
-		compact_history()
 		season_selection()
 	b.cancel(); main.video_queue_pages.dispose()
 	main.video.free(); main.photo.free(); main.video_menu.free(); main.free(); menu.free(); platform.free()

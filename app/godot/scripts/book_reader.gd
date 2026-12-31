@@ -166,6 +166,10 @@ var fit := 1.0
 ## Where the floor is in the world, or null when the scene does not say.
 var floor_provider: Callable
 const FLOOR_CLEARANCE := 0.15
+## The dot under the pages: how far below them per metre from the eyes (3 degrees, clear of a pinch on
+## the page), and the least it stays above the floor.
+const DOT_GAP := 0.055
+const DOT_FLOOR := 0.03
 const LEAST_FIT := 0.3
 ## The paper last chosen for day and for night, so the switch between them comes back to each.
 var day_paper := 0
@@ -200,6 +204,8 @@ var _wanted := {}
 var _turn := {}
 var _queued := 0
 var _restore := ""
+## The sentence to read aloud from once the book is laid out: it was being read in the system window.
+var _read_from := ""
 var _komga_saved := -1.0
 var _komga_place := ""
 var _komga_web := false
@@ -408,7 +414,8 @@ func _style() -> String:
 		"remaining": I18n.t("%d pages left in chapter"), "at": _restore, "komga_saved":_komga_saved,
 		"komga_web":_komga_web, "komga_back":_komga_back, "komga_title":title if uri.begins_with("medialib://") else ""})
 
-func open(path: String, name: String) -> bool:
+## [from] is a book as the system window hands it back; then its place there counts, not the saved one.
+func open(path: String, name: String, from: Dictionary = {}) -> bool:
 	if not Methods.supports(platform, "book_open"): return false
 	if active: _remember()
 	_unrecorded = ""
@@ -430,6 +437,10 @@ func open(path: String, name: String) -> bool:
 	_komga_web = false; _komga_back = false; _komga_jump = false
 	if uri.begins_with("medialib://") and Privacy.cache_allowed(uri):
 		_komga_saved = float(catalog.lookup(uri).get("opened_at",0)) if catalog else 0.0
+	_read_from = ""
+	if MarkMemory.valid_at(str(from.get("at", ""))):
+		_restore = str(from.at); _komga_saved = -1.0
+		_read_from = _reading_of(from)
 	reading_seconds = _saved_seconds(); _active_ms = Time.get_ticks_msec()
 	_begin()
 	if not _placed: recenter()
@@ -497,6 +508,7 @@ func _on_ready(id: int, payload: String) -> void:
 		_komga_place = str(info.at[first_page()])
 	_komga_jump = false; _komga_back = false
 	_settle()
+	_read_on()
 
 ## Nothing of the book could be shown: say why, then put it away so the library comes back.
 func _fail(words: String) -> void:
@@ -1084,11 +1096,91 @@ func set_single(value: bool) -> void:
 	_turn = {}; _queued = 0; model.turn(0.0)
 	_settle()
 
-## New type settings paginate the book again; reading continues at the same words.
-func _restyle() -> void:
+## Whether the system window can go on with this book. It lays out the words itself, so no printed pages
+## (PDF, comics), and no server's book that comes a chapter at a time.
+func can_carry() -> bool:
+	return active and not failed() and not info.get("fixed", false) and not _komga_web \
+		and not preload("res://scripts/pdf_pages.gd").named(uri, title) and (count > 0 or not uri.begins_with("medialib://"))
+
+## The open book for the system window (WindowBook), looking and reading as it does here.
+func carried() -> Dictionary:
+	var at := place_of(first_page())
+	var book := _look()
+	book.merge({"uri": uri, "name": title, "at": at if not at.is_empty() else _restore,
+		"reading": narration.on and not narration.audition, "reading_at": narration.place(),
+		"remember": Privacy.record_allowed(uri) and _unrecorded != uri})
+	var speech: Variant = narration.carried()
+	if speech != null: book.speech = speech
+	return book
+
+func _look() -> Dictionary:
+	var look: Dictionary = JSON.parse_string(_style())
+	for key in ["columns", "at", "reading_cover", "komga_saved", "komga_web", "komga_back", "komga_title"]: look.erase(key)
+	return {"look": look, "sizes": COLUMNS, "size": font, "single": single, "light": tint().to_html(false)}
+
+## How books are set here, for those the window opens from its own list: the font and the voice go by a book's
+## language, which only the window learns. [history] says whose places may be kept.
+func desk(plugin: Object) -> Dictionary:
+	var desk := _look()
+	desk.look.erase("font")
+	desk.fonts = {}
+	for lang in font_choices:
+		if fonts.installed(font_choices[lang]): desk.fonts[lang] = fonts.path_of(font_choices[lang])
+	desk.history = Privacy.mode
+	var speech: Variant = narration.desk(plugin)
+	if speech != null: desk.speech = speech
+	return desk
+
+## Where the books last read stopped, by their address: only what the history may know.
+func places(limit: int) -> Dictionary:
+	var found := {}
+	for path in _memory:
+		if Privacy.record_allowed(path): found[path] = str(_memory[path])
+	if catalog and catalog.has_method("list_recent"):
+		for row in catalog.list_recent():
+			if found.size() >= limit: break
+			if row.has("book_at") and not found.has(row.uri) and Privacy.record_allowed(row.uri): found[row.uri] = str(row.book_at)
+	return found
+
+func _reading_of(back: Dictionary) -> String:
+	var from := str(back.get("reading_at", ""))
+	return from if back.get("reading", false) and MarkMemory.valid_at(from) else ""
+
+## Back from the system window: the size and the speed chosen there, for this book or any other.
+func adopt(back: Dictionary) -> void:
+	font = clampi(int(back.get("size", font)), 0, COLUMNS.size() - 1)
+	narration.speed = clampi(int(back.get("speed", narration.speed)), 0, narration.SPEEDS.size() - 1)
+	_store()
+
+## The open book goes on where the window left it, reading aloud if it did there. [laid] is the type size it is laid out in.
+func resume(back: Dictionary, laid: int) -> void:
+	var at := str(back.get("at", ""))
+	if not MarkMemory.valid_at(at): return
+	narration.stop()
+	_read_from = _reading_of(back)
+	if font != laid or locate(at) < 0: _restyle(at); return
+	go_to(_page_at(at))
+	_read_on()
+
+func _read_on() -> void:
+	var from := _read_from
+	_read_from = ""
+	if not from.is_empty(): narration.start_at(from)
+
+## A book that is not open here was read in the window. [named] is one the history may not have yet.
+func keep_place(path: String, at: String, named: String = "") -> void:
+	if not MarkMemory.valid_at(at): return
+	_memory[path] = at
+	if not catalog or not catalog.has_method("set_book_position"): return
+	if not named.is_empty() and catalog.lookup(path).is_empty(): catalog.opened(path, named, false, "book")
+	catalog.set_book_position(path, at)
+
+## New type settings paginate the book again; reading continues at the same words, or at [at].
+func _restyle(at: String = "") -> void:
 	if not active: return
 	var places: Array = info.get("at", [])
 	if count > 0 and first_page() < places.size(): _restore = str(places[first_page()])
+	if not at.is_empty(): _restore = at
 	if session > 0 and Methods.supports(platform, "book_close"): platform.book_close(session)
 	model.turn(0.0)
 	_begin()
@@ -1113,6 +1205,23 @@ func recenter() -> void:
 ## Whether the tome can be taken hold of: it has finished arriving and stands where it was placed.
 func movable() -> bool:
 	return active and visible and _placed and _arrive >= 1.0
+
+## Where the dot that carries the tome without a grip rests (eye_move_handle.gd), in the tome's own
+## space: under the middle of what is read. Null while the tome cannot be taken hold of.
+func move_dot_point() -> Variant:
+	if not movable(): return null
+	var edge := Vector3(0, -(model.page_size.y * 0.5 + 0.012) * model.scale.y, 0)
+	var head: Variant = head_provider.call() if head_provider.is_valid() else null
+	if not head is Transform3D: return edge + Vector3.DOWN * DISTANCE * DOT_GAP
+	var eye: Vector3 = head.origin
+	var point: Vector3 = edge + Vector3.DOWN * to_global(edge).distance_to(eye) * DOT_GAP
+	# A tome hanging low leaves no room under it: the dot comes nearer along the same line of sight.
+	var ground: Variant = floor_provider.call() if floor_provider.is_valid() else null
+	if ground is float or ground is int:
+		var world := to_global(point)
+		var least := float(ground) + DOT_FLOOR
+		if world.y < least and eye.y > least + 0.1: point = to_local(eye + (world - eye) * (eye.y - least) / (eye.y - world.y))
+	return point
 
 ## The grip let go of the tome where it now hangs: it stays there, and a later distance setting moves
 ## it nearer or further along the same line from the reader.
@@ -1175,7 +1284,7 @@ func close_book() -> void:
 	auto = false
 	narration.stop()
 	active = false; visible = false; bar.dismiss(); wand.visible = false; _spot.visible = false
-	_failed_until = 0; pointing = false
+	_failed_until = 0; pointing = false; _read_from = ""
 	uri = ""; info = {}; contents = []; count = 0
 	closed.emit()
 

@@ -106,6 +106,24 @@ internal class ReadingPageCache(
         return future.get()
     }
 
+    /** One of several pages on show at once (comic_wrap.gd), beside the selected one. Same file, same lease;
+     * [wanted] ends the wait of a page scrolled past. */
+    fun fetch(uri: String, wanted: () -> Boolean): String = worker.submit<String> {
+        if (synchronized(lock) { closed } || !wanted()) throw InterruptedException()
+        validate(uri)
+        fun lease(entry: Entry): String {
+            entry.readers++
+            return entry.file.toURI().toString().also { leased[it] = entry }
+        }
+        synchronized(lock) { entries[uri]?.takeIf { it.file.isFile }?.let(::lease) } ?: run {
+            val entry = produce(uri, allowed = wanted)
+            synchronized(lock) {
+                if (closed || !wanted()) { retire(entry); throw InterruptedException() }
+                lease(entry).also { admit(entry) }
+            }
+        }
+    }.get()
+
     fun release(path: String): Boolean = synchronized(lock) {
         val entry = leased[path] ?: return false
         if (--entry.readers == 0) {

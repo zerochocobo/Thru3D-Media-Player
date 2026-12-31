@@ -140,7 +140,10 @@ internal class WindowsRemote {
         pad(if (visible) q.optJSONArray("pad") else null)
         if (visible && inputs!=null) for (i in 0 until minOf(inputs.length(),256)) {
             val row=inputs.getJSONArray(i)
-            connection.input(epoch,row.getInt(0),row.getInt(1),row.getInt(2),row.getString(3))
+            // The VR controllers as a gamepad: buttons, left stick, right stick, triggers (remote.gd).
+            if (row.getInt(0)==15) connection.controllers(epoch,row.getInt(1),row.getInt(2),row.getInt(3),row.getInt(4),row.getInt(5),
+                row.getInt(6),row.getInt(7))
+            else connection.input(epoch,row.getInt(0),row.getInt(1),row.getInt(2),row.getString(3))
         }
         var result=JSONObject(connection.poll()).put("epoch",client)
         if (result.optString("state")=="scanning") {
@@ -152,6 +155,7 @@ internal class WindowsRemote {
         pending.get()?.takeIf { it.epoch==epoch && it.ready.count>0 }?.let { reply.put("store",it.data) }
         if (result.optString("state")=="playing") {
             if (q.optBoolean("shown")) PcNative.presented()
+            connection.shake(epoch).let { if (it>0) reply.put("motors",it) }
             val list=JSONArray()
             var len=0
             while (list.length()<48 && len<6291456) {

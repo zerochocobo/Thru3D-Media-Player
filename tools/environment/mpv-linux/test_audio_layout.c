@@ -1,16 +1,29 @@
 // Exercise the exact header installed by 0013 and the real mpv frame importer.
 #include <inttypes.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include "audio/aframe.h"
+#include "audio/chmap_avchannel.h"
 #include "audio/quest_layout.h"
 #include "mpv_talloc.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "failed line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
+
+// The one function of common/common.c that writing a layout's name needs.
+int mp_snprintf_cat(char *str, size_t size, const char *format, ...)
+{
+    size_t len = strnlen(str, size);
+    va_list ap;
+    va_start(ap, format);
+    int r = vsnprintf(str + len, size - len, format, ap);
+    va_end(ap);
+    return len + r;
+}
 
 static void imported(AVFrame *frame)
 {
@@ -473,12 +486,59 @@ static void read_clip(const char *path, int second, enum AVChannelOrder expected
     avformat_close_input(&fmt);
 }
 
+// Speakers above the listener, as a headset's own decoder gives them: every sample stays with its speaker, and
+// the names are the ones native/mpv/room_stage.h knows. FFmpeg's TSL and TSR lie behind all the others.
+static void above(void)
+{
+#ifdef QUEST_MAX_NAMED
+    const struct { uint64_t mask; const char *name, *roles; } all[] = {
+        {AV_CH_LAYOUT_5POINT1_BACK | AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT, "7.1(top)", "FL+FR+FC+LFE+BL+BR+TFL+TFR"},
+        {AV_CH_LAYOUT_5POINT1 | AV_CH_TOP_SIDE_LEFT | AV_CH_TOP_SIDE_RIGHT, "fl-fr-fc-lfe-sl-sr-tsl-tsr", "FL+FR+FC+LFE+SL+SR+TSL+TSR"},
+        {AV_CH_LAYOUT_5POINT1_BACK | AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT | AV_CH_TOP_BACK_LEFT | AV_CH_TOP_BACK_RIGHT,
+            "fl-fr-fc-lfe-bl-br-tfl-tfr-tbl-tbr", "FL+FR+FC+LFE+BL+BR+TFL+TFR+TBL+TBR"},
+        {AV_CH_LAYOUT_7POINT1 | AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT | AV_CH_TOP_BACK_LEFT | AV_CH_TOP_BACK_RIGHT,
+            "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr", "FL+FR+FC+LFE+BL+BR+SL+SR+TFL+TFR+TBL+TBR"},
+    };
+    for (int each = 0; each < FF_ARRAY_ELEMS(all); each++) {
+        AVFrame *f = av_frame_alloc();
+        CHECK(f && av_channel_layout_from_mask(&f->ch_layout, all[each].mask) == 0);
+        f->format = AV_SAMPLE_FMT_S16;
+        f->sample_rate = 48000;
+        f->nb_samples = 256;
+        CHECK(av_frame_get_buffer(f, 0) == 0);
+        const int count = f->ch_layout.nb_channels;
+        for (int n = 0; n < 256 * count; n++)
+            ((int16_t *)f->data[0])[n] = n % count * 100 + 1;
+        struct quest_audio_layout s = {0};
+        quest_configure(&s, f, NULL);
+        char roles[QUEST_ROLES_SIZE];
+        CHECK(!s.reject && !strcmp(quest_roles(&f->ch_layout, roles), all[each].roles));
+        struct mp_aframe *af = mp_aframe_from_avframe(f);
+        struct mp_chmap map;
+        CHECK(af && mp_aframe_get_chmap(af, &map) && map.num == count);
+        CHECK(!strcmp(mp_chmap_to_str(&map), all[each].name));
+        AVChannelLayout back = {0};
+        mp_chmap_to_av_layout(&back, &map);
+        CHECK(!av_channel_layout_compare(&back, &f->ch_layout));
+        uint8_t **data = mp_aframe_get_data_ro(af);
+        for (int n = 0; n < 256 * count; n++)
+            CHECK(((int16_t *)data[0])[n] == n % count * 100 + 1);
+        av_channel_layout_uninit(&back);
+        talloc_free(af);
+        quest_layout_clear(&s);
+        av_frame_free(&f);
+    }
+    printf("above: %d layouts passed\n", (int)FF_ARRAY_ELEMS(all));
+#endif
+}
+
 int main(int argc, char **argv)
 {
     av_log_set_level(AV_LOG_ERROR);
     synthetic();
     queued_output();
     fields();
+    above();
     read_clip("native71.wav", 0, AV_CHANNEL_ORDER_NATIVE);
     read_clip("custom71.mov", 0, AV_CHANNEL_ORDER_CUSTOM);
     read_clip("quad.opus", 0, AV_CHANNEL_ORDER_NATIVE);

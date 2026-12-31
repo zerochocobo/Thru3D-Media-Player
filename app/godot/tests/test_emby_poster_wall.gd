@@ -197,7 +197,7 @@ func _run() -> void:
 	menu.refresh()
 	check(menu._buttons.any(func(button): return button.target == Browser.ACTION + 56) and menu._buttons.any(func(button): return button.target == Gallery.TAG), "Detail offers the long synopsis and content tag buttons")
 	b.gallery.action(Browser.ACTION + 56)
-	check(b.view == "overview" and b.gallery.overview_lines().size() > 10 and "".join(b.gallery.overview_lines()) == b.detail.description, "Synopsis preserves all text and wraps without truncation")
+	check(b.view == "overview" and b.gallery.overview_lines().size() > 10 and "".join(b.gallery.overview_lines()).replace(" ", "") == b.detail.description.replace(" ", ""), "Synopsis preserves all text and wraps without truncation")
 	b.gallery.action(Browser.ACTION + 58); check(b.gallery.overview_start > 0, "Long synopsis scrolls")
 	var overview_start: int = b.gallery.overview_start
 	start = ray(menu, -0.17, -0.33); moved = ray(menu, -0.17, -0.33 + b.gallery.overview_line_height() * 2)

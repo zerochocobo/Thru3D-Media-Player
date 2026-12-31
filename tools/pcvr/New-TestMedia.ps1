@@ -97,6 +97,20 @@ if ($LASTEXITCODE) { throw 'Stereo sample generation failed' }
 & ffmpeg -hide_banner -loglevel error -n -f lavfi -i 'color=c=gray:size=260x132:rate=24,noise=alls=100:all_seed=7,format=gray,scale=2080:1056:flags=bicubic,split[a][b];[a]crop=2048:1024:0:16[l];[b]crop=2048:1024:16:10[r];[l][r]hstack,format=yuv420p' `
     -t 12 -c:v libx264 -preset ultrafast -crf 23 -g 24 (Join-Path $samples 'pcvr-tilt_180_LR.mp4')
 if ($LASTEXITCODE) { throw 'Uneven stereo sample generation failed' }
+# Eyes told apart by colour, for pictures and clips of one of them: left red, right blue. The half sphere's left eye is
+# yellow to the right of straight ahead. VP9 states nothing that could be narrowed to one eye.
+$eyes = [ordered]@{
+    'pcvr-eyes_LR.mp4'=@('color=red:s=640x360:r=30:d=3[l];color=blue:s=640x360:r=30:d=3[r];[l][r]hstack','libx264')
+    'pcvr-eyes-stacked_HTB.mp4'=@('color=red:s=1280x360:r=30:d=3[l];color=blue:s=1280x360:r=30:d=3[r];[l][r]vstack','libx264')
+    'pcvr-eyes-squeezed_HSBS.mp4'=@('color=red:s=640x720:r=30:d=3[l];color=blue:s=640x720:r=30:d=3[r];[l][r]hstack','libx264')
+    'pcvr-eyes-sphere_180_LR.mp4'=@('color=red:s=1024x1024:r=30:d=3,drawbox=x=512:y=0:w=512:h=1024:c=yellow:t=fill[l];color=blue:s=1024x1024:r=30:d=3[r];[l][r]hstack','libx264')
+    'pcvr-eyes-vp9_LR.mkv'=@('color=red:s=640x360:r=30:d=3[l];color=blue:s=640x360:r=30:d=3[r];[l][r]hstack','libvpx-vp9')
+}
+foreach ($entry in $eyes.GetEnumerator()) {
+    $graph, $codec = $entry.Value
+    & ffmpeg -nostdin -hide_banner -loglevel error -n -filter_complex "$graph,format=yuv420p[v]" -map '[v]' -c:v $codec -g 15 (Join-Path $samples $entry.Key)
+    if ($LASTEXITCODE) { throw 'Two eye sample generation failed' }
+}
 # A line of its own every two seconds for two minutes, for subtitles moved far from their time.
 $timed = Join-Path $samples 'pcvr-timed.srt.txt'
 $lines = foreach ($i in 0..59) {

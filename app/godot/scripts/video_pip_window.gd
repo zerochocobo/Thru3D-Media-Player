@@ -310,6 +310,7 @@ func _update_highlights() -> void:
 		var material: ShaderMaterial = button.node.material_override
 		if material.get_shader_parameter("hovered") != hovered:
 			material.set_shader_parameter("hovered", hovered)
+			material.set_shader_parameter("hover_strength", UiTheme.EYE_FRAME if hovered and _eyes_only(button.target) else 1.0)
 			material.set_shader_parameter("hover_border", Vector3(ACCENT.r, ACCENT.g, ACCENT.b))
 			changed = true
 	if changed: composition_changed.emit()

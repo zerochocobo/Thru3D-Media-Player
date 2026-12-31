@@ -33,9 +33,16 @@ const LOOP_ROW := 3000
 const LOOP_EDIT := 3100
 const LOOP_END := 3200
 const LOOP_DELETE := 3300
+## The same − and + in a loop's own row, four a row in the order of NUDGE.
+const LOOP_NUDGE := 3400
 const LOOP_BAND := 3500
 const LOOP_EXPORT := 4100
 const ROWS := 5
+const PANEL_SIZE := Vector2(1.16, 0.57)
+## The loops' column, and in it the parts of a row.
+const LOOPS := Vector2(-0.13, 0.555)
+const STEP_WIDTH := 0.056
+const TIME_WIDTH := 0.138
 const LANE_Y := -0.142
 const BAR_Y := -0.08
 const TICK_PITCH := 0.008
@@ -60,11 +67,21 @@ var picker := ""
 var editing: Dictionary = {}
 ## The left column lists personal bookmarks or the source's own points (chapters).
 var listing := "bookmarks"
+## A loop's row while an end is being moved there, with its times; letting go saves it.
+var tuned: Dictionary = {}
+## Row of each loop since the first move: a start moved past another loop's must not swap the rows
+## under the ray.
+var order: Dictionary = {}
+## A draft the panel was closed on, waiting for the panel to open again on the same film.
+var kept: Dictionary = {}
 
 func _init(owner: Node3D) -> void:
 	menu = owner
 
 func reset() -> void:
+	_drop_capture()
+	if _draft_changed(): kept = {"scope": scope, "editing": editing.duplicate(true), "picker": picker}
+	order.clear()
 	opened = false; offset = 0; subset.clear(); capture.clear(); scroll = 0.0
 	loop_offset = 0; scroll_column = "markers"; picker = ""; editing.clear(); listing = "bookmarks"
 
@@ -88,8 +105,23 @@ func _listing_points() -> bool:
 	return listing == "points" or menu._state.get("bookmarks", []).is_empty()
 
 func _entries(column: String = "markers") -> Array:
-	if column == "loops": return menu._state.get("bookmark_loops", [])
+	if column == "loops": return _loops()
 	return _points() if _listing_points() else _markers()
+
+func _loops() -> Array:
+	var saved: Array = menu._state.get("bookmark_loops", [])
+	if order.is_empty(): return saved
+	var rows := range(saved.size())
+	rows.sort_custom(func(one, two):
+		var first: int = order.get(saved[one].id, order.size() + one); var second: int = order.get(saved[two].id, order.size() + two)
+		return first < second)
+	return rows.map(func(index): return saved[index])
+
+func _loop(loop_id: String) -> Dictionary:
+	if tuned.get("id", "") == loop_id: return tuned
+	for segment in menu._state.get("bookmark_loops", []):
+		if segment.id == loop_id: return segment
+	return {}
 
 func _rows(column: String) -> int:
 	return 3 if column == "loops" and not editing.is_empty() else ROWS
@@ -105,22 +137,70 @@ func _draft_end(endpoint: String) -> Dictionary:
 	if not marker.is_empty() and editing.has(endpoint + "_ms"): marker.position_ms = int(editing[endpoint + "_ms"])
 	return marker
 
-func _nudged(endpoint: String, change: int) -> int:
-	var marker := _draft_end(endpoint)
-	if marker.is_empty(): return -1
-	var other := _draft_end("b" if endpoint == "a" else "a")
+## Both ends a − or + works between: those of its row ("loop"), or the draft's. −1 for one not chosen yet.
+func _ends_of(item: Dictionary) -> Dictionary:
+	if item.has("loop"):
+		var segment := _loop(str(item.loop))
+		return {"a": int(segment.get("a_ms", -1)), "b": int(segment.get("b_ms", -1))}
+	return {"a": int(_draft_end("a").get("position_ms", -1)), "b": int(_draft_end("b").get("position_ms", -1))}
+
+func _nudged(item: Dictionary, change: int) -> int:
+	var ends := _ends_of(item)
+	var from: int = ends[item.end]; var other: int = ends["b" if item.end == "a" else "a"]
+	if from < 0: return -1
 	var low := 0; var high := int(menu._state.get("duration_ms", 0)) - 1
-	if not other.is_empty():
-		if endpoint == "a": high = mini(high, int(other.position_ms) - MIN_LOOP_MS)
-		else: low = int(other.position_ms) + MIN_LOOP_MS
-	return clampi(int(marker.position_ms) + change, low, high) if low <= high else int(marker.position_ms)
+	if other >= 0:
+		if item.end == "a": high = mini(high, other - MIN_LOOP_MS)
+		else: low = other + MIN_LOOP_MS
+	return clampi(from + change, low, high) if low <= high else from
 
 func _nudge(item: Dictionary, step_ms: int) -> void:
-	var marker := _draft_end(str(item.end))
-	var next := _nudged(str(item.end), int(item.step) * step_ms)
-	if marker.is_empty() or next == int(marker.position_ms): return
-	editing[str(item.end) + "_ms"] = next
+	var next := _nudged(item, int(item.step) * step_ms)
+	if next < 0 or next == int(_ends_of(item)[item.end]): return
+	if item.has("loop"):
+		if order.is_empty():
+			for segment in _entries("loops"): order[segment.id] = order.size()
+		tuned = _loop(str(item.loop)).duplicate(true)
+		tuned[str(item.end) + "_ms"] = next
+	else: editing[str(item.end) + "_ms"] = next
 	menu.refresh()
+	_loop_action("preview", {"position_ms": next, "held": true}, str(capture.scope))
+
+## The hand let go, or the ray, the panel or the bar went away: a row's end is written now, and the
+## picture settles on the last place.
+func _finish_nudge(pressed: Dictionary) -> void:
+	var item: Dictionary = pressed.item
+	var stands: int = _ends_of(item)[item.end]
+	var moved := tuned
+	tuned = {}
+	if pressed.scope != _scope() or stands < 0: return
+	if item.has("loop") and moved.get("id", "") == item.loop:
+		if kept.get("editing", {}).get("id", "") == item.loop: kept.clear()
+		_loop_action("save", {"id": moved.id, "a": moved.a, "b": moved.b, str(item.end) + "_ms": stands}, str(pressed.scope))
+	_loop_action("preview", {"position_ms": stands, "held": false}, str(pressed.scope))
+
+func _drop_capture() -> void:
+	var dropped := capture
+	capture = {}
+	if dropped.get("item", {}).get("kind", "") == "nudge": _finish_nudge(dropped)
+
+func _draft_changed() -> bool:
+	if editing.is_empty(): return false
+	if editing.has("a_ms") or editing.has("b_ms"): return true
+	var saved := _loop(str(editing.id))
+	return editing.a != saved.get("a", "") or editing.b != saved.get("b", "")
+
+## Closing the panel, by a press beside it for one, is not giving the draft up; Cancel and going back are.
+func _restore_draft() -> void:
+	if not kept.is_empty() and kept.scope == _scope():
+		editing = kept.editing; picker = kept.picker
+		_show_loop(str(editing.id), _rows("loops"))
+	kept = {}
+
+func _show_loop(loop_id: String, rows: int) -> void:
+	var entries := _entries("loops")
+	for index in entries.size():
+		if entries[index].id == loop_id: loop_offset = clampi(loop_offset, index - rows + 1, index); return
 
 func _can_pick(marker: Dictionary, endpoint: String) -> bool:
 	return _pick_error(marker, endpoint).is_empty()
@@ -136,6 +216,10 @@ func _pick_error(marker: Dictionary, endpoint: String) -> String:
 func _valid_draft() -> bool:
 	var a := _draft_end("a"); var b := _draft_end("b")
 	return not a.is_empty() and not b.is_empty() and _can_pick(a, "a") and _can_pick(b, "b")
+
+## To the tenth, the step of the − and + beside it.
+func _fine(milliseconds: int) -> String:
+	return menu._time(milliseconds) + ".%d" % (milliseconds / 100 % 10)
 
 func _range(segment: Dictionary) -> String:
 	return menu._time(int(segment.a_ms)) + " — " + menu._time(int(segment.b_ms))
@@ -154,7 +238,6 @@ func _active(segment: Dictionary) -> bool:
 
 func _endpoint(target: int, caption: String, centre: Vector2, size: Vector2, segment: Dictionary, at_start: bool, enabled: bool) -> void:
 	menu._button(target, caption, centre, size, enabled or (not at_start and _active(segment)))
-	menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 	menu._buttons.back().base_color = menu.SELECTED if _active(segment) else menu.TILE
 	menu._tips[target] = menu.I18n.t("Enable A-B loop" if at_start else "Disable A-B loop") + " · " + _range(segment)
 	targets[target] = {"kind": "loop_start" if at_start else "loop_end", "id": segment.id, "marker": segment.a if at_start else segment.b, "range": segment.duplicate(true), "column": "loops"}
@@ -261,10 +344,11 @@ func _draw_ranges() -> void:
 func _draw_list() -> void:
 	# Both collections retain their identity and position throughout editing.
 	var modern: bool = menu.cards.on()
-	var panel = menu._quad(Vector2(1.12, 0.57), Vector3(0, 0.565, 0.001), menu.PANEL, 10)
+	var panel = menu._quad(PANEL_SIZE, Vector3(0, 0.565, 0.001), menu.PANEL, 10)
 	if modern: panel.material_override.set_shader_parameter("corner_radius", 0.045)
-	menu._pointer_panels.append(panel)
 	menu.add_child(panel); menu._decorations.append(panel)
+	# A press between the buttons, or on one that is out for the moment, is no press on the film behind.
+	menu._block_rays(panel, PANEL_SIZE)
 	if picker.is_empty() and subset.is_empty() and not _points().is_empty():
 		for option in [[TAB_BOOKMARKS, "Bookmarks", -0.44, false], [TAB_POINTS, "Chapters", -0.285, true]]:
 			menu._button(option[0], menu.I18n.t(option[1]), Vector2(option[2], 0.8), Vector2(0.145, 0.05))
@@ -276,15 +360,15 @@ func _draw_list() -> void:
 		var marker_heading = _heading("Bookmarks", -0.36, -0.505 if subset.is_empty() else -0.46)
 		if not picker.is_empty(): marker_heading.modulate = menu.ACCENT
 	_heading("Loop segments", 0.12, -0.105)
-	menu._glyph(NEW_LOOP, "plus", Vector2(0.4, 0.8), 0.055, editing.is_empty() and menu._state.get("bookmark_seekable", false) and menu._state.get("bookmarks", []).size() >= 2, menu.I18n.t("New loop segment"))
-	menu._glyph(CLOSE, "close", Vector2(0.505, 0.8), 0.055, true, menu.I18n.t("Close"))
+	menu._glyph(NEW_LOOP, "plus", Vector2(0.43, 0.8), 0.055, editing.is_empty() and menu._state.get("bookmark_seekable", false) and menu._state.get("bookmarks", []).size() >= 2, menu.I18n.t("New loop segment"))
+	menu._glyph(CLOSE, "close", Vector2(0.52, 0.8), 0.055, true, menu.I18n.t("Close"))
 	if not modern: menu._decoration(Vector2(0.001, 0.39), Vector2(-0.145, 0.57), Color(menu.MUTED, 0.25))
 	_draw_markers()
 	_draw_loops()
 	_draw_seek_options()
 	if menu._state.get("bookmark_undo", false):
-		if editing.is_empty(): menu._label(menu.I18n.t("Deleted"), Vector3(0.22, 0.368, 0.01), 14).modulate = menu.MUTED
-		menu._button(PANEL_UNDO, menu.I18n.t("Undo"), Vector2(0.433, 0.368), Vector2(0.19, 0.047))
+		if editing.is_empty(): menu._label(menu.I18n.t("Deleted"), Vector3(0.22, 0.379, 0.01), 14).modulate = menu.MUTED
+		menu._button(PANEL_UNDO, menu.I18n.t("Undo"), Vector2(0.455, 0.379), Vector2(0.19, 0.044))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 15)
 
 func _heading(text: String, x: float, modern_x: float) -> Label3D:
@@ -348,29 +432,44 @@ func _draw_loops() -> void:
 	var rows := _rows("loops")
 	loop_offset = clampi(loop_offset, 0, maxi(0, entries.size() - rows))
 	if entries.is_empty() and editing.is_empty(): menu._label(menu.I18n.t("No loop segments"), Vector3(0.17, 0.6, 0.01), 17).modulate = menu.MUTED
-	menu.cards.open(-0.13, 0.505, 0.066)
+	menu.cards.open(LOOPS.x, LOOPS.y, 0.066)
 	var tall := 0.05 if menu.cards.on() else 0.058
+	# One size for the whole list, from the longest time it can show.
+	var type_size := 19
+	while type_size > 13 and menu.text_width("A " + _fine(int(menu._state.get("duration_ms", 0))), type_size) > TIME_WIDTH - 0.014: type_size -= 1
 	for row in mini(rows, entries.size() - loop_offset):
 		var first: int = menu._buttons.size()
-		var item: Dictionary = entries[loop_offset + row]
+		var item: Dictionary = _loop(str(entries[loop_offset + row].id))
 		var y := 0.7 - row * 0.066
 		var enabled: bool = menu._state.get("bookmark_seekable", false) and int(item.b_ms) < int(menu._state.get("duration_ms", 0))
 		var capture_state: Dictionary = menu._state.get("capture", {})
 		var exports: Dictionary = capture_state.get("loop_exports", {})
 		var exporting: bool = exports.has(item.id)
-		_endpoint(LOOP_ROW + row, "A  " + menu._time(int(item.a_ms)), Vector2(-0.015, y), Vector2(0.205, tall), item, true, enabled)
-		_endpoint(LOOP_END + row, "B  " + menu._time(int(item.b_ms)), Vector2(0.205, y), Vector2(0.205, tall), item, false, enabled)
-		menu._glyph(LOOP_EDIT + row, "edit", Vector2(0.345, y), 0.05, editing.is_empty() and not exporting, menu.I18n.t("Edit"))
+		var x := LOOPS.x + 0.004
+		for end: String in ["a", "b"]:
+			var at_start := end == "a"
+			var times: float = x + STEP_WIDTH + TIME_WIDTH * 0.5
+			for side in 2:
+				_step_button(LOOP_NUDGE + row * 4 + (0 if at_start else 2) + side, {"loop": item.id, "end": end, "step": -1 if side == 0 else 1, "column": "loops"},
+					Vector2(times + (TIME_WIDTH + STEP_WIDTH) * (side - 0.5), y), Vector2(STEP_WIDTH - 0.002, tall), enabled and editing.is_empty() and not exporting)
+				# The three read as one control: − time +.
+				menu._buttons.back().node.material_override.set_shader_parameter("round_right" if side == 0 else "round_left", false)
+			_endpoint(LOOP_ROW + row if at_start else LOOP_END + row, end.to_upper() + " " + _fine(int(item[end + "_ms"])), Vector2(times, y), Vector2(TIME_WIDTH, tall), item, at_start, enabled)
+			menu.set_label_size(menu._buttons.back().node.get_child(0), type_size)
+			menu._buttons.back()["caption_grown"] = true
+			menu._buttons.back().node.material_override.set_shader_parameter("corner_radius", 0.0)
+			x += STEP_WIDTH * 2 + TIME_WIDTH + 0.012
+		menu._glyph(LOOP_EDIT + row, "edit", Vector2(0.415, y), 0.05, editing.is_empty() and not exporting, menu.I18n.t("Edit"))
 		if editing.get("id", "") == item.id: menu._buttons.back().base_color = menu.SELECTED
 		targets[LOOP_EDIT + row] = {"kind": "edit", "item": item.duplicate(true), "column": "loops"}
-		menu._glyph(LOOP_DELETE + row, "trash", Vector2(0.41, y), 0.05, editing.is_empty() and not exporting, menu.I18n.t("Delete loop segment"))
+		menu._glyph(LOOP_DELETE + row, "trash", Vector2(0.47, y), 0.05, editing.is_empty() and not exporting, menu.I18n.t("Delete loop segment"))
 		targets[LOOP_DELETE + row] = {"kind": "loop_delete", "id": item.id, "column": "loops"}
 		if exporting:
-			menu._button(LOOP_EXPORT + row, str(exports[item.id]) + "%", Vector2(0.475, y), Vector2.ONE * 0.05, false)
+			menu._button(LOOP_EXPORT + row, str(exports[item.id]) + "%", Vector2(0.525, y), Vector2.ONE * 0.05, false)
 			menu.set_label_size(menu._buttons.back().node.get_child(0), 12)
 			menu._buttons.back().node.get_child(0).modulate = menu.ACCENT
 		else:
-			menu._glyph(LOOP_EXPORT + row, "film_cut", Vector2(0.475, y), 0.05, enabled and editing.is_empty() and capture_state.get("loop_available", false) and not capture_state.get("clip_busy", false), menu.I18n.t("Save loop clip") + " · " + _range(item))
+			menu._glyph(LOOP_EXPORT + row, "film_cut", Vector2(0.525, y), 0.05, enabled and editing.is_empty() and capture_state.get("loop_available", false) and not capture_state.get("clip_busy", false), menu.I18n.t("Save loop clip") + " · " + _range(item))
 		targets[LOOP_EXPORT + row] = {"kind": "loop_export", "id": item.id, "column": "loops"}
 		if menu.cards.on():
 			menu.cards.plate(y)
@@ -384,9 +483,17 @@ func _draw_paging(column: String, count: int, current: int, rows: int) -> void:
 	var is_loop := column == "loops"
 	for option in [[LOOP_UP if is_loop else UP, -1], [LOOP_DOWN if is_loop else DOWN, 1]]:
 		var target: int = option[0]
-		var centre := Vector2(0.53, 0.66 if option[1] == -1 else 0.54) if is_loop else Vector2(-0.46 if option[1] == -1 else -0.24, 0.367)
+		var centre := Vector2(0.285 if option[1] == -1 else 0.345, 0.8) if is_loop else Vector2(-0.46 if option[1] == -1 else -0.24, 0.367)
 		menu._button(target, "↑" if option[1] == -1 else "↓", centre, Vector2.ONE * 0.05, current > 0 if option[1] == -1 else current + rows < count)
 		targets[target] = {"kind": "page", "column": column, "step": option[1] * rows}
+
+## A − or + of an end: a tenth of a second for a press, half seconds while held.
+func _step_button(target: int, item: Dictionary, centre: Vector2, size: Vector2, usable: bool) -> void:
+	var back := int(item.step) < 0
+	menu._button(target, "−" if back else "+", centre, size, usable and _nudged(item, int(item.step) * NUDGE_MS) != int(_ends_of(item)[item.end]))
+	menu.set_label_size(menu._buttons.back().node.get_child(0), 22)
+	menu._tips[target] = str(item.end).to_upper() + " · " + menu.I18n.t("0.1 s earlier, hold to go faster" if back else "0.1 s later, hold to go faster")
+	targets[target] = {"kind": "nudge"}.merged(item)
 
 func _draw_editor() -> void:
 	var can_save := _valid_draft()
@@ -399,7 +506,7 @@ func _draw_editor() -> void:
 	for option in [[EDIT_A, "a", -0.015], [EDIT_B, "b", 0.205]]:
 		var endpoint: String = option[1]
 		var marker := _draft_end(endpoint)
-		var caption: String = endpoint.to_upper() + "  " + ("—" if marker.is_empty() else menu._time(int(marker.position_ms)) + ".%d" % (int(marker.position_ms) / 100 % 10))
+		var caption: String = endpoint.to_upper() + "  " + ("—" if marker.is_empty() else _fine(int(marker.position_ms)))
 		menu._button(option[0], caption, Vector2(option[2], 0.445), Vector2(0.205, 0.05))
 		menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 		menu._buttons.back().base_color = menu.SELECTED if picker == endpoint or not marker.is_empty() else menu.TILE
@@ -407,12 +514,8 @@ func _draw_editor() -> void:
 		targets[option[0]] = {"kind": "endpoint", "end": endpoint}
 		for side in 2:
 			var step := -1 if side == 0 else 1
-			var target := NUDGE + (0 if endpoint == "a" else 2) + side
-			var possible: bool = not marker.is_empty() and menu._state.get("bookmark_seekable", false) and _nudged(endpoint, step * NUDGE_MS) != int(marker.position_ms)
-			menu._button(target, "−" if side == 0 else "+", Vector2(option[2] + step * 0.0525, 0.392), Vector2(0.1, 0.044), possible)
-			menu.set_label_size(menu._buttons.back().node.get_child(0), 22)
-			menu._tips[target] = endpoint.to_upper() + " · " + menu.I18n.t("Earlier" if side == 0 else "Later")
-			targets[target] = {"kind": "nudge", "end": endpoint, "step": step}
+			_step_button(NUDGE + (0 if endpoint == "a" else 2) + side, {"end": endpoint, "step": step},
+				Vector2(option[2] + step * 0.0525, 0.392), Vector2(0.1, 0.044), not marker.is_empty() and menu._state.get("bookmark_seekable", false))
 	var save_tip := "Save"
 	if not can_save:
 		var a := _draft_end("a"); var b := _draft_end("b")
@@ -467,7 +570,7 @@ func update(hand: String, origin: Vector3, direction: Vector3, tracked: bool) ->
 		if targets.get(hovered, {}).has("column"): scroll_column = targets[hovered].column
 	if capture.is_empty() or capture.hand != hand: return
 	if not tracked or not menu.visible or capture.scope != _scope():
-		capture.clear(); return
+		_drop_capture(); return
 	if capture.item.get("kind") == "nudge":
 		# Off the button the repeat waits, like the − and + of the screen sliders.
 		var now := Time.get_ticks_msec()
@@ -488,17 +591,13 @@ func update(hand: String, origin: Vector3, direction: Vector3, tracked: bool) ->
 			menu.refresh()
 
 func cancel() -> void:
-	capture.clear()
+	_drop_capture()
 
 func release(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if capture.is_empty() or capture.hand != hand: return
+	if capture.item.get("kind") == "nudge": _drop_capture(); return
 	var pressed := capture.duplicate(true)
 	capture.clear()
-	if pressed.item.get("kind") == "nudge":
-		# Show the frame the end now stands on, once, when the hand lets go.
-		var marker := _draft_end(str(pressed.item.end))
-		if pressed.scope == _scope() and not marker.is_empty(): _loop_action("preview", {"position_ms": int(marker.position_ms)}, str(pressed.scope))
-		return
 	if not tracked or not menu.visible or pressed.scope != _scope() or pressed.moved: return
 	var hit: Dictionary = menu.ray_hit(origin, direction)
 	if not hit.get("enabled", false): return
@@ -514,7 +613,9 @@ func _activate(target: int, item: Dictionary, media_scope: String) -> void:
 		menu.bookmark_requested.emit("undo", "", media_scope); menu.refresh()
 	elif target == LIST:
 		var show_list := not opened
-		reset(); opened = show_list; _close_other_popups(); menu.refresh()
+		reset(); opened = show_list; _close_other_popups()
+		if opened: _restore_draft()
+		menu.refresh()
 	elif target == CLOSE:
 		reset(); menu.refresh()
 	elif target == ALL_MARKERS:
@@ -539,10 +640,7 @@ func _activate(target: int, item: Dictionary, media_scope: String) -> void:
 		_loop_action("start", {"id": item.id}, media_scope); menu.refresh()
 	elif item.get("kind") == "edit":
 		editing = {"id": item.item.id, "a": item.item.a, "b": item.item.b}; picker = "b"; subset.clear(); scroll_column = "markers"
-		var entries := _entries("loops")
-		for index in entries.size():
-			if entries[index].id == editing.id:
-				loop_offset = clampi(loop_offset, index - _rows("loops") + 1, index); break
+		_show_loop(str(editing.id), _rows("loops"))
 		menu.refresh()
 	elif item.get("kind") == "endpoint":
 		picker = str(item.end); scroll_column = "markers"; menu.refresh()

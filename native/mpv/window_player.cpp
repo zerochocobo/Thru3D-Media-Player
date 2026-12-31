@@ -2,6 +2,7 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <mpv/client.h>
+#include <mpv/quest_capture.h>
 #include <android/api-level.h>
 #include <dlfcn.h>
 #include <algorithm>
@@ -16,6 +17,8 @@
 #include "decoder_memory.h"
 #include "pgs_bitmap.h"
 #include "playback_failure.h"
+#include "room_output.h"
+#include "system_atmos.h"
 
 void quest_mpv_initialize_android(JNIEnv*, jobject);
 namespace {
@@ -43,6 +46,8 @@ struct WindowPlayer {
     int refused = 0; // pictures of a spatial video whose eyes the decoder could not tell apart
     quest::PgsImage caption; // of a picture subtitle
     int caption_track = 0, caption_version = 0, caption_read = 0;
+    uint64_t owner = 0; // the number mpv knows this player by
+    std::shared_ptr<quest::audio::Stage> room; // nothing for plain stereo
 };
 using PgsRead = int (*)(mpv_handle*, int, int, double, quest_mpv_pgs_callback, void*);
 using TextPump = int (*)(mpv_handle*);
@@ -128,6 +133,7 @@ void prepare(WindowPlayer& player) {
     const auto film = main_picture(core);
     player.track = film.id;
     player.track_width = film.width;
+    if (player.room && quest::audio::system_atmos_allowed()) quest::audio::system_atmos(core, true);
     std::string options = "priority=0";
     if (film.fps >= 1.0 && film.fps <= 240.0) {
         char rate[64];
@@ -161,6 +167,11 @@ void drain(WindowPlayer& player) {
         if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
             const auto* log = static_cast<const mpv_event_log_message*>(event->data);
             if (std::string_view(log->prefix) == "vd" && std::string_view(log->text).rfind("Invalid spatial video eye pair", 0) == 0) ++player.refused;
+        }
+        if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) {
+            const auto from = property(core, "audio-params/channels"), to = property(core, "audio-out-params/channels");
+            if (!to.empty()) __android_log_print(ANDROID_LOG_INFO, "Thru3DWindow", "sound %s to %s, around=%d", from.c_str(), to.c_str(),
+                                                 player.room && player.room->state().renders);
         }
         if (event->event_id == MPV_EVENT_FILE_LOADED) {
             player.loaded = true;
@@ -260,11 +271,29 @@ void detach(JNIEnv* env, WindowPlayer& player) {
     player.surface = nullptr;
     player.width = player.height = 0;
 }
+// The sound of a 5.1 or 7.1 film from around the viewer, as in the immersive player. A window knows neither a scene
+// nor where the head looks, so the ring of speakers turns with the head. The output does the rest for each track it
+// opens, and everything else is mixed to stereo as before.
+void surround(WindowPlayer& player, int ears) {
+    const auto number = reinterpret_cast<decltype(&mpv_quest_capture_owner)>(dlsym(RTLD_DEFAULT, "mpv_quest_capture_owner"));
+    player.owner = number ? number(player.core) : 0;
+    auto room = quest::audio::RoomOutputs::open(player.owner, quest::audio::film_turn);
+    if (!room) return;
+    quest::audio::RoomOutputs::ears(ears);
+    room->ask(std::string(quest::audio::Stage::kAround), std::nullopt);
+    // The output asks the room what to do with each layout, so mpv must not mix it down before.
+    if (mpv_set_property_string(player.core, "audio-channels", "auto") >= 0) player.room = std::move(room);
+    else quest::audio::RoomOutputs::close(player.owner);
+}
+void end(WindowPlayer& player) {
+    if (player.core) mpv_terminate_destroy(player.core);
+    if (player.room) quest::audio::RoomOutputs::close(player.owner);
+}
 WindowPlayer* from(jlong handle) { return reinterpret_cast<WindowPlayer*>(handle); }
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_open(JNIEnv* env, jclass, jobject context) {
+Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_open(JNIEnv* env, jclass, jobject context, jboolean around, jint ears) {
     auto player = std::make_unique<WindowPlayer>();
     try {
         quest_mpv_initialize_android(env, context);
@@ -293,10 +322,11 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_open(JNIEnv* env, jclass,
         check(mpv_initialize(core), "initialize");
         check(mpv_hook_add(core, kDecoderHook, "on_preloaded", 0), "decoder hook");
         mpv_request_log_messages(core, "error");
+        if (around) surround(*player, ears);
         return reinterpret_cast<jlong>(player.release());
     } catch (const std::exception& error) {
         __android_log_print(ANDROID_LOG_ERROR, "Thru3DWindow", "open failed: %s", error.what());
-        if (player->core) mpv_terminate_destroy(player->core);
+        end(*player);
         return 0;
     }
 }
@@ -486,6 +516,6 @@ Java_org_vrpassthroughplayer_plugin_WindowPlayerNative_close(JNIEnv* env, jclass
     auto* player = from(handle);
     if (!player) return;
     detach(env, *player);
-    mpv_terminate_destroy(player->core);
+    end(*player);
     delete player;
 }

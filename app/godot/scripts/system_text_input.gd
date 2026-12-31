@@ -3,8 +3,8 @@ const ChineseInput := preload("res://scripts/chinese_input.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const CUSTOM_CONTEXTS := ["danmaku_query", "pc", "cloud_search", "media_server_search", "web_library_search", "web_library_title", "subtitle_filter", "subtitle_search",
-	"voice-name", "background_name", "concert_hex", "scene_tag", "file_rename", "copy_folder", "playlist_name", "pose_name", "smb_name", "smb_user", "account_name", "account_username", "account_client", "archive_password"]
-const OPENXR_CUSTOM_CONTEXTS := ["danmaku_query", "concert_hex", "smb_user", "file_rename", "copy_folder", "playlist_name", "scene_tag", "pose_name", "subtitle_search"]
+	"voice-name", "background_name", "concert_hex", "scene_tag", "file_rename", "copy_folder", "playlist_name", "pose_name", "capture_name_text", "smb_name", "smb_user", "account_name", "account_username", "account_client", "archive_password"]
+const OPENXR_CUSTOM_CONTEXTS := ["danmaku_query", "concert_hex", "smb_user", "file_rename", "copy_folder", "playlist_name", "scene_tag", "pose_name", "capture_name_text", "subtitle_search"]
 const LATIN_CONTEXTS := ["concert_hex", "smb_user", "account_username", "account_client", "archive_password"]
 ## Addresses start in Latin wherever the in-app keyboard edits them.
 const ADDRESS_CONTEXTS := ["danmaku_form_address", "web_browser", "web_home", "web_video", "web_library_url", "smb_host", "dlna_host", "dlna_port", "account_base", "account_host", "account_port",

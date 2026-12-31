@@ -1,7 +1,7 @@
 extends Node3D
 ## The model viewer (docs/design/MODEL_VIEWER_PLAN_20261204_CN.md): one model at a time, at a size
-## that can be read (actual size, one tenth, one hundredth or held in the hand), with its box and
-## a person beside it for scale, over the viewer's own background (the line-drawn space by default).
+## that can be read (any scale, or held in the hand), with its box and a person beside it for scale,
+## over the viewer's own background (the line-drawn space by default).
 ##
 ## A model comes from the file browser, from My items or from the shelf. A file not yet in the
 ## props library is copied in as "recently viewed" (not kept); "Add to My items" keeps it. The
@@ -28,8 +28,12 @@ const Budget := preload("res://scripts/scene_import/scene_import_budget.gd")
 const GaussianFile := preload("res://scripts/model_viewer/gaussian_file.gd")
 const GaussianRaster := preload("res://scripts/model_viewer/gaussian_raster.gd")
 const SplatPoints := preload("res://scripts/model_viewer/splat_points.gd")
-## What a model is shown at, by the size button's name.
-const SCALES := {"10x": 10.0, "real": 1.0, "10": 0.1, "100": 0.01}
+## What a model opens at, by the size mode's name. Beside these there are "hand", CHOSEN (the scale
+## slider's) and none at all, once two hands have pulled it.
+const SCALES := {"real": 1.0, "10": 0.1, "100": 0.01}
+const CHOSEN := "chosen"
+## What the scale slider spans, as far as the preview's largest size and the hand's allow.
+const SCALE_RANGE := Vector2(0.01, 10.0)
 ## Actual size is chosen on opening for models between these lengths (longest side, metres).
 const REAL_RANGE := Vector2(0.05, 3.0)
 ## One tenth or one hundredth is chosen when it brings the model down to this.
@@ -84,6 +88,12 @@ var folder: Array = []
 var current := ""
 var title := ""
 var scale_mode := ""
+## The scale CHOSEN stands for.
+var _chosen_scale := 1.0
+## The model as it stood when the scale slider was taken; every step of a drag starts from it.
+var _slide := {}
+## Where the model stood, and how, before the hand button brought it here: the button's second press.
+var _before_hand := {}
 var display := "texture"
 var turntable := false
 var person := true
@@ -201,6 +211,8 @@ func _show(row: Dictionary) -> void:
 	bar.cancel_pose_name()
 	splat_points.stop()
 	_tell_lowered = false
+	_slide.clear()
+	_before_hand.clear()
 	_loading = false
 	_gaussian_token += 1
 	_gaussian_request.clear()
@@ -403,9 +415,26 @@ static func _half_extents(basis: Basis, extent: Vector3) -> Vector3:
 static func _preview_scale_limit(longest: float) -> float:
 	return MAX_PREVIEW_SIZE / maxf(longest, 0.0001)
 
+## The smallest and the largest scale the slider gives a model this long. Hand size is always in it.
+static func scale_range(longest: float) -> Vector2:
+	var hand := HAND_SIZE / maxf(longest, 0.0001)
+	return Vector2(minf(SCALE_RANGE.x, hand), minf(maxf(SCALE_RANGE.y, hand), _preview_scale_limit(longest)))
+
+## Where the slider's reset goes: actual size, or for a model too long for that the size it opens at.
+## A camera's picture has its right place at any size, so that one takes the largest.
+func _reset_scale(entry: Dictionary) -> float:
+	var longest := float(entry.longest)
+	var most := _preview_scale_limit(longest)
+	return minf(1.0, most) if most >= 1.0 or _from_camera(entry) else scale_for(initial_size(longest), longest)
+
+static func _from_camera(entry: Dictionary) -> bool:
+	var raster := entry.get("gaussian") as GaussianRaster
+	return raster != null and raster.camera_grid()
+
 ## The scale for a size mode: hand size by the model's longest side.
 func scale_for(mode: String, longest: float) -> float:
 	if mode == "hand": return HAND_SIZE / maxf(longest, 0.0001)
+	if mode == CHOSEN: return _chosen_scale
 	return minf(float(SCALES.get(mode, 1.0)), _preview_scale_limit(longest))
 
 ## Puts the model in front of the viewer at the size mode's scale: a floor size stands on the floor
@@ -443,10 +472,9 @@ func _place(entry: Dictionary, fresh: bool) -> void:
 ## Keep the grab box centred but start the eyes at the original camera and
 ## magnify around the near sheet instead of pushing it through the viewer.
 func _place_camera_grid(entry: Dictionary, eye: Vector3, facing: Basis, factor: float) -> bool:
-	var raster := entry.get("gaussian") as GaussianRaster
-	if not raster or not raster.camera_grid() or scale_mode not in ["real", "10x"]: return false
+	if not _from_camera(entry) or scale_mode == "hand" or factor < minf(1.0, _preview_scale_limit(float(entry.longest))) * 0.999: return false
 	if not upright_basis(library.items.get(current, {}).get("up", [1, 1])).is_equal_approx(Basis.IDENTITY): return false
-	var camera := raster.position
+	var camera := (entry.gaussian as GaussianRaster).position
 	var depth := camera.z - (entry.extent as Vector3).z * .5
 	if depth <= 0.0 or not camera.is_finite(): return false
 	var anchor := camera + Vector3.FORWARD * depth
@@ -455,6 +483,86 @@ func _place_camera_grid(entry: Dictionary, eye: Vector3, facing: Basis, factor: 
 	entry.zoom_anchor = anchor
 	(entry.node as Node3D).global_transform = Transform3D(facing * factor, eye + facing * offset)
 	return true
+
+## How deep a model is along a level direction, from its middle.
+static func _depth(basis: Basis, extent: Vector3, ahead: Vector3) -> float:
+	return _half_extents(Basis.looking_at(ahead).transposed() * basis, extent).z
+
+func _base(entry: Dictionary) -> float:
+	var node: Node3D = entry.node
+	return node.global_position.y - _half_extents(node.global_basis, entry.extent).y
+
+## The scale slider: the model takes the size where it is, not where the eyes, which are on the menu,
+## happen to look. What stood on the floor stays on it and what floats grows down to it at most. The
+## near side keeps its distance, and backs off once the model is too large to be seen from there.
+func _resize(entry: Dictionary, wanted: float) -> void:
+	var node: Node3D = entry.node
+	var extent: Vector3 = entry.extent
+	props.drop_all()
+	if _slide.is_empty():
+		_slide = {"pose": node.global_transform, "eye": _head().origin, "above": _base(entry) - floor_y()}
+	var start: Transform3D = _slide.pose
+	var limits := scale_range(float(entry.longest))
+	var began := start.basis.get_scale().x
+	_chosen_scale = clampf(wanted, limits.x, limits.y)
+	scale_mode = CHOSEN
+	_before_hand.clear()
+	# Its turn is the present one: the turntable goes on under a drag.
+	var turn := node.global_basis.orthonormalized()
+	node.global_basis = turn * Basis.from_scale(Vector3.ONE * _chosen_scale)
+	if entry.has("zoom_anchor"):
+		node.global_position = start.origin + turn * (entry.zoom_anchor as Vector3) * (began - _chosen_scale)
+		return
+	var eye: Vector3 = _slide.eye
+	var away := start.origin - eye
+	away.y = 0.0
+	var distance := away.length()
+	var ahead := away / distance if distance > 0.01 else _level(-_head().basis.z)
+	var before := _depth(turn * Basis.from_scale(Vector3.ONE * began), extent, ahead)
+	var near := distance - before
+	var stretch := _depth(node.global_basis, extent, ahead) - before
+	# From inside a model there is no near side to keep: it only gives way as it grows.
+	if near < 0.0: stretch = maxf(0.0, stretch)
+	var long := float(entry.longest) * 0.5
+	var back := maxf(0.0, long * _chosen_scale - maxf(long * began, near))
+	var half := _half_extents(node.global_basis, extent).y
+	var level := floor_y()
+	var height := start.origin.y
+	if absf(float(_slide.above)) < 0.02: height = level + half
+	elif float(_slide.above) > 0.0: height = maxf(height, level + half)
+	var most := maxf(distance, sqrt(maxf(FLOOR_GAP * FLOOR_GAP, pow(Props.RAY_REACH - 1.0, 2) - pow(height - eye.y, 2))))
+	var spot := eye + ahead * minf(distance + stretch + back, most)
+	node.global_position = Vector3(spot.x, height, spot.z)
+
+## The hand button. On brings the model within reach at hand size; off puts it back as it stood.
+func _hold_near(entry: Dictionary, on: bool) -> void:
+	if on == (scale_mode == "hand"): return
+	props.drop_all()
+	var node: Node3D = entry.node
+	if on:
+		_before_hand = {"pose": node.global_transform, "mode": scale_mode, "scale": _chosen_scale,
+			"standing": absf(_base(entry) - floor_y()) < 0.02, "anchor": entry.get("zoom_anchor")}
+		scale_mode = "hand"
+		_place(entry, false)
+		return
+	if _before_hand.is_empty():
+		# It opened in the hand (a photo's model): there is no place to go back to, so it gets one.
+		scale_mode = CHOSEN
+		_chosen_scale = minf(1.0, _preview_scale_limit(float(entry.longest)))
+		_place(entry, false)
+		return
+	scale_mode = str(_before_hand.mode)
+	_chosen_scale = float(_before_hand.scale)
+	node.global_transform = _before_hand.pose
+	if _before_hand.anchor is Vector3: entry.zoom_anchor = _before_hand.anchor
+	elif _before_hand.standing: node.global_position.y += floor_y() - _base(entry)
+	_floor_seen = floor_y()
+	_before_hand.clear()
+
+func _log_size(entry: Dictionary) -> void:
+	if app == null: return
+	Log.record("model_viewer", {"stage": "size", "preset": scale_mode, "kind": entry.kind,
+		"shown_m": snappedf(props.size_of(entry), 0.001), "distance_m": snappedf((entry.node as Node3D).global_position.distance_to(_head().origin), 0.01)})
 
 ## The turn that stands a model on the face it was set upright on: local axis `up[0]`, sign `up[1]`.
 static func upright_basis(up: Variant) -> Basis:
@@ -614,15 +722,19 @@ func command(operation: String, value: Variant) -> void:
 			source = list
 			index = maxi(0, list.find_custom(func(other: Dictionary) -> bool: return _same(other, _row_of(row))))
 			_show(_row_of(row))
-		"size":
-			scale_mode = str(value)
-			if not entry.is_empty():
-				if float(SCALES.get(scale_mode, 0.0)) > _preview_scale_limit(float(entry.longest)): scale_mode = "10x"
-				_place(entry, false)
-				if app != null:
-					var node: Node3D = entry.node
-					Log.record("model_viewer", {"stage": "size", "preset": scale_mode, "kind": entry.kind,
-						"shown_m": snappedf(props.size_of(entry), 0.001), "distance_m": snappedf(node.global_position.distance_to(_head().origin), 0.01)})
+		"scale", "scale_preview":
+			if entry.is_empty() or not value is Dictionary or value.get("source_uri") != current: return
+			# The slider's own reset comes without a drag.
+			var pressed := _slide.is_empty()
+			_resize(entry, Bar.scale_at(float(value.value)))
+			if operation == "scale_preview": return
+			if pressed and _from_camera(entry) and not entry.has("zoom_anchor"): _place(entry, false)
+			_slide.clear()
+			_log_size(entry)
+		"hand":
+			if entry.is_empty(): return
+			_hold_near(entry, bool(value))
+			_log_size(entry)
 		"reset":
 			if not entry.is_empty():
 				if scale_mode.is_empty(): scale_mode = _default_size(entry)
@@ -768,6 +880,8 @@ func close() -> void:
 	_spins.clear()
 	current = ""
 	scale_mode = ""
+	_slide.clear()
+	_before_hand.clear()
 	turntable = false
 	locked = false
 	_floor_seen = null
@@ -829,7 +943,7 @@ func _take_both(hand: String, entry: Dictionary) -> bool:
 	if entry.is_empty() or not first.get("bare", false) or first.has("spent"): return false
 	var node: Node3D = entry.node
 	var pivot := node.global_position
-	var base := pivot.y - _half_extents(node.global_basis, entry.extent).y
+	var base := _base(entry)
 	if entry.has("zoom_anchor"): pivot = node.to_global(entry.zoom_anchor)
 	elif absf(base - floor_y()) < 0.02: pivot.y = base
 	if not props.take_both(entry, pivot): return false
@@ -960,14 +1074,15 @@ func _process(delta: float) -> void:
 	_update_edit_drag(node)
 	if turntable and not joints.editing and not props.holding() and _spins.is_empty():
 		node.global_basis = Basis(Vector3.UP, TURNTABLE_RATE * TAU * delta) * node.global_basis
-	# A hand that resized it leaves no size mode chosen; the ratio says what it is now.
+	# Two hands that resized it leave no size mode chosen; the ratio says what it is now.
 	var scale_now := node.global_basis.get_scale().x
-	if not scale_mode.is_empty() and not is_equal_approx(scale_now, scale_for(scale_mode, float(entry.longest))): scale_mode = ""
+	if not scale_mode.is_empty() and not is_equal_approx(scale_now, scale_for(scale_mode, float(entry.longest))):
+		scale_mode = ""
+		_before_hand.clear()
 	# The floor moved (a recenter, the room shown or hidden): a model standing on it goes with it.
 	var level := floor_y()
 	if _floor_seen != null and absf(level - float(_floor_seen)) > 0.001 and not props.holding() and not entry.has("zoom_anchor"):
-		var base := node.global_position.y - _half_extents(node.global_basis, entry.extent).y
-		if absf(base - float(_floor_seen)) < 0.02: node.global_position.y += level - float(_floor_seen)
+		if absf(_base(entry) - float(_floor_seen)) < 0.02: node.global_position.y += level - float(_floor_seen)
 	_floor_seen = level
 	var shown_floor: bool = app != null and app.has_method("model_viewer_floor_shown") and app.model_viewer_floor_shown()
 	var eye := _head().origin
@@ -983,8 +1098,10 @@ func _process(delta: float) -> void:
 				"resident": entry.resident, "source": entry.splats, "scale": snappedf(scale_now, .001)})
 	if bar.visible:
 		if _bar_signature() != _signature: _refresh()
-		elif entry.has("gaussian"):
-			bar.update_gaussian_measurements(scale_now, _drawn_count(entry), _viewer_fps(), entry.gaussian.point_limit())
+		else:
+			bar.update_scale(scale_now)
+			if entry.has("gaussian"):
+				bar.update_gaussian_measurements(scale_now, _drawn_count(entry), _viewer_fps(), entry.gaussian.point_limit())
 		if _tell_lowered and bar.view == "bar":
 			_tell_lowered = false
 			bar.tell_lowered()
@@ -1009,9 +1126,8 @@ var _floor_seen: Variant = null
 
 func _bar_signature() -> String:
 	var entry := item()
-	# Continuous Gaussian zoom updates its label in place. A change of preset still redraws the buttons.
-	var scale_now: float = (entry.node as Node3D).global_basis.get_scale().x if not entry.is_empty() and not entry.has("gaussian") else 1.0
-	return "%s|%s|%.3f|%s|%s|%s|%s|%s|%s" % [current, scale_mode, snappedf(scale_now, 0.001), status, progress,
+	# A change of scale updates the slider and the measurements in place. Only the hand button is redrawn.
+	return "%s|%s|%s|%s|%s|%s|%s|%s|%s" % [current, scale_mode == "hand", entry.is_empty(), status, progress,
 		library.items.get(current, {}).get("kept", false), animation.playing(), animation.random, animation.clip]
 
 func _refresh() -> void:
@@ -1097,8 +1213,9 @@ func snapshot(include_shelf: bool = true) -> Dictionary:
 	state["can_export_photo"] = _can_export_photo()
 	state["photo_saved"] = _photo_saved
 	state["photo_saving"] = _photo_save != null
-	var limit := _preview_scale_limit(float(entry.longest)) if node else INF
-	state["limited_sizes"] = SCALES.keys().filter(func(mode): return float(SCALES[mode]) > limit)
+	if node:
+		state["scale_range"] = scale_range(float(entry.longest))
+		state["scale_reset"] = _reset_scale(entry)
 	state["splats"] = int(entry.get("splats", 0))
 	state["drawn"] = _drawn_count(entry)
 	state["animation"] = animation.snapshot()

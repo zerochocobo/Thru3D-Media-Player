@@ -2,6 +2,7 @@ extends "res://tests/test_second_ui.gd"
 ## Every panel of both layouts in every palette, at rest and under the ray: no word or icon may vanish into
 ## its surface once the headset paints translucent plates solid. Arguments: palettes to walk, all without.
 const Contrast := preload("res://tests/menu_contrast.gd")
+const NameHost := preload("res://tests/capture_name_host.gd")
 const CUSTOM := {"dark": {"background": "310d0d", "accent": "d9b4d7", "text": "auto"}, "light": {"background": "e8dcd0", "accent": "9a4f7c", "text": "auto"}}
 var seen := {}
 var walked := 0
@@ -101,7 +102,7 @@ func _photo(layout: String) -> void:
 func _settings(layout: String) -> void:
 	var values := {"version": "0.20.7", "bar_transparency": 14.0, "alpha_profile": "320x320", "alpha_profile_default": "320x320", "refresh_rates": [72.0, 90.0, 120.0], "scene_body_height": 170.0,
 		"voice_manager": {"narration_clone_supported": true}, "subtitle_defaults": {"listening_model_available": true, "listening_target": "zh-Hans"}, "display_quality": -1, "diagnostic_log": {"lines": ["W sample"]},
-		"qiyu": true, "qiyu_sharp_supported": true, "yvr_vr_layer_supported": true, "layer_route_supported": true, "file_editing": true}
+		"qiyu": true, "qiyu_sharp_supported": true, "yvr_vr_layer_supported": true, "layer_route_supported": true, "file_editing": true, "capture_name": {}}
 	var menu := Library.new()
 	menu.experience._catalog.clear()
 	root.add_child(menu)
@@ -109,6 +110,7 @@ func _settings(layout: String) -> void:
 	menu.settings_provider = func(): return values
 	var platform := PickerPlatform.new()
 	menu.attach_platform(platform)
+	var video: Node = load("res://scripts/mpv_video_display.gd").new(); video.platform = NameHost.new(); menu.name_page.captures = video.captures
 	menu.visible = true; menu.set_process(false)
 	menu._activate(Library.NAV_BASE + Library.Section.SETTINGS)
 	for tab in [Library.GENERAL_TAB, Library.DISPLAY_TAB, Library.VIDEO_TAB, Library.NETWORK_TAB, Library.ABOUT_TAB, Library.CONTROLS_TAB]:
@@ -121,7 +123,13 @@ func _settings(layout: String) -> void:
 			if at < 0: continue
 			menu._choose(menu.rows[at]); menu.refresh()
 			_scrolled(menu, "settings %d %s" % [tab, title])
-	menu.free()
+	# Naming saved files: some parts chosen, then none, then one's own words.
+	menu._activate(Library.TAB_BASE + Library.VIDEO_TAB); menu.open_settings_page("names")
+	var names: RefCounted = menu.name_page
+	names.choose(names.KEY, 1); _note(menu, "names")
+	names.parts = []; _note(menu, "names, none")
+	names.choose(names.KEY, "edit"); _note(menu, "names, words")
+	menu.free(); video.free()
 
 func _scrolled(menu: Node3D, name: String) -> void:
 	var step := 0

@@ -102,6 +102,30 @@ internal class MediaServerConnectTrace(val serial: Int, private val provider: St
             val text = hideSecrets(raw.map { if (it.isISOControl() || it.isWhitespace()) ' ' else it }.joinToString(""), secrets)
             return text.replace(addressLike, "<address>").replace(Regex(" {2,}"), " ").trim().take(200)
         }
+        private val sayingKeys = listOf("message", "Message", "msg", "error", "Error", "detail", "title")
+        private val codeKeys = listOf("code", "Code", "errno", "errorCode", "ErrorCode", "status")
+        /** A path, a file name, something quoted or a long number: the sentence may name what the viewer opened. */
+        private val telling = Regex("""[/\\"'“”‘’「」『』《》<>]|\.[A-Za-z][A-Za-z0-9]{1,4}(?![A-Za-z0-9])|\d{5,}""")
+        /** [MediaServerFailure.serverDetail] of a film the server would not open (its content type and the start of its
+         * answer) as it may be logged: the type, the server's code, and its words where they name nothing. */
+        fun filmRefusal(raw: String): Map<String, String> {
+            val type = raw.substringBefore(' ').lowercase().takeIf { it.matches(Regex("[a-z]+/[a-z0-9.+-]{1,40}")) }.orEmpty()
+            val body = if (type.isEmpty()) raw else raw.substringAfter(' ', "")
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            val code = json?.let { answer -> codeKeys.firstNotNullOfOrNull { key -> answer.opt(key)?.toString()?.takeIf { it.matches(Regex("-?[A-Za-z0-9_]{1,40}")) } } }
+            val said = when {
+                json != null -> sayingKeys.firstNotNullOfOrNull { key -> (json.opt(key) as? String)?.takeIf { it.isNotBlank() } }.orEmpty()
+                type == "text/plain" -> body
+                else -> ""
+            }.trim()
+            val words = when {
+                body.isBlank() -> "empty"
+                said.isEmpty() -> "unreadable"
+                said.length > 160 || telling.containsMatchIn(said) -> "withheld"
+                else -> serverDetail(said, emptyList())
+            }
+            return mapOf("answer_type" to type.ifEmpty { "none" }, "answer_code" to (code ?: "none"), "answer_words" to words)
+        }
         /** The typed user name and password replaced, longest first, so a password that contains the user name goes whole. */
         fun hideSecrets(raw: String, secrets: List<String>): String {
             var text = raw

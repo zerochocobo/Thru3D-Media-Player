@@ -6,7 +6,7 @@ import layered
 
 def apply(src, patch):
     layered.apply(src)
-    for name in ("pcvr_io.h", "pcvr_io.cpp", "pcvr_browser.cpp", "pcvr_voice.h", "pcvr_recycle.h", "pcvr_tree.h", "pcvr_live.h", "pcvr_music.h", "pcvr_ears.h", "pcvr_feed.h", "pcvr_web.inc"):
+    for name in ("pcvr_io.h", "pcvr_io.cpp", "pcvr_browser.cpp", "pcvr_voice.h", "pcvr_identity.h", "pcvr_recycle.h", "pcvr_tree.h", "pcvr_live.h", "pcvr_music.h", "pcvr_ears.h", "pcvr_feed.h", "pcvr_web.inc"):
         shutil.copyfile(Path(__file__).with_name(name), src / name)
     patch(src, "register_types.cpp", [
         ('#include "register_types.h"', '#include "register_types.h"\n#include "pcvr_io.h"\n#include "pcvr_live.h"\n#include "pcvr_music.h"\n#include "pcvr_ears.h"\n#include "pcvr_feed.h"'),

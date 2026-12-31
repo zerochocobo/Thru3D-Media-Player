@@ -28,8 +28,6 @@ string(REPLACE "pthread_clockjoin_np(thread->thread, retval, CLOCK_MONOTONIC, &t
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/android_thread.c" "${thread_source}")
 set_source_files_properties("${DEPS}/core/lib/src/thread.c" PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources(ps5_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/android_thread.c")
-# The core always tells the console that this side holds a controller. The headset holds
-# one only while it forwards input, so remote_play.inc decides what is announced.
 file(READ "${DEPS}/core/lib/src/streamconnection.c" stream_source)
 function(ps5_edit before after)
     string(FIND "${stream_source}" "${before}" found)
@@ -39,16 +37,21 @@ function(ps5_edit before after)
     string(REPLACE "${before}" "${after}" stream_source "${stream_source}")
     set(stream_source "${stream_source}" PARENT_SCOPE)
 endfunction()
-ps5_edit("static ChiakiErrorCode stream_connection_send_controller_connection(ChiakiStreamConnection *stream_connection)"
-    "ChiakiErrorCode thru3d_send_controller_connection(ChiakiStreamConnection *stream_connection, bool connected)")
-ps5_edit("err = stream_connection_send_controller_connection(stream_connection)"
-    "err = thru3d_announce_controller(stream_connection)")
-ps5_edit("controller_connection_payload.connected = true" "controller_connection_payload.connected = connected")
+# The core tells the console during the handshake that this side holds a controller. Leave that as it
+# is, whoever plays. After a controller joins later, the console sends sound and vibration together at
+# the pace of one of them, and throws away what piles up: the game stutters as soon as it vibrates.
 # Sound frames go through ps5_audio.h, which puts the copies in a packet to use.
 ps5_edit("chiaki_audio_receiver_av_packet(stream_connection->audio_receiver, packet)"
     "thru3d_sound_packet(stream_connection, packet)")
+ps5_edit("chiaki_audio_receiver_av_packet(stream_connection->haptics_receiver, packet)"
+    "thru3d_vibration_packet(packet)")
+# Type 9 is the console's note about the pad. This version of the core takes it in and drops it, and with
+# it the game's wish to recentre the motion sensors.
+ps5_edit("case CHIAKI_TAKION_MESSAGE_DATA_TYPE_TRIGGER_EFFECTS:"
+    "case CHIAKI_TAKION_MESSAGE_DATA_TYPE_9: thru3d_pad_info(buf, buf_size); break;
+		case CHIAKI_TAKION_MESSAGE_DATA_TYPE_TRIGGER_EFFECTS:")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/headset_streamconnection.c"
-    "#include <chiaki/streamconnection.h>\nChiakiErrorCode thru3d_announce_controller(ChiakiStreamConnection *stream_connection);\nvoid thru3d_sound_packet(ChiakiStreamConnection *stream_connection, ChiakiTakionAVPacket *packet);\n${stream_source}")
+    "#include <chiaki/streamconnection.h>\nvoid thru3d_sound_packet(ChiakiStreamConnection *stream_connection, ChiakiTakionAVPacket *packet);\nvoid thru3d_vibration_packet(ChiakiTakionAVPacket *packet);\nvoid thru3d_pad_info(const uint8_t *note, size_t size);\n${stream_source}")
 set_source_files_properties("${DEPS}/core/lib/src/streamconnection.c" PROPERTIES HEADER_FILE_ONLY TRUE)
 target_sources(ps5_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/headset_streamconnection.c")
 target_include_directories(ps5_core PRIVATE "${DEPS}/core/lib/src")

@@ -140,6 +140,31 @@ func house() -> void:
 	got = await small("file://"+pictures.uri_encode().replace("%2F","/"),"folder")
 	check(got[0].state=="ready" and got[1] and Sources.MediaUri.decode_path(str(got[0].uri).trim_prefix("file://"))==pictures.path_join("Poster.png"),"The picture of a folder of this PC")
 	await wait_result(net.media_dlna_remove(id))
+	# A film of a server that is on this network no more: named, after the one search for it, which is left out here.
+	var told := []
+	net._serial += 1
+	net._pending[net._serial] = {"begin_ms":Time.get_ticks_msec(),"op":"stream","args":{"uri":"dlna://gone/film"},"callback":func(stream): told.append(stream),"owner":"gone"}
+	net._seeking = [[net._serial,"stream","gone",{},Callable()]]
+	net._dlna_sought()
+	await process_frame
+	var Failure := preload("res://pcvr/open_failure.gd")
+	var reason: String = Failure.report(net.open_facts,"dlna").reason
+	check(told==[null] and reason=="dlna_server_missing" and preload("res://scripts/i18n.gd").texts("zh").get(Failure.message({"reason":reason}),"").contains("这台电脑"),"A missing DLNA server: %s"%[net.open_facts])
+
+## What the log says about progress that does not arrive (MediaServerPlayback.kt).
+func refused(id: String) -> void:
+	net._report_outcomes.erase(id)
+	var lines: Array[int] = []
+	var tell := func(answer: Dictionary) -> void:
+		net._note_report(id,"progress",answer)
+		lines.append(net._report_outcomes[id].lines)
+	for i in 3: tell.call({})
+	check(lines==[1,1,1],"Once while it works")
+	for i in 12: tell.call({"state":"error","http_status":500})
+	check(net._report_outcomes[id]=={"last":"http_500","failed":12,"lines":3},"When it starts to fail and at the tenth: %s"%[net._report_outcomes[id]])
+	tell.call({"state":"error","http_status":0})
+	tell.call({})
+	check(net._report_outcomes[id]=={"last":"ok","failed":0,"lines":5},"When the reason changes and when it ends: %s"%[net._report_outcomes[id]])
 
 func search(cloud: String,folder: Dictionary) -> void:
 	var path := "/"+cloud+"/sub"
@@ -276,6 +301,20 @@ func check_cast() -> void:
 	player.cast_token = 0
 
 ## A film of a season is followed by the next number, however the server lists them.
+## The performers starred on the server: read, starred, listed, and the star taken off again.
+func performers(body: Dictionary,capabilities: Dictionary,kept: bool) -> void:
+	check(capabilities.get("favorite_people",false)==kept,"Who keeps stars on performers")
+	var listed := body.merged({"action":"browse","mode":"people","favorites":true,"q":"","library_id":""},true)
+	if not kept: return
+	for starred in [true,false]:
+		var one := {"scene_id":"actor","action":"person"}
+		var before := await wait_result(net.media_server_request(JSON.stringify(body.merged(one,true))))
+		check(before.get("person",{}).get("name")=="Performer" and before.person.favorite!=starred,"A performer's own star")
+		var star := await wait_result(net.media_server_request(JSON.stringify(body.merged(one.merged({"action":"favorite","favorite":starred},true),true))))
+		check(star.get("favorite")==starred,"A star on a performer")
+		var found := await wait_result(net.media_server_request(JSON.stringify(listed)))
+		check(found.get("entries",[]).map(func(row): return [row.id,row.kind,row.has_cover])==([["actor","person",true]] if starred else []),"The starred performers")
+
 func season(id: String) -> void:
 	var rows := []
 	var next := 0
@@ -381,6 +420,7 @@ func run() -> void:
 			check(star.get("favorite")==enabled,"Server favorite")
 		var stars := await wait_result(net.media_server_request(JSON.stringify(body.merged({"action":"browse","favorites":true},true))))
 		check(stars.get("entries",[]).size()==1 and stars.entries[0].container,"Series favorites across libraries")
+		await performers(body,home.capabilities,provider!="fnos")
 		await play(uri)
 		var deadline := Time.get_ticks_msec()+3000
 		while net._sending and Time.get_ticks_msec()<deadline: await process_frame
@@ -402,6 +442,7 @@ func run() -> void:
 		check(listing.get("entries",[]).size() == 1 and listing.entries[0].container,"Depth and origin")
 		var folder := await wait_result(net.media_cloud_browse("/" + cloud + "/sub",false))
 		await search(cloud,folder)
+		refused(cloud)
 		if not folder.get("entries",[]).is_empty():
 			var uri: String = folder.entries[0].uri
 			check(uri.ends_with("clip%20%2B%20%2520.mp4"),"WebDAV name encoding")

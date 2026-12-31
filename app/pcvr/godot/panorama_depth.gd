@@ -72,7 +72,7 @@ static func shader() -> Shader:
 	if _shader: return _shader
 	var code: String = load("res://shaders/photo.gdshader").code
 	for swap: Array in [["float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {",LOOKUP+"\nfloat slideshow_amount(vec2 frame_uv, vec2 photo_uv) {",1],
-			["	bool outside = any(lessThan(shown","	vec2 ray = shown;\n	if (pano_depth) { shown.x = pano_source(shown, eye_index == 0 ? 1.0 : -1.0); if (video_geometry == 3) { shown.x = fract(shown.x); } }\n	bool outside = any(lessThan(shown",1],
+			["	bool outside = any(lessThan(shown","	vec2 ray = shown;\n	if (pano_depth) { shown.x = pano_source(shown, mirror_view() == 0 ? 1.0 : -1.0); if (video_geometry == 3) { shown.x = fract(shown.x); } }\n	bool outside = any(lessThan(shown",1],
 			["vec4 color = photo_color(shown);","vec4 color = view_color(shown, ray);",1],
 			["fwidth(shown)","fwidth(pano_depth ? ray : shown)",1],
 			["			photo_color(shown + vec2(0.0, step_uv.y)).rgb","			view_color(shown + vec2(0.0, step_uv.y), ray).rgb",1],

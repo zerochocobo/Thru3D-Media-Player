@@ -232,4 +232,53 @@ class SmbRecoveryTest {
             assertTrue(pool.created.isEmpty())
         } finally { Thread.interrupted() }
     }
+
+    /** 0xC00000D0, "as many connections as the computer can accept". */
+    private fun full() = SmbException(0xC00000D0.toInt(), false)
+    private class Room {
+        val created = mutableListOf<Any>(); val broken = mutableListOf<Any>(); val given = mutableListOf<Any>()
+        var others = 0
+        val connection = SmbConnection({ Any().also { created.add(it) } }, { broken.add(it) }, spare = { others++ }, release = { given.add(it) }, roomMs = 1)
+    }
+
+    @Test fun aFullServerIsAskedOnceMoreAfterGivingConnectionsBack() {
+        val room = Room(); var asked = 0
+        assertEquals("size", room.connection.read { if (++asked == 1) throw java.io.IOException("Failed", full()) else "size" })
+        assertEquals(2, room.created.size); assertEquals(1, room.others)
+        assertEquals("Given back, not doubted", 1, room.given.size); assertEquals(0, room.broken.size)
+        asked = 0
+        assertThrows(SmbException::class.java) { room.connection.read { asked++; throw full() } }
+        assertEquals("Asked once more, not for ever", 2, asked)
+    }
+
+    @Test fun aFilmBeingReadKeepsItsConnectionWhenTheServerIsFull() {
+        val room = Room(); var asked = 0
+        SmbRecoveringReader(room.connection) { reader({ _, _, n -> n }) }.use { film ->
+            assertEquals(1, film.read(0, ByteArray(1), 1))
+            room.connection.read { if (++asked == 1) throw full() }
+            assertEquals(0, room.given.size); assertEquals(1, room.created.size)
+            assertEquals(1, film.read(1, ByteArray(1), 1))
+        }
+        assertFalse(room.connection.busy)
+        room.connection.giveBack()
+        assertEquals(1, room.given.size)
+    }
+
+    @Test fun aFilmsOwnReopeningAlsoMakesRoom() {
+        val room = Room(); var opens = 0
+        SmbRecoveringReader(room.connection) { if (++opens == 1) throw full(); reader({ _, _, n -> n }) }.use {
+            assertEquals(1, it.read(0, ByteArray(1), 1))
+        }
+        assertEquals(1, room.others); assertEquals(1, room.given.size); assertFalse(room.connection.busy)
+    }
+
+    /** Previews have no time to wait, and are the first to be given up. */
+    @Test fun aPreviewRefusedByAFullServerIsNotRepeated() {
+        val pool = Pool(); var asked = 0
+        assertThrows(SmbException::class.java) { pool.connection.read { asked++; throw full() } }
+        assertEquals(1, asked); assertEquals(0, pool.disposed.size)
+        val report = PlaybackFailure.from(java.io.IOException("Failed", full()), "resolving")
+        assertEquals("smb_full", report.reason); assertEquals("SMB 0xC00000D0", report.sourceCode)
+        assertFalse(SmbRecovery.full(SmbException(0xC0000034.toInt(), false)))
+    }
 }

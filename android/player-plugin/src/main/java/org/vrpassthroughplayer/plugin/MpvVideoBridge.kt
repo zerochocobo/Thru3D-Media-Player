@@ -1435,10 +1435,11 @@ internal class MpvVideoBridge(
     fun comicTranslations(epoch: Long,mode: String,json: String)=comicController()?.translations(epoch,mode,json) ?: false
     fun comicPrepare(epoch: Long,page: Int,block: Int)=comicReader?.prepare(epoch,page,block) ?: false
     fun comicPreview(voice: String,language: String,volume: Double)=comicController()?.preview(voice,language,volume) ?: false
-    @Synchronized fun comicBegin(epoch: Long,ocr: Boolean=true): Boolean {
+    @Synchronized fun comicBegin(epoch: Long,ocr: Boolean=true,sections: Boolean=false): Boolean {
         if(stopped||!foreground||!NarrationPolicy.FEATURE_ENABLED||!NarrationNative.supported())return false
-        return comicController()?.begin(epoch,ocr) ?: false
+        return comicController()?.begin(epoch,ocr,sections) ?: false
     }
+    fun comicForget(epoch: Long,page: Int)=comicReader?.forget(epoch,page) ?: false
     fun comicQueue(epoch: Long,page: Int,block: Int)=comicReader?.queue(epoch,page,block) ?: false
     fun comicText(epoch: Long,page: Int,key: String,json: String,ahead: Boolean)=comicReader?.text(epoch,page,key,json,ahead) ?: false
     fun comicPage(epoch: Long,page: Int,width: Int,height: Int,rgb: ByteArray)=comicReader?.page(epoch,page,width,height,rgb) ?: false

@@ -21,3 +21,5 @@ native/mpv/patches/0017-ffmpeg-mov-display-order.patch whitespace=-blank-at-eol
 native/mpv/patches/0018-mpv-room-sound.patch whitespace=-blank-at-eol
 tools/environment/openlist-first-parts.patch whitespace=-blank-at-eol,-space-before-tab
 third_party/player-licenses/ps5-stream.txt whitespace=-blank-at-eol
+native/mpv/patches/0019-ffmpeg-system-atmos.patch whitespace=-blank-at-eol,-space-before-tab
+native/mpv/patches/0020-mpv-system-atmos.patch whitespace=-blank-at-eol,-space-before-tab

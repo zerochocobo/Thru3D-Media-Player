@@ -4,6 +4,9 @@ extends SceneTree
 class Harness extends "res://pcvr/main.gd":
 	func _is_desktop_preview() -> bool: return true
 	func _input_focused() -> bool: return true
+	func _gripless(hand: String) -> bool: return false if held else super._gripless(hand)
+	func _controller_allowed(hand: String) -> bool: return true if held else super._controller_allowed(hand)
+	var held := false
 
 var checks := 0
 var failed := false
@@ -45,6 +48,24 @@ func effects(remote: Node,screen: Node3D,picture: Dictionary) -> void:
 	screen.set_sbs(screen.SBS.FULL,false)
 	check(not screen.set_mode(1),"A 3D desktop is not made 3D again")
 	screen.set_sbs(screen.SBS.OFF,false)
+
+## The depth model chosen on the desktop's own 3D page: the running 3D goes on with it, in a worker of its own.
+func models(app: Node,remote: Node,desktop: Node,screen: Node3D) -> void:
+	var key: String = desktop.DepthModel.KEY
+	check(desktop._model_setting(key)==desktop.DepthModel.OWN,"Thru3D without a choice")
+	desktop._mode(1)
+	for name in [desktop.DepthModel.OWN,desktop.DepthModel.ZIP,desktop.DepthModel.OWN]:
+		if desktop._model_setting(key)!=name: desktop._setting(key,name)
+		check(screen.layout==1 and screen.depth!=null and app.settings.get_value("video",key,desktop.DepthModel.OWN)==name,"Still 3D with "+name)
+		if not screen.depth: return
+		var node: Node3D = screen.depth.node
+		var end := Time.get_ticks_msec()+17000
+		while not node.complete(true) and Time.get_ticks_msec()<end:
+			remote.frame_number += 1
+			check(screen.present()=="","No failure with "+name)
+			await process_frame
+		check(node.complete(true) and node._jobs.depth.worker._depth_model==name,"Depth made by "+name)
+	desktop._mode(0)
 
 ## Picture quality mode from the desktop's own panel: the screen draws the processed picture, a setting at a time.
 func quality(app: Node,remote: Node,desktop: Node,screen: Node3D) -> void:
@@ -121,6 +142,99 @@ func quality(app: Node,remote: Node,desktop: Node,screen: Node3D) -> void:
 	remote.frame_number += 1
 	screen.present()
 
+## The VR controllers as an Xbox gamepad, from the panel's own buttons to what waits for the service.
+func controllers(app: Node,remote: Node,desktop: Node,screen: Node3D) -> void:
+	remote._status = {"state":"playing","epoch":remote._epoch}
+	desktop.epoch = remote._epoch
+	desktop.begin(remote,false)
+	check(desktop.players_offered,"The panel offers who plays")
+	remote._status = {"state":"playing","epoch":remote._epoch}
+	remote._events = []
+	desktop.epoch = remote._epoch
+	desktop.active = true
+	desktop._pad = desktop.Pad.ABSENT
+	desktop._controls()
+	var tile := func(id: int) -> bool: return desktop._buttons.any(func(b): return b.target==id and b.enabled)
+	check(range(3).all(func(i): return tile.call(desktop.PLAYER_BUTTON+i)),"Mouse, VR controllers, gamepad")
+	desktop._warn = "" # of an earlier case, which would keep the hint's place
+	desktop._activate(desktop.PLAYER_BUTTON+desktop.Player.PAD)
+	var hints: Array = ["Connect a gamepad to this headset by Bluetooth or USB","PS5 controller: hold Create + PS until its light flashes"].map(desktop.I18n.t)
+	var shown := desktop.find_children("*","Label3D",true,false).filter(func(l): return not l.is_queued_for_deletion()).map(func(l): return l.text)
+	check(hints.all(func(t): return t.contains("电脑" if desktop.I18n.language=="zh" else "PC") and t in shown),"A gamepad goes into the computer here: %s, %s"%[hints,shown])
+	remote._events = []
+	desktop._activate(desktop.PLAYER_BUTTON+desktop.Player.VR)
+	check(remote._events==[[7,0,0,""],[14,1,0,""]] and desktop.ps_vr_remote,"Plugged in: %s"%[remote._events])
+	if desktop.state=="settings": desktop._activate(desktop.CLOSE)
+	if desktop.state!="live": desktop._live()
+	# Two controllers, let go first: what is held while the game starts is not sent.
+	var trackers := []
+	for i in 2:
+		var tracker := XRServer.get_tracker(["left_hand","right_hand"][i]) as XRControllerTracker
+		if not tracker:
+			tracker = XRControllerTracker.new()
+			tracker.name = ["left_hand","right_hand"][i]
+			XRServer.add_tracker(tracker)
+		var device: XRController3D = [app.left_controller,app.right_controller][i]
+		tracker.set_pose(device.pose,Transform3D(Basis.IDENTITY,Vector3(0,0,-.1)),Vector3.ZERO,Vector3.ZERO,XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		for key in ["ax_button","by_button","grip_click","primary_click"]: tracker.set_input(key,false)
+		tracker.set_input("trigger",0.0)
+		tracker.set_input("primary",Vector2.ZERO)
+		trackers.append(tracker)
+	app.held = true
+	var pads := desktop.ps_triggers as RefCounted
+	var play := func() -> void: pads.update(app,remote,remote._epoch,Time.get_ticks_msec(),1.0)
+	remote._events = []
+	play.call()
+	check(remote._events.is_empty(),"Nothing held, nothing sent")
+	trackers[1].set_input("ax_button",true)
+	play.call()
+	check(remote._events==[[15,0x1000,0,0,0,0,0,0]],"A: %s"%[remote._events])
+	# A stick on the move waits as one sample. Keys keep their order.
+	for i in 20:
+		trackers[0].set_input("primary",Vector2(0,.3+i*.03))
+		play.call()
+	check(remote._events.size()==1 and remote._events[0][1]==0x1000 and remote._events[0][3]>25000,"One sample waits: %s"%[remote._events])
+	trackers[1].set_input("ax_button",false)
+	play.call()
+	trackers[1].set_input("ax_button",true)
+	play.call()
+	check(remote._events.map(func(e): return e[1])==[0x1000,0,0x1000],"Let go and pressed again between two packets")
+	trackers[1].set_input("trigger",1.0)
+	play.call()
+	check(remote._events.back()[7]==255 and remote._events.back()[6]==0,"RT")
+	trackers[1].set_input("trigger",0.0)
+	play.call()
+	check(remote._events[-2][7]==255 and remote._events.back()[7]==0,"A short pull is kept")
+	remote.pc_input(remote._epoch,13,4,0,"")
+	check(remote._events.back()==[13,4,0,""],"Start, from the row under the picture")
+	# A minute of a busy hand while the service answers nothing: the queue stays short and the stream goes on.
+	remote._events = []
+	for i in 4000:
+		trackers[0].set_input("primary",Vector2(sin(i*.1),cos(i*.1)))
+		trackers[0].set_input("trigger",.1+.3*absf(sin(i*.05)))
+		play.call()
+	check(remote._events.size()<=2 and remote._status.state=="playing","Queue %d"%remote._events.size())
+	# Vibration: the strongest since the last look, then what lasts, then nothing.
+	remote._shaken = remote._stronger(0x8000,0x0040)
+	remote._motors = 0x2000
+	check(remote.ps5_rumble(remote._epoch-1)==0,"Not for an old stream")
+	check(remote.ps5_rumble(remote._epoch)==0x8040 and remote.ps5_rumble(remote._epoch)==0x2000,"The peak once, then what lasts")
+	remote._motors = 0
+	check(remote.ps5_rumble(remote._epoch)==0,"Over")
+	remote._events = []
+	pads.reset(remote,remote._epoch)
+	check(remote._events.back()==[15,0,0,0,0,0,0,0],"All let go: %s"%[remote._events])
+	remote._events = []
+	desktop._choose_player(desktop.Player.NONE)
+	check([14,0,0,""] in remote._events and not desktop.ps_vr_remote,"Back to the mouse")
+	remote.ps5_xr(remote._epoch-1,1,0,0,0,0)
+	remote._status.state = "idle"
+	var waiting: int = remote._events.size()
+	remote.ps5_xr(remote._epoch,1,0,0,0,0)
+	check(remote._events.size()==waiting,"Nothing without a stream")
+	app.held = false
+	remote._events = []
+
 func run() -> void:
 	var app := Harness.new()
 	app.settings_path = "user://pcvr-remote-test.cfg"
@@ -184,7 +298,9 @@ func run() -> void:
 		check(screen.material_override.get_shader_parameter("crop")==Vector4(.25,0,.5,1),"Picture crop")
 		check(screen.hit([Vector3.ZERO,Vector3.FORWARD]).is_equal_approx(Vector2(.5,.5)),"Center ray hits cropped screen")
 		await effects(remote,screen,result)
+		await models(app,remote,desktop,screen)
 		await quality(app,remote,desktop,screen)
+		if test[0]==2: controllers(app,remote,desktop,screen)
 		await process_frame
 		remote._status.state = "playing"
 		remote.pc_input(old,1,1,1,"")

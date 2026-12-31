@@ -197,12 +197,15 @@ vec4 ring(vec2 uv) {
 }
 
 vec4 guide(vec2 uv) {
-	float y = (uv.y - 0.5) * 2.0;
-	float aa = fwidth(y) * 1.5;
-	float dash = step(0.4, fract(uv.x * 160.0 - TIME * 0.6));
+	float aa = fwidth(uv.y) * 1.2;
 	vec4 c = vec4(0.0);
-	add(c, mix(secondary.rgb, accent.rgb, active), line(y, 0.22, aa) * mix(dash * 0.35, 1.0, active));
-	add(c, accent.rgb, glow(y, 0.6) * active * 0.35);
+	add(c, glass.rgb, 0.5);
+	add(c, accent.rgb, mix(0.1, 0.4, active));
+	// The edge the finger crosses to enter the lane, and arrows pointing across it (hover).
+	add(c, accent.rgb, line(uv.y - 0.04, 0.035, aa) * mix(0.55, 1.0, active));
+	float x = abs(fract(uv.x * 9.0) - 0.5);
+	float arrow = line(uv.y - (0.72 - x * 1.7), 0.05, aa) * step(x, 0.17);
+	add(c, vec3(1.0), arrow * hover * (0.65 + 0.3 * sin(TIME * 4.0)));
 	c.a *= reveal;
 	return c;
 }

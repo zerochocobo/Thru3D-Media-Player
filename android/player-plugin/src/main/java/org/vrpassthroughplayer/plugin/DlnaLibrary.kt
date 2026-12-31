@@ -80,8 +80,11 @@ internal class DlnaLibrary(
         found.remove(id)
     }
 
+    /** Neither saved nor answering on this network. */
+    class ServerMissing : IllegalStateException("DLNA server unavailable")
+
     fun browse(id: String, objectId: String): JSONArray {
-        val selected = synchronized(this) { saved[id]?.let(::server) ?: found[id] } ?: error("DLNA server unavailable")
+        val selected = synchronized(this) { saved[id]?.let(::server) ?: found[id] } ?: throw ServerMissing()
         val diagnostics = if (PlaybackPrivacy.diagnostics) DlnaClient.BrowseDiagnostics() else null
         val entries = try {
             DlnaClient.browse(selected, objectId, diagnostics = diagnostics)
@@ -142,7 +145,7 @@ internal class DlnaLibrary(
         if (selected == null) { refresh(); selected = synchronized(this) { saved[id]?.let(::server) ?: found[id] } }
         val endpoint = selected ?: run {
             if (PlaybackPrivacy.diagnostics) DlnaClient.log("playback_lookup outcome=server_unavailable metadata=not_queried parent=not_queried")
-            error("DLNA server unavailable")
+            throw ServerMissing()
         }
         val objectId = java.net.URLDecoder.decode(identity.rawPath.removePrefix("/"), "UTF-8")
         val listed = synchronized(this) { listedFiles[id to objectId] }

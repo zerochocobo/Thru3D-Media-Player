@@ -62,20 +62,9 @@ private class Session {
             }
             JSONObject().put("text", result.bytes.toString(Charsets.UTF_8)).put("charset", result.charset)
         }
-        "capture" -> {
-            val layout = CaptureFormat.clean(q.getJSONObject("mode"), true)
-            val out = JSONObject().put("mode",layout.toString())
-            if (q.optBoolean("picture")) {
-                // The shared encoder emits the same chunk for any PNG IHDR.
-                // Supply just the prefix, then splice the chunk after the real IHDR.
-                val prefix = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC")
-                val bytes = java.io.ByteArrayOutputStream()
-                CaptureFormat.png(prefix.inputStream(), bytes, layout)
-                out.put("chunk", Base64.getEncoder().encodeToString(bytes.toByteArray().copyOfRange(33, bytes.size())))
-            }
-            if (q.has("source")) out.put("base",ClipExportName.base(q.getString("source"),q.getLong("start"),q.getLong("end")))
-            out
-        }
+        "capture" -> WindowsCapture.plan(q)
+        "capture_names" -> JSONObject().put("names", CaptureName.examples(q.getString("json")))
+        "capture_saved" -> WindowsCapture.saved(q)
         "voice_list","voice_rename","voice_delete","voice_save","voice_failed","voice_track","voice_scan","voice_frames","voice_manual",
         "voice_trim","voice_captions","voice_sample","voice_lines" -> voices.dispatch(q)
         "capture_read" -> JSONObject().put("mode",CaptureFormat.read(Base64.getDecoder().decode(q.getString("prefix")).inputStream()))

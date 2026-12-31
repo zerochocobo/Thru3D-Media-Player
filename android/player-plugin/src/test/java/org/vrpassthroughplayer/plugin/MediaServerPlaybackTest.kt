@@ -256,4 +256,33 @@ class MediaServerPlaybackTest {
             assertEquals(1201000000L, sent.last().body.getLong("PositionTicks"))
         }
     }
+
+    @Test fun failedReportsAreLoggedOnceUntilTheyChangeAndSayNothingPrivate() {
+        val lines = CopyOnWriteArrayList<String>(); val now = AtomicLong(0); var allowed = true
+        var answer: () -> Unit = {}
+        MediaServerPlaybackReporter({ allowed }, now::get, { _, _, _ -> answer() }, { lines += it }).use { reporter ->
+            fun play(token: String, count: Int) { for (i in 0 until count) {
+                now.addAndGet(10000); reporter.observe(token, account("jellyfin"), context, state(now.get())); reporter.awaitIdle()
+            } }
+            play("1", 3)
+            assertEquals(listOf("media_server_report provider=jellyfin action=Playing result=ok failed=0"), lines.toList())
+            lines.clear(); answer = { throw MediaServerFailure("Server authentication required", 401) }
+            play("1", 12)
+            assertEquals(listOf(1, 10), lines.map { it.substringAfter("failed=").toInt() })
+            assertTrue(lines.all { it.startsWith("media_server_report provider=jellyfin action=Progress result=http_401 failed=") })
+            lines.clear(); answer = { throw MediaServerFailure("Server unavailable", transportError = "SocketTimeoutException") }
+            play("1", 1)
+            answer = { throw java.io.IOException("http://192.168.1.5:8096/Sessions?api_key=secret") }
+            play("1", 1)
+            answer = {}
+            play("1", 2)
+            assertEquals(listOf("timeout failed=13", "failed failed=14", "ok failed=14"), lines.map { it.substringAfter("result=") })
+            lines.clear(); allowed = false; reporter.privacyChanged(); reporter.awaitIdle()
+            play("2", 3)
+            assertEquals(listOf("media_server_report provider=jellyfin action=Playing result=history_off failed=0"), lines.toList())
+            allowed = true; lines.clear()
+            for (i in 0 until 200) { answer = if (i % 2 == 0) ({}) else ({ throw MediaServerFailure("Server unavailable", 502) }); play("3", 1) }
+            assertTrue("a server that comes and goes must not fill the log: ${lines.size}", lines.size in 10..40)
+        }
+    }
 }

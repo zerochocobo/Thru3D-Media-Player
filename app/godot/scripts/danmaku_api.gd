@@ -35,6 +35,8 @@ var revision := 0
 var attempted := false
 ## A film from a locked or hidden place. Nothing about it is sent until the viewer asks, or remembered.
 var discreet := false
+## A piece of a film: comments only when the viewer picks them.
+var excerpt := false
 var media_key := ""
 var offset := 0
 var test_status := ""
@@ -105,7 +107,9 @@ func begin(info: Dictionary, uri: String) -> void:
 	film = Names.identity(info)
 	media_key = uri.sha256_text()
 	_network = not Privacy.is_local(uri)
-	discreet = uri.begins_with("cloud://hidden115-") or (Privacy.vault != null and Privacy.vault.get("protected") == true and Privacy.vault.has_record(uri))
+	discreet = Privacy.discreet(uri)
+	# The viewer's own naming rule may leave the time out; the folder still tells.
+	excerpt = Names.excerpt(str(info.get("name", ""))) or uri.get_base_dir().ends_with("/Movies/Thru3D")
 	if not film.names.is_empty(): _series_key = ("%s/%d" % [Names.key(film.names[0]), maxi(1, film.season)]).sha256_text()
 	elif uri.get_slice("://", 0) in ["file", "smb", "cloud", "usb"]: _series_key = ("dir:" + uri.get_base_dir()).sha256_text()
 	if _may_remember(uri): offset = clampi(int(_entry("files", media_key).get("offset", 0)), -600, 600)
@@ -119,6 +123,7 @@ func reset() -> void:
 	media_key = ""
 	_series_key = ""
 	discreet = false
+	excerpt = false
 	duration = 0
 	source = {}
 	suggestion = {}

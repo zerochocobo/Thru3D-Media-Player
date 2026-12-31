@@ -203,6 +203,8 @@ func run() -> void:
 		check(not "\n" in fit.text, "Source/service visual line breaks are reflowed")
 		if fit.font_size > 1:
 			check(not Overlay.fits(Overlay.paragraph(fit.text,font,fit.font_size+1,specimen[2].x,specimen[1]),specimen[2]), "Automatic font size fills the available space")
+	var short := Overlay.fit_text("WAIT!",font,Vector2(900,60)); var line: TextParagraph = short.paragraph
+	check(is_equal_approx((900.0 - short.size.x) * 0.5 + line.width * short.draw_scale * 0.5, 450.0) and line.get_line_size(0).x < 450.0, "A short line in a wide balloon is in the middle, not beside it")
 	check(Overlay.fit_text("WAIT!",font,Vector2(600,300)).font_size > 48, "Short translations can grow beyond the previous fixed font cap")
 	client.close(); photo.free()
 	var real_photo := preload("res://scripts/photo_display.gd").new()

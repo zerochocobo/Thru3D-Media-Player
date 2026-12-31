@@ -38,7 +38,7 @@ class EmbyCompatibilityTest {
         val percent = item("fraction", JSONObject().put("PlayedPercentage", 25).put("LastPlayedDate", "invalid"))
         val sparse = item("sparse", JSONObject().put("LastPlayedDate", date))
         val zero = item("zero", JSONObject().put("PlaybackPositionTicks", 0).put("PlayedPercentage", 22))
-        runClient(answer = { uri -> when {
+        for (provider in listOf("emby", "jellyfin")) runClient(provider, { uri -> when {
             uri.path.endsWith("/Views") -> reply(listOf(row("tv", "CollectionFolder")))
             uri.path.endsWith("/Resume") -> reply(listOf(current, current, finished, percent, sparse, zero, row("s", "Series"), row("f", "Photo")))
             else -> reply(listOf(finished, row("new", "Movie")))
@@ -134,10 +134,15 @@ class EmbyCompatibilityTest {
             assertTrue(req.first().query.contains("SortBy=PremiereDate"))
             assertTrue(req.last().query.contains("SortBy=DateCreated"))
         }
-        for (provider in listOf("jellyfin", "fnos")) runClient(provider, { reply(emptyList()) }) { client, req ->
+        runClient("fnos", { reply(emptyList()) }) { client, req ->
             assertFalse(client.capabilities().getBoolean("home_resume"))
             assertThrows(MediaServerFailure::class.java) { client.homeResume() }
             assertTrue(req.isEmpty())
+        }
+        // Jellyfin asks for what can be resumed, but its shows are still listed as ordinary folders.
+        runClient("jellyfin", { reply(listOf(row("ep", "Episode"))) }) { client, req ->
+            client.browse(season())
+            assertTrue(req.single().path.endsWith("/Items"))
         }
     }
 
@@ -146,12 +151,40 @@ class EmbyCompatibilityTest {
         for (provider in listOf("jellyfin", "fnos", "emby")) runClient(provider, { reply(listOf(item)) }) { client, _ ->
             val entry = client.browse(JSONObject().put("page", 1)).getJSONArray("entries").getJSONObject(0)
             assertEquals("Show", entry.getString("series_title"))
-            // The episode picker and the playing order go by episode_number, which only Emby's rows carry.
-            assertEquals(provider, provider == "emby", entry.has("episode_number"))
-            val emby = provider == "emby"
-            assertEquals(provider, listOf(2, 5), listOf(entry.getInt(if (emby) "season_number" else "search_season"),
-                entry.getInt(if (emby) "episode_number" else "search_episode")))
+            // The playing order goes by episode_number, which fnOS rows do without.
+            val names = when (provider) {
+                "emby" -> listOf("season_number" to "episode_number")
+                "jellyfin" -> listOf("season_number" to "episode_number", "search_season" to "search_episode")
+                else -> listOf("search_season" to "search_episode")
+            }
+            assertEquals(provider, provider != "fnos", entry.has("episode_number"))
+            for ((season, episode) in names) assertEquals(provider, listOf(2, 5), listOf(entry.getInt(season), entry.getInt(episode)))
         }
+    }
+
+    @Test fun watchingDatesComeFromEmbyAndJellyfinButNotFromFnos() {
+        val date = "2025-02-01T10:00:20.3456789Z"
+        fun item(data: JSONObject) = row("film", "Movie").put("RunTimeTicks", 10000000000L).put("UserData", data)
+        fun shown(provider: String, data: JSONObject): JSONObject {
+            var entry = JSONObject()
+            runClient(provider, { reply(listOf(item(data))) }) { client, _ ->
+                entry = client.browse(JSONObject().put("page", 1)).getJSONArray("entries").getJSONObject(0)
+            }
+            return entry
+        }
+        val watched = JSONObject().put("PlaybackPositionTicks", 4200000000L).put("LastPlayedDate", date)
+        for (provider in listOf("emby", "jellyfin")) {
+            assertEquals(provider, Instant.parse(date).toEpochMilli(), shown(provider, watched).getLong("server_played_ms"))
+            // Finished elsewhere: a dated zero, so that an older place on the headset does not come back.
+            val done = shown(provider, JSONObject().put("PlaybackPositionTicks", 0).put("Played", true).put("LastPlayedDate", date))
+            assertEquals(provider, 0L, done.getLong("position_ms"))
+            assertTrue(provider, done.has("server_played_ms") && !done.has("position_unknown"))
+            // Never watched there: no date, and the headset's own record stays in charge.
+            assertFalse(provider, shown(provider, JSONObject().put("PlaybackPositionTicks", 0).put("LastPlayedDate", JSONObject.NULL)).has("server_played_ms"))
+        }
+        val fnos = shown("fnos", watched)
+        assertFalse(fnos.has("server_played_ms") || fnos.has("position_unknown"))
+        assertEquals(420000L, fnos.getLong("position_ms"))
     }
 
     /** "Every series opens empty": the server lists a show only through the requests made for shows. */

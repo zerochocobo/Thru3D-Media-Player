@@ -115,8 +115,21 @@ const AUDIO_LAYOUTS := {"mono": 1, "stereo": 2, "2.1": 3, "3.0": 3, "3.0(back)":
 	"5.1": 6, "5.1(side)": 6, "6.0": 6, "6.0(front)": 6, "6.1": 7, "6.1(back)": 7,
 	"6.1(front)": 7, "7.0": 7, "7.0(front)": 7, "7.1": 8, "7.1(wide)": 8, "7.1(wide-side)": 8}
 
+## Speakers above the listener are counted last, as on the film's cover: 7.1.4. Their layouts come as a list
+## of speakers (fl-fr-fc-…-tfl-tfr), except for one that has a name.
+static func _with_height(count: int, layout: String) -> String:
+	var speakers := ("fl-fr-fc-lfe-bl-br-tfl-tfr" if layout == "7.1(top)" else layout).split("-", false)
+	if count > 0 and count != speakers.size(): return ""
+	var above := 0; var low := 0
+	for speaker in speakers:
+		if speaker.begins_with("t"): above += 1
+		elif speaker == "lfe": low += 1
+	return "%d.%d.%d" % [speakers.size() - above - low, low, above] if above > 0 else ""
+
 static func channels(count: int, layout: String = "") -> String:
 	var name := layout.strip_edges().to_lower()
+	var tall := _with_height(count, name)
+	if not tall.is_empty(): return tall
 	if AUDIO_LAYOUTS.has(name) and (count <= 0 or count == AUDIO_LAYOUTS[name]):
 		if name == "mono": return I18n.t("Mono")
 		if name == "stereo": return "2.0"
@@ -131,12 +144,12 @@ static func channels(count: int, layout: String = "") -> String:
 static func audio_path(details: Dictionary, track: Dictionary = {}) -> String:
 	var count := int(number(track.get("channels")))
 	if count <= 0: count = int(number(details.get("audio_channels")))
-	var layout := clean(details.get("audio_input_layout"), 32)
-	if layout.is_empty(): layout = clean(track.get("layout"), 32)
+	var layout := clean(details.get("audio_input_layout"), 80)
+	if layout.is_empty(): layout = clean(track.get("layout"), 80)
 	var source := channels(count, layout)
 	if track.get("layout_supported", true) == false:
 		return (source + " · " if not source.is_empty() else "") + I18n.t("Unavailable")
-	var output := channels(int(number(details.get("audio_output_channels"))), clean(details.get("audio_output_layout"), 32))
+	var output := channels(int(number(details.get("audio_output_channels"))), clean(details.get("audio_output_layout"), 80))
 	if output.is_empty() or output == source or source.is_empty(): return source
 	return source + " → " + (I18n.t("Stereo audio") if output == "2.0" else output)
 

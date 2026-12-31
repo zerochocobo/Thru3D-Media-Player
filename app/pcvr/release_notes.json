@@ -2,6 +2,285 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.16",
+      "date": "2026-12-31",
+      "title": {
+        "zh": "漫画环绕阅读、图片翻转与精准定位",
+        "zh_Hant": "漫畫環繞閱讀、圖片翻轉與精準定位",
+        "en": "Wrap-around comics, photo flipping and precise seeking",
+        "ja": "漫画の周囲表示、写真の反転と細かなシーク",
+        "es": "Cómics envolventes, volteo de fotos y búsqueda precisa",
+        "ko": "만화 둘러보기, 사진 반전 및 정밀 탐색",
+        "de": "Comics im Rundum-Modus, Fotos spiegeln und präzise spulen"
+      },
+      "items": [
+        {
+          "id": "comic-reading-layouts",
+          "text": {
+            "zh": "漫画新增纵向条漫和横向环绕，均可朗读、翻译。",
+            "zh_Hant": "漫畫新增縱向條漫和橫向環繞，皆可朗讀、翻譯。",
+            "en": "Read comics in a vertical strip or wrap the pages around you. Both layouts support read-aloud and translation.",
+            "ja": "漫画を縦スクロールまたは横方向にぐるりと並べて読めます。どちらも読み上げと翻訳に対応しています。",
+            "es": "Lee cómics en una tira vertical o con las páginas a tu alrededor. Ambas vistas permiten la lectura en voz alta y la traducción.",
+            "ko": "만화를 세로로 이어 보거나 좌우로 둘러볼 수 있습니다. 두 배치 모두 소리 내어 읽기와 번역을 지원합니다.",
+            "de": "Lies Comics als vertikalen Streifen oder ordne die Seiten rund um dich an. In beiden Ansichten kannst du dir den Text vorlesen und übersetzen lassen."
+          }
+        },
+        {
+          "id": "book-drag",
+          "text": {
+            "zh": "可用鼠标拖动书页下方的白点移动书本。",
+            "zh_Hant": "可用滑鼠拖曳書頁下方的白點移動書本。",
+            "en": "Move a book by dragging the white dot below the pages with the mouse.",
+            "ja": "マウスでページ下の白い点をドラッグして本を移動できます。",
+            "es": "Mueve el libro arrastrando con el ratón el punto blanco bajo las páginas.",
+            "ko": "마우스로 책 아래 흰 점을 끌어 책을 옮길 수 있습니다.",
+            "de": "Ziehe den weißen Punkt unter den Seiten mit der Maus, um das Buch zu verschieben."
+          }
+        },
+        {
+          "id": "depth-model-update",
+          "text": {
+            "zh": "更新 Thru3D 视频转 3D 模型，减小远景视差，保留近景立体感。",
+            "zh_Hant": "更新 Thru3D 影片轉 3D 模型，減小遠景視差，保留近景立體感。",
+            "en": "Updated Thru3D’s video depth model to reduce parallax in distant scenes while preserving the 3D strength of close-ups.",
+            "ja": "Thru3Dの動画用深度モデルを更新し、近景の立体感を保ちながら遠景の視差を抑えました。",
+            "es": "Actualizamos el modelo de profundidad de Thru3D para reducir el paralaje en planos lejanos y mantener la intensidad 3D en primeros planos.",
+            "ko": "Thru3D 영상 깊이 모델을 업데이트해 가까운 장면의 입체감을 유지하면서 먼 장면의 시차를 줄였습니다.",
+            "de": "Das aktualisierte Thru3D-Tiefenmodell für Videos verringert die Parallaxe bei Fernaufnahmen und behält die 3D-Stärke bei Nahaufnahmen bei."
+          }
+        },
+        {
+          "id": "pc-stream-vr-pad",
+          "text": {
+            "zh": "电脑串流可用左右 VR 手柄模拟 Xbox 手柄，可开关震动、设置右手按键，默认鼠标模式。",
+            "zh_Hant": "電腦串流可用左右 VR 控制器模擬 Xbox 控制器，可開關震動、設定右手按鍵，預設滑鼠模式。",
+            "en": "Use both VR controllers as one Xbox gamepad when streaming from another PC, with a vibration toggle and a choice of right-hand button layouts. Each session starts in mouse mode.",
+            "ja": "PCストリーミングで左右のVRコントローラーを1台のXboxコントローラーとして使えます。振動のオン・オフと右手のボタン配置を選べます。接続時は毎回マウスモードで始まります。",
+            "es": "Usa los dos mandos de VR como un mando de Xbox al transmitir desde otro PC, con vibración opcional y varias distribuciones para la mano derecha. Cada sesión empieza en modo ratón.",
+            "ko": "PC 스트리밍에서 양손 VR 컨트롤러를 하나의 Xbox 게임패드로 사용할 수 있습니다. 진동을 켜거나 끄고 오른손 버튼 배치를 고를 수 있습니다. 연결할 때마다 마우스 모드로 시작합니다.",
+            "de": "Beim PC-Streaming kannst du beide VR-Controller zusammen als ein Xbox-Gamepad nutzen, mit abschaltbarer Vibration und wählbarer Belegung der rechten Hand. Jede Sitzung beginnt im Mausmodus."
+          }
+        },
+        {
+          "id": "stream-depth",
+          "text": {
+            "zh": "串流可切换 Thru3D 和 ZipDepth 模型。",
+            "zh_Hant": "串流可切換 Thru3D 和 ZipDepth 模型。",
+            "en": "Switch between Thru3D and ZipDepth in 2D-to-3D settings while streaming from a PC.",
+            "ja": "PCのストリーミング中に2Dから3Dへの変換設定でThru3DとZipDepthを切り替えられます。",
+            "es": "Cambia entre Thru3D y ZipDepth en los ajustes de 2D a 3D al transmitir desde un PC.",
+            "ko": "PC 스트리밍 중 2D→3D 설정에서 Thru3D와 ZipDepth를 전환할 수 있습니다.",
+            "de": "Wechsle beim PC-Streaming in den 2D-zu-3D-Einstellungen zwischen Thru3D und ZipDepth."
+          }
+        },
+        {
+          "id": "capture-names",
+          "text": {
+            "zh": "截图、录像和循环片段默认按片名和片中时间命名，可自定义。",
+            "zh_Hant": "截圖、錄影和循環片段預設依片名和片中時間命名，可自訂。",
+            "en": "Screenshots, recordings and loop clips use the film title and playback time in their filenames by default. You can set your own naming rules.",
+            "ja": "スクリーンショット、録画、ループ区間のファイル名には標準で作品名と再生位置が入ります。命名ルールも変更できます。",
+            "es": "Las capturas, grabaciones y clips de bucles usan por defecto el título y la posición en el video. Puedes personalizar los nombres.",
+            "ko": "스크린샷, 녹화 및 반복 구간 파일 이름에는 기본적으로 제목과 재생 위치가 들어갑니다. 이름 규칙을 직접 설정할 수도 있습니다.",
+            "de": "Screenshots, Aufnahmen und Schleifenclips enthalten standardmäßig Filmtitel und Wiedergabeposition im Dateinamen. Du kannst eigene Namensregeln festlegen."
+          }
+        },
+        {
+          "id": "capture-folder",
+          "text": {
+            "zh": "新截图、录像和循环片段统一保存到 user_data/Captures，旧文件位置不变。",
+            "zh_Hant": "新截圖、錄影和循環片段統一儲存到 user_data/Captures，舊檔案位置不變。",
+            "en": "New captures go to user_data/Captures. Existing files stay where they are.",
+            "ja": "新しいスクリーンショット、録画、クリップはuser_data/Capturesに保存されます。既存ファイルは移動しません。",
+            "es": "Los nuevos archivos se guardan en user_data/Captures. Los anteriores permanecen en su ubicación original.",
+            "ko": "새 캡처 파일은 user_data/Captures에 저장됩니다. 기존 파일은 이동하지 않습니다.",
+            "de": "Neue Aufnahmen liegen in user_data/Captures. Vorhandene Dateien bleiben an ihrem bisherigen Ort."
+          }
+        },
+        {
+          "id": "capture-single-eye",
+          "text": {
+            "zh": "截图和录像可分别选双眼或单眼，无法分离时保存完整画面并提示。",
+            "zh_Hant": "截圖和錄影可分別選雙眼或單眼，無法分離時儲存完整畫面並提示。",
+            "en": "Choose both eyes, the left eye or the right eye separately for screenshots and recordings. If the views cannot be separated, the player saves the full image and lets you know.",
+            "ja": "スクリーンショットと録画で両目・左目・右目を個別に選べます。片目を取り出せない場合は映像全体を保存してお知らせします。",
+            "es": "Elige ambos ojos, el izquierdo o el derecho por separado para capturas y grabaciones. Si no se pueden separar las vistas, se guarda la imagen completa y se muestra un aviso.",
+            "ko": "스크린샷과 녹화에 각각 양쪽 눈, 왼쪽 눈 또는 오른쪽 눈을 지정할 수 있습니다. 분리할 수 없으면 전체 화면을 저장하고 알려 줍니다.",
+            "de": "Wähle für Screenshots und Aufnahmen getrennt beide Augen, das linke oder das rechte Auge. Lassen sich die Ansichten nicht trennen, wird das ganze Bild mit einem Hinweis gespeichert."
+          }
+        },
+        {
+          "id": "capture-current-view",
+          "text": {
+            "zh": "「当前视角」可将全景、180° 和鱼眼视频截为 16:9 照片。",
+            "zh_Hant": "「目前視角」可將全景、180° 和魚眼影片擷取為 16:9 相片。",
+            "en": "Save your current view of a 180°, 360° or fisheye video as a flat 16:9 screenshot. This leaves recording settings unchanged.",
+            "ja": "180°、360°、魚眼動画で今見ている範囲を16:9の平面写真として保存できます。録画設定には影響しません。",
+            "es": "Guarda la vista actual de un video de 180°, 360° u ojo de pez como una captura plana de 16:9 sin cambiar la configuración de grabación.",
+            "ko": "180°, 360° 및 어안 영상에서 현재 보이는 부분을 16:9 평면 사진으로 저장할 수 있습니다. 녹화 설정은 그대로 유지됩니다.",
+            "de": "Speichere deinen Blick auf ein 180°-, 360°- oder Fischaugenvideo als flaches 16:9-Bild. Die Aufnahmeeinstellungen bleiben unverändert."
+          }
+        },
+        {
+          "id": "vr-photo-flip",
+          "text": {
+            "zh": "沉浸图片可上下、左右翻转，逐张记忆，水平镜像自动换眼。",
+            "zh_Hant": "沉浸式圖片可上下、左右翻轉，逐張記憶，水平鏡像自動交換左右眼。",
+            "en": "Flip immersive photos horizontally or vertically. The player remembers each photo’s settings and swaps eyes when mirroring a 3D photo to preserve depth.",
+            "ja": "没入型写真を左右・上下に反転でき、設定は写真ごとに保存されます。3D写真を左右反転するときは左右の目の映像を入れ替えて奥行きを保ちます。",
+            "es": "Voltea fotos inmersivas en horizontal o vertical. Se recuerda el ajuste de cada foto y se intercambian las vistas al reflejar una foto 3D para conservar la profundidad.",
+            "ko": "몰입형 사진을 좌우 또는 상하로 반전할 수 있으며 설정은 사진별로 저장됩니다. 3D 사진을 좌우 반전하면 양쪽 눈의 영상을 바꿔 깊이감을 유지합니다.",
+            "de": "Spiegle immersive Fotos horizontal oder vertikal. Der Player merkt sich die Einstellung pro Foto und tauscht beim horizontalen Spiegeln von 3D-Fotos die Augenansichten, damit die Tiefe erhalten bleibt."
+          }
+        },
+        {
+          "id": "photo-portrait-view",
+          "text": {
+            "zh": "修复空间视图无法重新开启 AI 人像透视。",
+            "zh_Hant": "修正空間檢視無法重新開啟 AI 人像透視。",
+            "en": "Fixed the AI portrait passthrough button becoming unavailable in spatial photo view.",
+            "ja": "写真の空間表示でAI人物パススルーを再び有効にできない問題を修正しました。",
+            "es": "Corregimos el botón de passthrough de personas con IA que se desactivaba en la vista espacial de fotos.",
+            "ko": "사진 공간 보기에서 AI 인물 패스스루를 다시 켤 수 없던 문제를 수정했습니다.",
+            "de": "In der räumlichen Fotoansicht lässt sich KI-Passthrough für Personen wieder einschalten."
+          }
+        },
+        {
+          "id": "turned-video",
+          "text": {
+            "zh": "横屏影片旋转 90° 后按竖屏比例适配。",
+            "zh_Hant": "橫向影片旋轉 90° 後依直向比例調整。",
+            "en": "Landscape videos rotated 90° now fit the screen like portrait videos.",
+            "ja": "横向き動画を90°回転した際に縦向き動画と同じ大きさで表示します。",
+            "es": "Los videos horizontales girados 90° se ajustan como los verticales.",
+            "ko": "가로 영상을 90° 회전하면 세로 영상처럼 화면에 맞춰 표시합니다.",
+            "de": "Um 90° gedrehte Querformatvideos werden wie Hochformatvideos eingepasst."
+          }
+        },
+        {
+          "id": "loop-row-adjust",
+          "text": {
+            "zh": "循环列表可直接微调 A、B 点，点按 0.1 秒，长按每步 0.5 秒，画面跟随，松手保存。",
+            "zh_Hant": "循環清單可微調 A、B 點，點按 0.1 秒，長按每步 0.5 秒，畫面跟隨，放開儲存。",
+            "en": "Fine-tune A and B directly in the loop list. Tap for 0.1-second steps or hold for 0.5-second steps. The video follows each change and saves the points on release.",
+            "ja": "ループ一覧でA点とB点を直接調整できます。タップで0.1秒、長押しで0.5秒ずつ移動します。映像で位置を確認でき、指を離すと保存されます。",
+            "es": "Ajusta A y B en la lista de bucles. Pulsa para avanzar en pasos de 0,1 s o mantén pulsado para pasos de 0,5 s. El video muestra cada cambio y los puntos se guardan al soltar.",
+            "ko": "반복 구간 목록에서 A와 B 지점을 직접 조정할 수 있습니다. 누르면 0.1초씩, 길게 누르면 0.5초씩 이동합니다. 영상이 해당 위치로 이동하고 손을 떼면 저장됩니다.",
+            "de": "Passe A und B direkt in der Schleifenliste an. Tippe für Schritte von 0,1 Sekunden oder halte für 0,5 Sekunden pro Schritt gedrückt. Das Bild folgt der Änderung. Beim Loslassen werden die Punkte gespeichert."
+          }
+        },
+        {
+          "id": "seek-release",
+          "text": {
+            "zh": "减少进度条松手跳位，手表显示微调区。",
+            "zh_Hant": "減少進度列放開時跳位，手錶顯示微調區。",
+            "en": "Reduced jumps when releasing the seek bar on the watch or playback controls. The watch now shows where to drag for finer adjustments.",
+            "ja": "腕時計と再生バーで、シーク操作を終えた瞬間に位置がずれる現象を軽減しました。腕時計にも微調整エリアを表示します。",
+            "es": "Reducimos los saltos al soltar la barra de progreso del reloj o del reproductor. El reloj muestra dónde arrastrar para ajustar con precisión.",
+            "ko": "시계와 재생 막대에서 손을 뗄 때 재생 위치가 튀는 현상을 줄였습니다. 시계에도 미세 조정 영역을 표시합니다.",
+            "de": "Beim Loslassen der Zeitleiste auf der Uhr oder in der Wiedergabeleiste springt die Position seltener. Die Uhr zeigt die Bereiche für die Feineinstellung an."
+          }
+        },
+        {
+          "id": "jellyfin-resume",
+          "text": {
+            "zh": "Jellyfin 首页新增续播，采用较新进度，同季按集号连播。",
+            "zh_Hant": "Jellyfin 首頁新增續播，採用較新進度，同季依集數連播。",
+            "en": "Jellyfin now resumes from the more recent local or server position and adds Continue Watching to the home screen. Episodes play in order within a season, falling back to list order when numbers are missing.",
+            "ja": "Jellyfinは端末とサーバーの新しい方の再生位置を使い、ホームに「視聴を続ける」を表示します。同じシーズンは話数順に、シーズンや話数がない場合は一覧順に再生します。",
+            "es": "Jellyfin reanuda desde la posición más reciente del dispositivo o del servidor y añade Seguir viendo al inicio. Los episodios se reproducen por número dentro de la temporada o por orden de lista si faltan datos.",
+            "ko": "Jellyfin은 기기와 서버 중 더 최근의 재생 위치에서 이어지며 홈에 이어보기가 추가됩니다. 같은 시즌은 회차순으로, 시즌이나 회차 정보가 없으면 목록순으로 재생합니다.",
+            "de": "Jellyfin nutzt den zuletzt gespeicherten Wiedergabestand vom Gerät oder Server und zeigt „Weiterschauen“ auf der Startseite. Folgen laufen nach Nummer innerhalb einer Staffel, bei fehlenden Angaben in Listenreihenfolge."
+          }
+        },
+        {
+          "id": "server-performers",
+          "text": {
+            "zh": "Emby、Jellyfin 支持收藏演员并查看作品。",
+            "zh_Hant": "Emby、Jellyfin 支援收藏演員並查看作品。",
+            "en": "Favorite actors in Emby and Jellyfin and browse their films under Favorites → Performers.",
+            "ja": "EmbyとJellyfinで俳優をお気に入りに追加し、「お気に入り → 出演者」から出演作を探せます。",
+            "es": "Guarda intérpretes en Emby y Jellyfin y consulta sus películas en Favoritos → Intérpretes.",
+            "ko": "Emby와 Jellyfin에서 배우를 즐겨찾기에 추가하고 즐겨찾기 → 출연자에서 출연작을 볼 수 있습니다.",
+            "de": "Markiere in Emby und Jellyfin Schauspieler als Favoriten und finde ihre Filme unter Favoriten → Darsteller."
+          }
+        },
+        {
+          "id": "server-pages",
+          "text": {
+            "zh": "改善 Stash、XBVR 横版封面及媒体库文字换行。",
+            "zh_Hant": "改善 Stash、XBVR 橫向封面及媒體庫文字換行。",
+            "en": "Stash and XBVR now use wider artwork and more readable text on home, grid and detail pages. Long text wraps more naturally in the library.",
+            "ja": "StashとXBVRのホーム、一覧、詳細画面で横長の画像を使い、文字を読みやすくしました。ライブラリの長文の折り返しも改善しました。",
+            "es": "Stash y XBVR muestran imágenes apaisadas y texto más legible en el inicio, la cuadrícula y las fichas. Mejoramos los saltos de línea en la biblioteca.",
+            "ko": "Stash와 XBVR 홈, 포스터 목록, 상세 화면에서 가로형 이미지와 글자 배치를 개선했습니다. 라이브러리의 긴 글도 더 자연스럽게 줄바꿈됩니다.",
+            "de": "Stash und XBVR zeigen auf der Startseite, im Raster und auf Detailseiten breitere Bilder und besser lesbaren Text. Lange Texte in der Bibliothek werden besser umbrochen."
+          }
+        },
+        {
+          "id": "mounted-drive",
+          "text": {
+            "zh": "改善 CloudDrive2 等虚拟盘的预览图和整片听译，支持在影片旁新建字幕文件，不覆盖已有文件。",
+            "zh_Hant": "改善 CloudDrive2 等虛擬磁碟的預覽圖和整片聽譯，可在影片旁新增字幕檔，不覆寫既有檔案。",
+            "en": "Restored previews and full-video transcription and translation on mounted drives such as CloudDrive2. Save new subtitles beside a video without overwriting files.",
+            "ja": "CloudDrive2などの仮想ドライブでプレビューと動画全体の文字起こし・翻訳が使えます。動画と同じ場所に既存ファイルを上書きせず字幕を新規保存できます。",
+            "es": "Vuelven las vistas previas y la transcripción y traducción completas en unidades como CloudDrive2. Guarda subtítulos junto al video sin sobrescribir archivos.",
+            "ko": "CloudDrive2 같은 가상 드라이브에서 미리보기와 전체 영상 받아쓰기 및 번역을 다시 사용할 수 있습니다. 기존 파일을 덮어쓰지 않고 영상 옆에 새 자막을 저장합니다.",
+            "de": "Auf eingebundenen Laufwerken wie CloudDrive2 funktionieren Vorschau, Transkription und Übersetzung ganzer Videos wieder. Neue Untertitel lassen sich neben dem Video speichern, ohne Dateien zu überschreiben."
+          }
+        },
+        {
+          "id": "dlna-offline",
+          "text": {
+            "zh": "DLNA 服务器不在线时会明确提示。",
+            "zh_Hant": "DLNA 伺服器離線時會明確提示。",
+            "en": "Films on a DLNA server that is offline now say so.",
+            "ja": "DLNAサーバーがオフラインの場合、その旨を表示します。",
+            "es": "Ahora se avisa cuando el servidor DLNA de un video no está disponible.",
+            "ko": "DLNA 서버가 오프라인이면 이를 알려 줍니다.",
+            "de": "Ist der DLNA-Server eines Videos offline, wird das jetzt angezeigt."
+          }
+        },
+        {
+          "id": "cast-remember",
+          "text": {
+            "zh": "记忆投屏开关，重启后自动恢复。",
+            "zh_Hant": "記住投放開關，重新啟動後自動恢復。",
+            "en": "The player remembers your casting preference across restarts.",
+            "ja": "キャスト受信の設定を再起動後も保持します。",
+            "es": "La recepción de transmisiones conserva su ajuste al reiniciar.",
+            "ko": "재시작 후에도 캐스트 수신 설정을 유지합니다.",
+            "de": "Die Einstellung für den Casting-Empfang bleibt nach einem Neustart erhalten."
+          }
+        },
+        {
+          "id": "model-scale",
+          "text": {
+            "zh": "模型可用滑杆缩放，再点「放到手边」可放回原位。",
+            "zh_Hant": "模型可用滑桿縮放，再點「放到手邊」可放回原位。",
+            "en": "Resize models with a slider in the model viewer. Bring a model to your hand with one tap and tap again to return it to its original position.",
+            "ja": "モデルビューアーのスライダーで大きさを調整できます。タップでモデルを手元に呼び、もう一度タップすると元の場所に戻せます。",
+            "es": "Ajusta el tamaño del modelo con un deslizador. Toca una vez para acercarlo a la mano y otra para devolverlo a su sitio.",
+            "ko": "모델 뷰어에서 슬라이더로 크기를 조절할 수 있습니다. 한 번 누르면 모델이 손 가까이 오고 다시 누르면 원래 위치로 돌아갑니다.",
+            "de": "Im Modellbetrachter passt du die Größe mit einem Schieberegler an. Hole das Modell mit einem Tipp zur Hand und bringe es mit einem weiteren Tipp zurück."
+          }
+        },
+        {
+          "id": "seat-tilt",
+          "text": {
+            "zh": "修复调整座椅倾角时闪退。",
+            "zh_Hant": "修正調整座椅傾角時閃退。",
+            "en": "Fixed a crash when adjusting the seat tilt.",
+            "ja": "座席の傾きを調整するとアプリが終了することがある問題を修正しました。",
+            "es": "Corregimos un cierre inesperado al ajustar la inclinación del asiento.",
+            "ko": "좌석 기울기를 조절할 때 앱이 종료될 수 있는 문제를 수정했습니다.",
+            "de": "Ein Absturz beim Einstellen der Sitzneigung wurde behoben."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.15",
       "date": "2026-12-30",
       "title": {

@@ -3,7 +3,7 @@ extends RefCounted
 ## never waits for a model run.
 const VIDEO_SIZES := {"p512":512,"p640":640,"p768":768}
 const MODES := ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama","ja","zh","en","de","es","ar",
-	"sense-en","sense-zh","sense-ja","sense-ko","sense-yue","thumbnail","picture","clip","moss"]
+	"sense-en","sense-zh","sense-ja","sense-ko","sense-yue","thumbnail","picture","shown","clip","moss"]
 var task: Thread
 var child := {}
 var mode := ""
@@ -94,8 +94,10 @@ func stop() -> void:
 	_close()
 	mode = ""
 
-func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind := false) -> bool:
+## [picture] follows the body as RGBA. It can be far larger than any body, so only the thread touches its pixels.
+func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind := false, picture: Image = null) -> bool:
 	if (full() if behind else busy()): return false
+	var length := body.size()+(picture.get_width()*picture.get_height()*4 if picture else 0)
 	var square := flags >> 16 if (wanted in VIDEO_SIZES or wanted=="matte") else 0
 	if square:
 		if flags & 14 or (square not in [256,320,384,512] if wanted=="matte" else square!=VIDEO_SIZES[wanted]): return false
@@ -103,7 +105,7 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 	elif wanted in VIDEO_SIZES:
 		var side: int = VIDEO_SIZES[wanted]
 		if body.size()!=side*side*4*(2 if flags & 2 else 1): return false
-	elif wanted not in MODES or body.size()>{"photo-quality":518*518*4,"matte":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4}.get(wanted,1048576): return false
+	elif wanted not in MODES or length>{"photo-quality":518*518*4,"matte":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4,"shown":512*1024*1024}.get(wanted,1048576): return false
 	var request_cpu := _policy()
 	if not keeps(wanted) or mode.is_empty():
 		stop()
@@ -120,11 +122,11 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 		started = Time.get_ticks_msec()
 	var request := PackedByteArray()
 	request.resize(8)
-	request.encode_u32(0,body.size())
+	request.encode_u32(0,length)
 	request.encode_u32(4,flags | int(reset))
 	request.append_array(body)
 	var thread := Thread.new()
-	if thread.start(_exchange.bind(child.stdio,request,mode if not verified else "",_turn,_valid,epoch,after)) != OK:
+	if thread.start(_exchange.bind(child.stdio,request,mode if not verified else "",_turn,_valid,epoch,after,picture)) != OK:
 		stop()
 		return false
 	reset = false
@@ -137,14 +139,14 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 	submitted = Time.get_ticks_msec()
 	return true
 
-static func _exchange(pipe: FileAccess, request: PackedByteArray, verify: String, turn: Mutex, valid: Array, epoch: int, then: Callable) -> Dictionary:
+static func _exchange(pipe: FileAccess, request: PackedByteArray, verify: String, turn: Mutex, valid: Array, epoch: int, then: Callable, picture: Image) -> Dictionary:
 	turn.lock()
-	var reply := _ask(pipe,request,verify) if valid[0]==epoch else {"skipped":true}
+	var reply := _ask(pipe,request,verify,picture) if valid[0]==epoch else {"skipped":true}
 	turn.unlock() # The next picture need not wait for what follows.
 	if then.is_valid() and reply.has("data"): reply.merge(then.call(reply.data))
 	return reply
 
-static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String) -> Dictionary:
+static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String, picture: Image) -> Dictionary:
 	# Recheck mutable downloads on the I/O thread before accepting model input.
 	if verify.begins_with("sense-"):
 		for item in preload("res://scripts/listening_model.gd").FILES:
@@ -154,6 +156,10 @@ static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String) -> 
 		for name: String in files:
 			if FileAccess.get_sha256(data_dir().path_join("moon-"+verify+"-"+name))!=files[name].sha256: return {}
 	if not pipe.store_buffer(request): return {}
+	if picture:
+		picture.clear_mipmaps()
+		picture.convert(Image.FORMAT_RGBA8)
+		if not pipe.store_buffer(picture.get_data()): return {}
 	var header := pipe.get_buffer(8)
 	if header.size()==8 and header.decode_u32(0)==0 and header.decode_u32(4)==3: return {"commit":true,"backend":"CPU"}
 	if header.size()!=8 or header.decode_u32(4) not in [1,2]: return {}

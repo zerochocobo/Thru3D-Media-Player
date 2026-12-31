@@ -11,6 +11,7 @@ def apply(src, patch):
         ("bool d3d11 = false;", """bool d3d11 = false;
     std::shared_ptr<AVFrame> surface;
     int hdr_transfer = 0;
+    float pixel_aspect = 1.f; // as the stream states it
     int64_t decode_us = 0, transfer_us = 0, convert_us = 0;"""),
         ("    Vector<Ref<DecodedFrame>> get_decoded_frames(bool p_clear = true);",
          "    Vector<Ref<DecodedFrame>> get_decoded_frames(bool p_clear = true);\n    Vector<Ref<DecodedFrame>> take_decoded_frames(int room);"),
@@ -55,6 +56,7 @@ Vector<Ref<DecodedFrame>> VideoDecoder::get_decoded_frames(bool p_clear) {"""),
          "auto begin_convert = pcvr_ticks();\n        AVFrame *source = frame->get_frame();"),
         ("decoded->d3d11 = from_d3d11;", """decoded->d3d11 = from_d3d11;
             decoded->hdr_transfer = hdr_transfer;
+            decoded->pixel_aspect = pixel_aspect;
             decoded->decode_us = begin_transfer - begin_decode;
             decoded->transfer_us = begin_convert - begin_transfer;
             decoded->convert_us = pcvr_ticks() - begin_convert;"""),
@@ -85,6 +87,7 @@ Vector<Ref<DecodedFrame>> VideoDecoder::get_decoded_frames(bool p_clear) {"""),
         }"""),
         ("if (texture->get_size() != last_frame_image->get_size()", PRESENT),
         ('texture->set_meta("pcvr_pts_ms", last_frame->get_time());', """texture->set_meta("pcvr_hdr", last_frame->hdr_transfer);
+            texture->set_meta("pcvr_pixel_aspect", last_frame->pixel_aspect);
             texture->set_meta("pcvr_709", direct && gpu.matrix709);
             texture->set_meta("pcvr_gpu", direct);
             texture->set_meta("pcvr_sync", String(direct ? gpu.sync_mode() : "copy"));
@@ -165,8 +168,12 @@ QUEUE = r"""// pcvr_gpu.cpp turns a Dolby Vision frame into HDR10's values, what
             video_codec_context->color_trc : p_received_frame->color_trc;
         const int hdr_transfer = trc == AVCOL_TRC_SMPTE2084 ? 1 : trc == AVCOL_TRC_ARIB_STD_B67 ? 2 : 0;
         const int full_range = p_received_frame->color_range == AVCOL_RANGE_JPEG;
-        if (from_d3d11 && interop && !p_received_frame->crop_left &&
-                !p_received_frame->crop_top && !p_received_frame->crop_bottom && !p_received_frame->crop_right) {
+        const AVRational pixel = p_received_frame->sample_aspect_ratio;
+        const float pixel_aspect = pixel.num > 0 && pixel.den > 0 ? float(av_q2d(pixel)) : 1.f;
+        // The passes for Dolby Vision draw whole surfaces only.
+        const bool cut = p_received_frame->crop_left || p_received_frame->crop_top;
+        if (from_d3d11 && interop && !(cut && av_frame_get_side_data(p_received_frame, AV_FRAME_DATA_DOVI_METADATA)) &&
+                !p_received_frame->crop_bottom && !p_received_frame->crop_right) {
             AVFrame *reference = av_frame_clone(p_received_frame);
             if (reference) {
                 av_frame_unref(p_received_frame);
@@ -175,6 +182,7 @@ QUEUE = r"""// pcvr_gpu.cpp turns a Dolby Vision frame into HDR10's values, what
                 Ref<DecodedFrame> decoded = memnew(DecodedFrame(frame_time, Ref<Image>()));
                 decoded->d3d11 = true;
                 decoded->hdr_transfer = hdr_transfer;
+                decoded->pixel_aspect = pixel_aspect;
                 decoded->surface.reset(reference, [](AVFrame *frame) { av_frame_free(&frame); });
                 decoded->seek_id = active_seek_id;
                 decoded->decode_us = begin_transfer - begin_decode;
@@ -189,11 +197,15 @@ QUEUE = r"""// pcvr_gpu.cpp turns a Dolby Vision frame into HDR10's values, what
 # This path only drains already queued surfaces after a context or device change.
 FALLBACK = r"""
 static Ref<Image> drain_surface(AVFrame *gpu) {
+    const int left = int(gpu->crop_left), top = int(gpu->crop_top);
     AVFrame *cpu = av_frame_alloc();
     if (!cpu) return {};
     Ref<Image> result;
     int w = gpu->width, h = gpu->height;
     if (w > 0 && h > 0 && int64_t(w) * h <= 67108864 && av_hwframe_transfer_data(cpu, gpu, 0) >= 0) {
+        cpu->crop_left = left;
+        cpu->crop_top = top;
+        if ((left || top) && av_frame_apply_cropping(cpu, AV_FRAME_CROP_UNALIGNED) >= 0) w = cpu->width, h = cpu->height;
         SwsContext *sws = sws_getContext(w, h, (AVPixelFormat)cpu->format, w, h, AV_PIX_FMT_RGBA,
                                         SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
         PackedByteArray buffer;
@@ -215,7 +227,8 @@ PRESENT = r"""auto start = pcvr_ticks();
             bool direct = false;
             if (last_frame->surface) {
                 AVFrame *frame = last_frame->surface.get();
-                if (decoder->interop && texture->get_width() == frame->width && texture->get_height() == frame->height) {
+                if (decoder->interop && texture->get_width() == frame->width - int(frame->crop_left) &&
+                        texture->get_height() == frame->height - int(frame->crop_top)) {
                     int64_t name = texture->get_meta("pcvr_gl", int64_t(0));
                     auto reason = gpu.present(frame, name);
                     if (reason) {

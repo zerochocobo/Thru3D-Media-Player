@@ -19,7 +19,7 @@ if (-not (Test-Path -LiteralPath $runtimeEngine) -or
     (Get-FileHash -LiteralPath $runtimeEngine).Hash -ne (Get-FileHash -LiteralPath $ReleaseTemplate).Hash) {
     Copy-Item -LiteralPath $ReleaseTemplate -Destination $runtimeEngine -Force
 }
-$extensions = @('.gd','.tscn','.tres','.gdshader','.gdshaderinc','.json','.cfg','.godot','.import','.uid','.svg','.png','.jpg','.jpeg','.webp','.otf','.ttf','.wav','.ogg','.glb','.gltf','.ctex','.scn','.sample','.fontdata','.res')
+$extensions = @('.gd','.tscn','.tres','.gdshader','.gdshaderinc','.json','.cfg','.godot','.import','.uid','.svg','.png','.jpg','.jpeg','.webp','.otf','.ttf','.wav','.ogg','.oggvorbisstr','.glb','.gltf','.ctex','.scn','.sample','.fontdata','.res')
 # Keep Android staging, export settings and editor plugins out of the test
 # runtime. Main preloads the raster shaders and Tube's registered scripts.
 $sourceFiles = & rg --files --hidden --no-ignore $project -g '!**/.godot/**' -g '!**/addons/**' -g '!**/android/**' -g '!**/export_presets.cfg' -g '!**/tests/**' -g '!**/media/**' -g '!**/build/**' -g '!**/tmp*/**'

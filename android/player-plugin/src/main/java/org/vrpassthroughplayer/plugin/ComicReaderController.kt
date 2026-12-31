@@ -35,9 +35,13 @@ internal class ComicReaderController(private val context: ()->Context?,private v
     private var finished=0L
     /** Book pages are read in order: prepare their opening only, the reader asks for each next utterance. */
     private var ordered=false
+    /** A strip or pages around the reader: many small pages come and go, and the player says which words come next. */
+    private var sections=false
+    /** The revision each page came with: a strip's status carries only what is new. */
+    private val pageRevisions=HashMap<Int,Long>()
     private val pages=HashMap<Int,JSONObject>()
     private val pageKeys=HashMap<Int,String>()
-    private val pageCache=ComicPageCache()
+    private val pageCache=ComicPageCache(ComicSpeechRouting.SECTIONS)
     private var cacheHits=0
     private var aheadReady=0
     private val aheadAudioKeys=HashSet<String>()
@@ -104,7 +108,7 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         ComicSpeechPrefetch.Request(ComicPageCache.speechKey(pageKeys[page] ?: return null,block,voice,text.language)+text.suffix,text.text,text.language,voice,row.optBoolean("solid"))
     }
     private fun schedulePageAudio()=synchronized(lock){
-        if(closed||!allowed()||!speechEnabled||document==0L)return
+        if(closed||!allowed()||!speechEnabled||document==0L||sections)return
         val requests=synchronized(lock){pages.toSortedMap().flatMap {(page,data)->val rows=data.optJSONArray("blocks") ?: JSONArray()
             (0 until rows.length()).mapNotNull {selected(document,page,rows.getJSONObject(it).optInt("id",-1))}}.take(if(ordered)2 else 8)}
         for(request in requests)prefetch.prepare(request,false)
@@ -129,10 +133,10 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         if(speechEnabled)prefetch.warm()
     }
     /** [ocr] is false for documents whose text arrives through [text]; no recognizer is loaded for them. */
-    fun begin(epoch: Long,ocr: Boolean=true): Boolean {
+    fun begin(epoch: Long,ocr: Boolean=true,manyPages: Boolean=false): Boolean {
         if(closed||!allowed()||epoch<=0)return false
         cancelSpeech();ocrWorker.queue.clear()
-        synchronized(lock){document=epoch;routing.page(epoch);pages.clear();pageKeys.clear();requested.clear();aheadReady=0;aheadAudioKeys.clear();val token=ocrToken.incrementAndGet();ComicOcrNative.cancel(handle,token);state="recognizing";revision++}
+        synchronized(lock){document=epoch;sections=manyPages;routing.pages=if(manyPages)ComicSpeechRouting.SECTIONS else 2;routing.page(epoch);pages.clear();pageRevisions.clear();pageKeys.clear();requested.clear();aheadReady=0;aheadAudioKeys.clear();val token=ocrToken.incrementAndGet();ComicOcrNative.cancel(handle,token);state="recognizing";revision++}
         val token=ocrToken.get()
         ordered=!ocr
         if(!ocr){if(speechEnabled)prefetch.warm();return true}
@@ -140,6 +144,12 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         ocrWorker.execute {runCatching {ensureEngine { !closed&&allowed()&&document==epoch&&ocrToken.get()==token }}}
         if(speechEnabled)prefetch.warm()
         return true
+    }
+    /** A section that is far away by now; its place may be given to another. */
+    fun forget(epoch: Long,index: Int): Boolean=synchronized(lock){
+        if(closed||epoch!=document||!sections)return false
+        requested.remove(index);pageKeys.remove(index);pageRevisions.remove(index);routing.forget(index)
+        pages.remove(index)!=null
     }
     private fun ensureEngine(active: ()->Boolean){
         check(active())
@@ -155,7 +165,7 @@ internal class ComicReaderController(private val context: ()->Context?,private v
         ocrLoadMs=(System.nanoTime()-loading)/1_000_000
     }
     fun page(epoch: Long,index: Int,width: Int,height: Int,rgb: ByteArray,ahead: Boolean=false): Boolean {
-        if(closed||!allowed()||epoch!=document||index !in 0..1||width !in 16..1600||height !in 16..1600||rgb.size!=width*height*3)return false
+        if(closed||!allowed()||epoch!=document||index !in 0 until routing.pages||width !in 16..1600||height !in 16..1600||rgb.size!=width*height*3)return false
         val token=synchronized(lock){if(epoch!=document||(!ahead&&!requested.add(index)))return false;ocrToken.get()}
         ocrWorker.execute {
             fun active()=!closed&&allowed()&&document==epoch&&ocrToken.get()==token
@@ -187,9 +197,10 @@ internal class ComicReaderController(private val context: ()->Context?,private v
                         state=if(result.optString("state")=="ready")"ready" else "unavailable"
                     }
                     revision++
+                    if(!ahead)pageRevisions[index]=revision
                 }
                 if(active()&&!ahead)schedulePageAudio()
-            } catch(_: Throwable){synchronized(lock){if(active()&&!ahead){pages[index]=JSONObject().put("state","error");state="unavailable";revision++}}}
+            } catch(_: Throwable){synchronized(lock){if(active()&&!ahead){pages[index]=JSONObject().put("state","error");state="unavailable";revision++;pageRevisions[index]=revision}}}
         }
         return true
     }
@@ -215,14 +226,15 @@ internal class ComicReaderController(private val context: ()->Context?,private v
     fun status(epoch: Long,known: Long): String=synchronized(lock){
         if(closed)return "{}"
         val cached=prefetch.snapshot()
-        val keys=pages.flatMap {(page,data)->val rows=data.optJSONArray("blocks") ?: JSONArray();(0 until rows.length()).mapNotNull {selected(document,page,rows.getJSONObject(it).optInt("id",-1))?.key}}
-        val j=JSONObject().put("ready_audio",prefetch.readyCount(keys)).put("audio_bytes",cached.second).put("first_audio_ms",firstAudioMs).put("hover_audio_ms",hoverAudioMs).put("warm_hit",warmHit).put("epoch",document).put("revision",revision).put("state",state).put("speech",speechState).put("finished",finished)
+        // A strip's many sections are not gone through ten times a second for a number.
+        val keys=if(sections)emptyList() else pages.flatMap {(page,data)->val rows=data.optJSONArray("blocks") ?: JSONArray();(0 until rows.length()).mapNotNull {selected(document,page,rows.getJSONObject(it).optInt("id",-1))?.key}}
+        val j=JSONObject().put("ready_audio",if(sections)cached.first else prefetch.readyCount(keys)).put("audio_bytes",cached.second).put("first_audio_ms",firstAudioMs).put("hover_audio_ms",hoverAudioMs).put("warm_hit",warmHit).put("epoch",document).put("revision",revision).put("state",state).put("speech",speechState).put("finished",finished)
         j.put("speech_error",speechError).put("preparation_error",prefetch.lastFailure).put("speech_runaways",speech.runaways)
         if(BuildConfig.DEBUG)j.put("tts_runtime",runtime.stats())
             .put("ocr_cache_hits",cacheHits).put("ocr_cache_pages",pageCache.size()).put("ahead_ready",aheadReady).put("ahead_audio_ready",prefetch.readyCount(aheadAudioKeys)).put("all_ready_audio",cached.first)
             .put("ocr_preparation_ms",JSONObject().put("verify",ocrVerifyMs).put("load",ocrLoadMs))
         if(epoch!=document)return j.toString()
-        if(known!=revision){val array=JSONArray();pages.toSortedMap().forEach {(id,page)->
+        if(known!=revision){val array=JSONArray();pages.filterKeys {!sections||(pageRevisions[it] ?: 0L)>known}.toSortedMap().forEach {(id,page)->
             // Native raw lines/verification strings are diagnostic only; do not send them every frame.
             array.put(JSONObject().put("page",id).put("page_size",page.optJSONArray("page_size"))
                 .put("blocks",page.optJSONArray("blocks") ?: JSONArray()).put("state",page.optString("state"))

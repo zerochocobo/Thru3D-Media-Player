@@ -75,6 +75,16 @@ public:
         grow_ = enabled;
         reset();
     }
+    /** Off (0) by default. The model output that fills the whole near range: a scene whose 5/95 band is narrower is not
+     * stretched to all of it. For a model whose output says how deep the scene is (Thru3D since 2026-12-31): people far
+     * away then get no more than their share of the parallax, and narrower gaps beside their faces. Before the first frame or
+     * at a reset: a change does not start the scene again. */
+    void set_floor(float range) { floor_ = range > 0 ? range : 0.f; }
+    /** Off by default; needs set_floor. Less parallax for what is far, so that narrower gaps open beside faces far away: only
+     * the far part of the near map is pressed together (kFarKnee; what is nearer keeps its place), and a whole shot shallower
+     * than the floor loses its parallax in the same proportion once more. Applied to the output alone: nothing that is kept
+     * from frame to frame sees it. */
+    void set_far_ease(bool enabled) { far_ease_ = enabled; }
     const growth::Field& growth() const { return growth_; }
     /** Temporal smoothing speed: per-frame rates of the depth base and of the near band are multiplied
      * by speed (1 = PTMediaServer defaults, 2 = settles twice as fast, at most rate 1). */
@@ -99,6 +109,9 @@ public:
         cx_ = x; cy_ = y; cw_ = width; ch_ = height;
     }
 
+    static constexpr float kFarKnee = 0.6f;     // far ease: near values below this are pressed together, those above are left alone
+    static constexpr float kFarPress = 0.6f;    // far ease: how much the farthest loses
+    static constexpr float kFarFollow = 0.01f;  // far ease: how fast a shot's gain follows its spread, per source frame (4 s at 24 fps)
     // Scene lock. Foundation S01E02 4:58-14:00, 12,996 frames, 4K px of disparity at strength 50%:
     // still 24 px tiles travelled 5.01 px within 2 s (worst 5% 16.7, 40% of them above 4 px) with the
     // frame-to-frame filter, and 2.07 / 1.73 / 1.53 px at 0.02 / 0.01 / 0.005 with the scene anchor
@@ -171,7 +184,11 @@ private:
     float scale_s_ = 1.f, scale_b_ = 0.f; // the scale and offset last fitted in this scene
     uint64_t flat_frames_ = 0, anchor_fits_ = 0;
     int cx_ = 0, cy_ = 0, cw_ = 0, ch_ = 0; // content rectangle (cw_ 0: the whole map)
-    float lo_ = 0, hi_ = 1;
+    float lo_ = 0, hi_ = 1, floor_ = 0;
+    bool far_ease_ = false;
+    float depth_ = 0; // the scene's own spread, followed slowly (far ease)
+    void ease_far(float* near) const;
+    float range() const { return std::max(hi_ - lo_, floor_); } // what is brought to 0..1, from lo_ up
     std::vector<float> near_, base_cur_, base_prev_, base_warp_, tmp_, alpha_;
     std::vector<uint8_t> gray_;
     std::vector<float> small_cur_, small_prev_, resid_small_;

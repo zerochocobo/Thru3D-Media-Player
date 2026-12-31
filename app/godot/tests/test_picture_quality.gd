@@ -186,6 +186,14 @@ func _run() -> void:
 	state.grade_curves_locked = false
 	menu.refresh()
 	check(menu._adjust_rows[450 + keys.find("gamma")].button.enabled and menu._leaves_layer("gamma"), "Without the mode gamma works as before, with its warning")
+	state.picture_quality_blocker = "packed"
+	state.grade_curves_locked = true
+	menu.refresh()
+	check(not menu._adjust_rows[450 + keys.find("gamma")].button.enabled and not menu._leaves_layer("gamma")
+		and menu._tips[450 + keys.find("gamma")] == "Unavailable while Native passthrough is on", "Native passthrough locks gamma and says so: %s" % menu._tips.get(450 + keys.find("gamma")))
+	state.picture_quality_blocker = ""
+	state.grade_curves_locked = false
+	menu.refresh()
 	state.source_size = "1920 x 1080"
 	state.shown_picture = {"size": [3840, 2160], "upscaled": true, "reduced": false}
 	check("3840×2160 · Super resolution" in str(menu._info_page()), "The info page shows the enlarged size")
@@ -654,10 +662,10 @@ func _perspective_probe() -> void:
 ## Each setting that keeps Alpha off the layer has its own explanation on the switch.
 func _alpha_blockers() -> void:
 	var texts := {}
-	for key in ["alpha", "alpha_background", "alpha_flat", "alpha_memory", "alpha_fisheye", "3d", "size", "source"]:
+	for key in ["alpha", "alpha_background", "alpha_flat", "alpha_memory", "alpha_fisheye", "3d", "packed", "size", "source"]:
 		check(Menu.PICTURE_QUALITY_BLOCKERS.has(key), "The switch explains " + key)
 		texts[Menu.PICTURE_QUALITY_BLOCKERS.get(key, "")] = true
-	check(texts.size() == 8, "Each reason reads differently")
+	check(texts.size() == 9, "Each reason reads differently")
 
 ## The plugin's eye buffer draw, and no layers: what Qiyu's sharp display has.
 class EyeHost extends RefCounted:

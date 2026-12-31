@@ -129,7 +129,7 @@ static func local_record(catalog: RefCounted, uri: String) -> Dictionary:
 static func progress_time_ms(record: Dictionary) -> int:
 	return int(1000.0 * maxf(float(record.get("opened_at", 0)), float(record.get("progress_at", 0))))
 
-## Only Emby supplies server_played_ms. Within one save interval prefer the headset, including
+## Only Emby and Jellyfin supply server_played_ms. Within one save interval prefer the headset, including
 ## an explicit zero after completion. A server item cannot identify which version was watched.
 static func use_local_progress(node: Dictionary, local: Dictionary) -> bool:
 	if local.is_empty(): return false

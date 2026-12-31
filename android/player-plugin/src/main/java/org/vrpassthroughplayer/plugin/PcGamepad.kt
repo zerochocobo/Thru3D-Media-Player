@@ -18,6 +18,9 @@ internal class PcGamepad(
         const val REMOTE = 2
         const val WAITING = 3
         const val FAILED = 4
+        /** From [send] while a PS5 stream is open but the console has not answered yet, as after a reconnect
+         * with the gamepad still chosen. The same number is in remote_play.inc. */
+        const val NOT_YET = -100
         private const val BOTH_STICKS = 0xc0
         private const val RETURN_MS = 1000L
         private const val LT = 0x10000
@@ -105,7 +108,7 @@ internal class PcGamepad(
         // selecting trigger here until it is safe to send the first PC frame.
         if (mode == WAITING && keys == 0 && hat == 0 && lt < 24 && rt < 24 &&
             abs(x) < 6500 && abs(y) < 6500 && abs(rx) < 6500 && abs(ry) < 6500) {
-            mode = if (send(1,0,0,0,0,0,0,0) == 0) REMOTE else FAILED
+            mode = when (send(1,0,0,0,0,0,0,0)) { 0 -> REMOTE; NOT_YET -> WAITING; else -> FAILED }
         }
         if (mode == REMOTE && returnAt != 0L && now >= returnAt) request(false)
         return mode

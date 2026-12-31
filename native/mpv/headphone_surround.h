@@ -100,12 +100,15 @@ public:
     std::string echo_graph(const std::string& layout, int rate) const {
         const auto channels = track_channels(layout);
         const auto names = scene_->heard(channels);
-        const auto path = store_echo(channels, names.size());
+        // What is above has no echo of its own, so the file is the one of the same track without it.
+        std::vector<std::string> above, below;
+        for (const auto& name : channels) (overhead(name) ? above : below).push_back(name);
+        const auto path = store_echo(below, names.size());
         if (path.empty()) return {};
         const size_t lines = names.size() * 2;
-        // FFmpeg keeps speakers in one order of its own; the two of the echo come last in it.
+        // FFmpeg keeps speakers in one order of its own.
         std::string speakers, copies;
-        for (const char* name : {"FL", "FR", "FC", "LFE", "BL", "BR", "BC", "SL", "SR"})
+        for (const char* name : {"FL", "FR", "FC", "LFE", "BL", "BR", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR", "TSL", "TSR"})
             if (std::find(channels.begin(), channels.end(), name) != channels.end()) {
                 speakers += (speakers.empty() ? "" : "+") + std::string(name); copies += "|" + std::string(name) + "=" + name;
             }
@@ -113,7 +116,11 @@ public:
         text.imbue(std::locale::classic());
         text << std::fixed << std::setprecision(4) << "@thru_surround:lavfi=[asplit[film][wall];[film]pan=" << speakers << copies
              << "[straight];[wall]pan=" << lines << "c";
-        for (size_t at = 0; at < lines; ++at) text << "|c" << at << "=" << names[at / 2];
+        for (size_t at = 0; at < lines; ++at) {
+            text << "|c" << at << "=" << names[at / 2];
+            for (const auto& name : above)
+                for (const auto& [under, share] : SceneRoom::beneath(name, names)) if (under == names[at / 2]) text << "+" << share << "*" << name;
+        }
         text << "[each];amovie=filename=" << path << ",aresample=" << rate << ",pan=" << lines << "c";
         for (size_t at = 0; at < lines; ++at) text << "|c" << at << "=c" << at;
         text << "[ears];[each][ears]afir=irnorm=-1:irfmt=input:minp=4096:maxp=4096:wet=" << 48000.0 / rate << ",pan=DL+DR";

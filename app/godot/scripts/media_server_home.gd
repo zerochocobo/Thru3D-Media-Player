@@ -26,6 +26,7 @@ const KINDS := {
 	"wide": {"visible": 4, "wide": 6, "image": Vector2(0.325, 0.183)},
 	"poster": {"visible": 7, "wide": 10, "image": Vector2(0.177, 0.266)},
 	"portrait": {"visible": 8, "wide": 12, "image": Vector2(0.1525, 0.21)},
+	"words": {"visible": 4, "wide": 6, "image": Vector2(0.325, 0.0)}, # no picture to show: the caption band alone
 }
 ## Rows show their arrows only while the ray is on them (2026-12-03: "too many arrows").
 const ARROW_MARGIN := 0.09
@@ -171,9 +172,10 @@ func draw() -> void:
 	var groups := latest()
 	for k in groups.size():
 		var group: Dictionary = groups[k]
-		var title := I18n.t(str(group.library.title)) if browser.shelf.active() else I18n.t("Latest") + " · " + str(group.get("library", {}).get("title", ""))
+		var place := str(group.get("library", {}).get("title", ""))
+		var title := I18n.t(str(group.library.title)) if browser.shelf.active() else I18n.t("Latest") + (" · " + place if not place.is_empty() else "")
 		# Photos are mostly landscape; films, records and books keep the upright card.
-		var shape := "wide" if str(group.get("library", {}).get("collection_type", "")) == "photos" else "poster"
+		var shape := "wide" if browser.wide_covers() or str(group.get("library", {}).get("collection_type", "")) == "photos" else "poster"
 		top = _draw_row("latest:%d" % k, title, shape, group.items, LATEST + k * 100, top, int(latest_starts.get(str(group.get("library", {}).get("id", k)), 0)),
 			[STRIP_ARROWS + k * 2, STRIP_ARROWS + k * 2 + 1], LATEST_ALL + k)
 	if sections.is_empty() and not browser.busy and menu.status.is_empty():
@@ -268,7 +270,7 @@ func _show_slide(index: int, repaint: bool = true) -> void:
 	if int(item.get("duration_ms", 0)) > 0: meta.append(_duration(int(item.duration_ms)))
 	if int(item.get("rating", 0)) > 0: meta.append("★ %.1f" % (float(item.rating) / 10.0))
 	hero.meta.text = " · ".join(meta)
-	var lines: Array[String] = browser.wrapped_lines(str(item.get("description", "")), 0.64, 17)
+	var lines: Array[String] = browser.wrapped_lines(str(item.get("description", "")), 0.64, 17, 2)
 	if lines.size() > 2: lines = lines.slice(0, 2); lines[1] = menu._fit_title(lines[1] + "…", "", 0.64, 17)
 	hero.overview.text = "\n".join(lines)
 	var caption: Label3D = hero.play.node.get_child(0)
@@ -427,7 +429,7 @@ func _add_cards(strip: Dictionary, indices: Array, options: Dictionary) -> void:
 		var letter: String = options.monogram.call(item, i) if options.has("monogram") else ""
 		var mark := Callable()
 		if not letter.is_empty(): mark = _monogram.bind(letter, picture_centre, card)
-		gallery._picture(picture_node, picture_centre, image - Vector2(0.01, 0.01), card, options.get("eye", {}), mark, mode if strip.has("window_start") else "")
+		if image.y > 0.0: gallery._picture(picture_node, picture_centre, image - Vector2(0.01, 0.01), card, options.get("eye", {}), mark, mode if strip.has("window_start") else "")
 		var label: String = options.caption.call(item, i) if options.has("caption") else EpisodeLabel.numbered(item, " · ")
 		var caption: Label3D = menu._label(menu._fit_title(label, "", image.x - 0.02, 17 if kind == "poster" else 18), Vector3(-image.x / 2 + 0.01, -card_size.y / 2 + TITLE_BAND / 2, 0.008), 17 if kind == "poster" else 18, card)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT

@@ -6,6 +6,8 @@ import java.security.MessageDigest
 /** Accessed under the controller lock. A translated page never falls back to original audio. */
 internal class ComicSpeechRouting {
     companion object {
+        /** Sections of a strip or of the pages around the reader that are kept at once; facing pages are two. */
+        const val SECTIONS=32
         fun originalLanguage(selected: String,detected: String,text: String): String {
             if(selected!="auto")return selected
             // Even one actual kana is Japanese evidence. Do not depend on the
@@ -19,8 +21,10 @@ internal class ComicSpeechRouting {
     private var mode=""
     var language="";private set
     val translated get()=language.isNotEmpty()
+    var pages=2
     private val rows=HashMap<Pair<Int,Int>,Text>()
     fun page(value: Long){epoch=value;rows.clear()}
+    fun forget(page: Int){rows.keys.removeAll {it.first==page}}
     fun mode(value: String,target: String): Boolean {
         require(target.isEmpty()||target in NarrationPolicy.languages)
         if(value==mode&&target==language)return false
@@ -32,7 +36,7 @@ internal class ComicSpeechRouting {
         for(i in 0 until values.length()){
             val row=values.getJSONObject(i);val page=row.getInt("page");val id=row.getInt("id")
             val text=row.getString("text").trim()
-            require(page in 0..1&&id>=0&&text.isNotEmpty()&&text.codePointCount(0,text.length)<=2000)
+            require(page in 0 until pages&&id>=0&&text.isNotEmpty()&&text.codePointCount(0,text.length)<=2000)
             val digest=MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
             require(next.put(page to id,Text(text,language,":translated:$language:$digest"))==null)
         }

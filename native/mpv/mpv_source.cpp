@@ -53,6 +53,7 @@
 #include <android/native_window_jni.h>
 #include "whisper_audio.h"
 #include "headphone_surround.h"
+#include "system_atmos.h"
 #include "room_output.h"
 #include "capture_audio_layout.h"
 #include "audio_layout_state.h"
@@ -1534,6 +1535,16 @@ struct Source final {
             quest::audio::HeadphoneSurround surround(run_command);
             surround.attach(room);
             int64_t surround_checked = 0;
+            bool atmos_ready = false, atmos_on = false; // The headset's own decoder may be asked; it is.
+            // The wish came later than the film, or changed while it plays. Only for a track with the Atmos mark:
+            // the sound of any other would be interrupted for nothing.
+            const auto follow_surround = [&] {
+                if (!atmos_ready) return;
+                const bool wish = [&] { std::lock_guard<std::mutex> lock(commands_mutex); return !desired_surround.empty(); }();
+                if (wish == atmos_on || property(core, "current-tracks/audio/codec") != "eac3" ||
+                    property(core, "current-tracks/audio/codec-profile").find("Atmos") == std::string::npos) return;
+                atmos_ready = quest::audio::system_atmos(core, atmos_on = wish);
+            };
             while (!closing.load() && !render_failed.load()) {
                 control_call.enter("commands", startup_us());
                 configure_color_conversion(core);
@@ -1648,6 +1659,7 @@ struct Source final {
                 if (whisper_serial != whisper.serial) next_snapshot = std::chrono::steady_clock::now();
                 file_volume_step = whisper.step; whisper_level = whisper.enhanced ? 1 : 0; whisper_serial = whisper.serial; whisper_error = whisper.error;
                 if (set_surround) { surround.request(requested_surround, requested_ears, requested_surround_serial); surround_checked = 0; }
+                if (set_surround) follow_surround();
                 if ((surround.wanted || surround.active() || set_surround) && whisper_now - surround_checked >= 100) {
                     surround_checked = whisper_now;
                     surround.update(recorded_layout.empty() ? property(core, "audio-params/channels") : recorded_layout,
@@ -1843,6 +1855,8 @@ struct Source final {
                 if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
                     const auto* log = static_cast<const mpv_event_log_message*>(event->data);
                     log_modules.observe(log->prefix, log->text, startup_us());
+                    if (const auto news = std::string_view(log->text).find("THRU3D_ATMOS "); news != std::string_view::npos)
+                        __android_log_print(ANDROID_LOG_INFO, "QuestMpvSource", "%s", log->text + news);
                     if (audio_layouts.observe(log->prefix, log->text))
                         next_snapshot = std::chrono::steady_clock::now();
                     if (!playback_privacy.load()) {
@@ -1937,6 +1951,12 @@ struct Source final {
                     if (!iso_input && !live_mirror && quest::reads_from_first_packet(property(core, "file-format"), start_ms))
                         mpv_set_property_string(core, "start", "none");
                     set_decoder_rate(core, fel_device && hardware && !layer() ? &fel : nullptr);
+                    // Only sound that is placed around the viewer has a use for speakers above.
+                    if (room && quest::audio::system_atmos_allowed()) {
+                        std::lock_guard<std::mutex> lock(commands_mutex);
+                        atmos_on = !desired_surround.empty();
+                        atmos_ready = quest::audio::system_atmos(core, atmos_on);
+                    }
                     const auto main_video = main_video_track(core);
                     const auto file_format = property(core, "file-format");
                     if (hardware && !software_layer && !iso_input && !live_mirror && fs3d.empty() &&
@@ -2030,7 +2050,7 @@ struct Source final {
                     awaiting_seek_event = false; core_eof.store(false); whisper.invalidate(whisper_now); surround.invalidate();
                     late_frames.interrupted();
                 }
-                else if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) { whisper.invalidate(whisper_now); surround.invalidate(); }
+                else if (event->event_id == MPV_EVENT_AUDIO_RECONFIG) { whisper.invalidate(whisper_now); surround.invalidate(); follow_surround(); }
                 else if (event->event_id == MPV_EVENT_PLAYBACK_RESTART) {
                     if (layer() && !awaiting_seek_event) publish_layer(core, true);
                     if (!awaiting_seek_event) { seek_retry.restarted(startup_us()); restoring_until_us = -1; }

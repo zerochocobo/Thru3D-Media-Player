@@ -38,6 +38,17 @@ struct Biquad {
     }
 };
 
+// Speakers above the listener, as FFmpeg names them: TFL, TFR, TBL, TBR, TSL, TSR, and TC, TFC, TBC in the
+// middle. Films are mixed for ones half way up, those in front and behind 45 degrees to the side.
+inline bool overhead(std::string_view name) { return name.size() > 1 && name[0] == 'T'; }
+inline std::array<double, 3> overhead_way(std::string_view name) {
+    if (name == "TC") return {0, 1, 0};
+    const bool middle = name.back() == 'C';
+    const double turn = (name[1] == 'F' ? (middle ? 0 : 45) : name[1] == 'S' ? 90 : middle ? 180 : 135) * 3.14159265358979323846 / 180;
+    const double flat = std::sqrt(.5);
+    return {(name.back() == 'L' ? -1 : 1) * std::sin(turn) * flat, flat, -std::cos(turn) * flat};
+}
+
 // One of the player's scenes as the seat hears it: where its speakers and walls are, and how it echoes.
 // scene_sound.gd writes the description, one item per line, metres, x to the right and -z ahead:
 //   room x0 y0 z0 x1 y1 z1 | open             the walls, or open air over the ground at y = 0
@@ -98,15 +109,33 @@ public:
     }
 
     // The channels of a track that this scene plays, in the order the ears file has them. The low bass
-    // channel has no direction and no echo: see bass(). Nothing for a layout with other speakers.
+    // channel has no direction and no echo: see bass(). Those above have a direction, and share the echo of
+    // the speaker below them: see beneath(). Nothing for a layout with other speakers.
     std::vector<std::string> heard(const std::vector<std::string>& channels) const {
         std::vector<std::string> result;
         for (const auto& name : channels) {
-            if (name == "LFE") continue;
+            if (name == "LFE" || overhead(name)) continue;
             if (sources(name, channels).empty()) return {};
             result.push_back(name);
         }
         return result;
+    }
+    // Whose echo a channel above the listener goes into, and how much of it. names: what heard() returned.
+    static std::vector<std::pair<std::string, double>> beneath(std::string_view above, const std::vector<std::string>& names) {
+        auto has = [&](const std::string& name) { return std::find(names.begin(), names.end(), name) != names.end(); };
+        const bool front = above.size() > 2 && above[1] == 'F', back = above.size() > 2 && above[1] == 'B';
+        if (above.back() != 'C') {
+            const std::string side(1, above.back());
+            for (const auto& name : front ? std::vector<std::string>{"F" + side} : back ? std::vector<std::string>{"B" + side, "S" + side, "BC"}
+                : std::vector<std::string>{"S" + side, "B" + side, "BC"}) if (has(name)) return {{name, 1}};
+            return {{"F" + side, 1}};
+        }
+        if (front && has("FC")) return {{"FC", 1}};
+        if (back && has("BC")) return {{"BC", 1}};
+        for (const char* pair : {back ? "B" : "S", back ? "S" : "B", "F"})
+            if (!(front && *pair != 'F') && has(pair + std::string("L")) && has(pair + std::string("R")))
+                return {{pair + std::string("L"), std::sqrt(.5)}, {pair + std::string("R"), std::sqrt(.5)}};
+        return {};
     }
     int taps() const {
         const double longest = *std::max_element(echo_.decay.begin(), echo_.decay.end());
@@ -117,6 +146,7 @@ public:
         std::vector<Source> result;
         for (size_t channel = 0; channel < channels.size(); ++channel) {
             if (channels[channel] == "LFE") continue;
+            if (overhead(channels[channel])) { result.push_back({static_cast<int>(channel), 1, 0, overhead_way(channels[channel])}); continue; }
             const auto group = nearest_first(sources(channels[channel], channels));
             const double near = length(minus(group.front().at, seat_)), power = loudness(group);
             for (size_t index = 0; index < group.size(); ++index) {

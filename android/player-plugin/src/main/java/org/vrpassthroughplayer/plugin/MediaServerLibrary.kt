@@ -194,6 +194,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                                 else -> JSONObject().put("latest", JSONArray())
                             }
                             "favorite" -> client.favorite(req)
+                            "person" -> (client as? EmbyClient ?: throw MediaServerFailure("Server query unsupported")).person(req)
                             "delete_file" -> client.deleteFile(req)
                             // A window continuing an immersive query knows only the server ID.
                             "browse" -> client.browse(req).put("provider", account.provider)
@@ -262,8 +263,8 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                         client.readImage(id, type, index, tag, width) { decodeCover(http.picture(it, 8 * 1024 * 1024), maxSize = width) }
                     }.getOrElse { original ->
                         if (original is MediaServerFailure && original.code in setOf("Request cancelled", "Server authentication required")) throw original
-                        if (request.has("image_type")) throw MediaServerFailure("Cover unavailable", serverDetail = coverRefusal(original))
-                        val fallback = client.coverFallback(id) ?: throw MediaServerFailure("Cover unavailable")
+                        val fallback = (if (type == "Thumb" || !request.has("image_type")) client.coverFallback(id) else null)
+                            ?: throw MediaServerFailure("Cover unavailable", serverDetail = coverRefusal(original))
                         decodeCover(http.bytes(fallback.uri, 16 * 1024 * 1024), fallback)
                     }
                     try { temporary.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
@@ -342,7 +343,9 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             // the address answered, but not with a byte range (see [rangeAnswer]).
             val rangeless = error.code == "Server does not support seeking"
             val refused = if (error.code == NO_ORIGINAL) streamRefusalWords.matchEntire(error.serverDetail) else null
-            if (error.httpStatus != 404 && refusal.isEmpty() && !remote && !redirected && !unanswered && !rangeless && refused == null) throw error
+            // fnOS answered 400 to every film of an account, and the log could not say to what or why.
+            val rejected = error.httpStatus == 400 && error.serverDetail.isNotEmpty()
+            if (error.httpStatus != 404 && !rejected && refusal.isEmpty() && !remote && !redirected && !unanswered && !rangeless && refused == null) throw error
             // Only fixed labels and flags leave the account scope in playback diagnostics.
             // A redirect that lands on 404 points at a rewriting proxy or a storage link, not the item.
             val context = JSONObject().put("provider", account.provider).put("request", request)
@@ -352,6 +355,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             if (rangeless && rangeAnswer.matches(error.serverDetail)) context.put("range_answer", error.serverDetail)
             if (refused != null) context.put("stream_error", refused.groupValues[1])
                 .put("stream_sources", refused.groupValues[2].toInt()).put("stream_excluded", refused.groupValues[3])
+            if (rejected) MediaServerConnectTrace.filmRefusal(error.serverDetail).forEach { (key, value) -> context.put(key, value) }
             if (redirected) context.put("redirect_host", error.redirectHost)
                 .put("redirect_transport", MediaServerConnectTrace.transportCategory(error.transportError).ifEmpty { "other" })
                 .put("redirect_exception", error.transportError.take(64))

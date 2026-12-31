@@ -245,6 +245,8 @@ func _open_direct_pages() -> void:
 		if remote > 0 and (str(local.get("book_at","")).is_empty() or newer):
 			at = 0 if metadata.get("completed",false) else remote - 1
 	at = clampi(at,0,entries.size() - 1)
+	# Only a series' own list knows how it is read; the server says so for a book opened anywhere else.
+	if not str(metadata.get("reading_direction","")).is_empty(): target.rtl = str(metadata.reading_direction)
 	var page_row: Dictionary = entries[at]
 	menu.remember_playback_context(str(target.uri))
 	menu._playback_context.anchor = parent_position.duplicate(true)
@@ -324,6 +326,10 @@ func history_entry() -> Dictionary:
 	if ready_data.has("cover_jpg"):
 		entry.cover_jpg = ready_data.cover_jpg; entry.cover_generation = cover_generation
 	if target.get("reading") is Dictionary: entry.reading = target.reading.duplicate()
+	if not entry.get("reading",{}).has("page") and menu.catalog and preload("res://scripts/media_privacy.gd").record_allowed(entry.uri):
+		# A strip or a ring belongs to the one book, wherever it is opened from, and so does having left one.
+		var known: Dictionary = menu.catalog.lookup(entry.uri).get("reading",{})
+		if known.has("wrap") or (known.has("page") and entry.get("rtl","") in ["VERTICAL","WEBTOON"]): entry.reading = known.duplicate()
 	return entry
 
 func _container_entry() -> Dictionary:

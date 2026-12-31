@@ -191,7 +191,7 @@ func sync(video: Node3D, frame: Transform3D, config: ConfigFile, requested_facto
 	if not standing.is_equal_approx(local_pose.basis):
 		local_pose.basis = standing
 		mark_changed()
-	var base: Vector2 = video._screen_base
+	var base: Vector2 = video.screen_base_at(angle)
 	var fit := minf(4.5 / maxf(.01, base.x), 2.55 / maxf(.01, base.y))
 	# Fit the actual corners, but never save a 2D wrist tilt as the room's orientation.
 	var shown_angle: float = video.screen_rotation if is_equal_approx(video.base_screen_rotation, angle) else angle

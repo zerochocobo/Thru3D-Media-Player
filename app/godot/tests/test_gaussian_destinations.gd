@@ -292,10 +292,19 @@ func _camera_view(path: String) -> void:
 	viewer.props.stick_mode = mode
 	viewer.props.release("right_hand")
 	viewer.props.pose_source = Callable()
-	viewer.command("size", "hand")
+	var pulled: Transform3D = node.global_transform
+	viewer.command("hand", true)
 	check(not entry.has("zoom_anchor"), "Hand-size pose does not override physical manipulation")
-	viewer.command("size", "real")
-	check(entry.gaussian.global_position.is_equal_approx(eye), "Real size returns to the source camera")
+	viewer.command("hand", false)
+	check(node.global_transform.is_equal_approx(pulled) and entry.has("zoom_anchor"), "Put back, it is as it was pulled and keeps its near pivot")
+	var whole := {"source_uri": viewer.current, "value": 0.0}
+	pivot = node.to_global(entry.zoom_anchor)
+	viewer.command("scale_preview", {"source_uri": viewer.current, "value": viewer.Bar.scale_value(1.3)})
+	check(is_equal_approx(node.global_basis.get_scale().x, 1.3) and node.to_global(entry.zoom_anchor).is_equal_approx(pivot), "The slider magnifies around the near surface too")
+	viewer.command("scale", whole)
+	viewer.command("hand", true)
+	viewer.command("scale", whole)
+	check(is_equal_approx(node.global_basis.get_scale().x, 1.0) and entry.gaussian.global_position.is_equal_approx(eye), "The slider's reset returns from the hand to the source camera")
 	viewer.close()
 	_normal("Closing the camera grid")
 

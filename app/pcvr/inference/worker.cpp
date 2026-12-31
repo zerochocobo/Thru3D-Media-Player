@@ -182,6 +182,9 @@ class Vision final : public Engine {
             stabilizer = std::make_unique<quest::DepthStabilizer>(width, height);
             stabilizer->set_speed(1.5f);
             stabilizer->set_detail_hold(!zip && !photo);
+            // Thru3D's output says how deep a shot is: a shallow one is not stretched, and what is far gets less parallax.
+            stabilizer->set_floor(!zip && !photo ? .8f : 0.f);
+            stabilizer->set_far_ease(!zip && !photo);
             bars = {};
         }
         forget();

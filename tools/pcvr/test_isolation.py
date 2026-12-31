@@ -164,7 +164,7 @@ class BoundaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             remote.without_console(text[text.index("API jint JNICALL PC(start)"):] + "int psLeft;\n")
         text = git("show", "HEAD:android/player-plugin/src/main/java/org/vrpassthroughplayer/plugin/PcConnection.kt").decode("utf-8")
-        remote_kotlin.without_console(text)
+        self.assertIn("vrPad.choose(x == 1)", remote_kotlin.without_console(text))
 
     def test_exported_shared_menus(self):
         for name in ("main.gd", "library_menu.gd", "modern_ui/library.gd"):

@@ -43,13 +43,30 @@ internal class InterleaveReadCache(private val source: StreamSource,
     private var clock = 0L
     private class YieldRead : IOException("Shared upstream yielded")
     private class Demand(val owner: Any)
-    private class Flight(val reader: StreamSource.Reader, val demand: Demand, val speculative: Boolean) {
+    private class Flight(val reader: StreamSource.Reader, val demand: Demand, val speculative: Boolean, val window: Window, private val opened: Boolean) {
         val startedAt = System.nanoTime()
         @Volatile var yielded = false
         @Volatile var finished = false
-        /** Healthy reads return within these bounds; only a stalled one yields the origin. */
-        fun stalled(now: Long) = now - startedAt > if ((reader as? OriginProgress)?.awaitingResponse == true) RESPONSE_GRACE_NS else BODY_GRACE_NS
+        private val awaiting get() = (reader as? OriginProgress)?.awaitingResponse == true
+        /** A new connection's body starts with its answer: counted from the question, a drive that is slow to answer
+         * would be ended the moment it does. 0 until someone who waits has seen the answer. */
+        @Volatile private var bodyAt = 0L
+        private fun bodyTime(now: Long): Long {
+            if (!opened || reader !is OriginProgress) return now - startedAt
+            if (bodyAt == 0L) bodyAt = now
+            return now - bodyAt
+        }
+        /** Healthy reads return within these bounds, [patience] times longer on a slow drive; only a stalled
+         * one yields the origin. */
+        fun stalled(now: Long, patience: Double) = if (awaiting) { bodyAt = 0L; now - startedAt > RESPONSE_GRACE_NS * patience }
+            else bodyTime(now) > BODY_GRACE_NS * patience
+        /** For a reader that waits for these very bytes: a new connection would have to be answered first, and
+         * would be ended just the same (eighty in a row). Only a body that went silent is given up. */
+        fun silent(now: Long) = if (awaiting) { bodyAt = 0L; false } else bodyTime(now) > SILENT_BODY_NS
     }
+    /** 1 while the drive answers a new connection within half a second. A slower answer, and every connection
+     * ended before its answer, raise it: ended ever again at the same moment, no connection would arrive. */
+    private var patience = 1.0
     private val flights = ConcurrentHashMap.newKeySet<Flight>()
     @Volatile private var upstreamBytes = 0L
     private val cachedBytes = AtomicLong()
@@ -178,8 +195,13 @@ internal class InterleaveReadCache(private val source: StreamSource,
                             try { return miss(window, offset, buffer, length, demand).also { arrived(offset, offset + it) } }
                             finally { window.owner = null; ioDone.signalAll() }
                         }
-                        // Every usable origin is busy. Preempt only a stalled read.
-                        if (limited) flights.firstOrNull { it.demand !== demand && it.stalled(System.nanoTime()) }?.let {
+                        // Every usable origin is busy. Preempt only a stalled read, and not the
+                        // one that fetches what this reader waits for.
+                        val mine = extending(offset)?.takeIf { it.owner != null }
+                        val now = System.nanoTime()
+                        if (limited) flights.firstOrNull { it.demand !== demand && !it.yielded &&
+                                if (mine != null) it.window === mine && it.silent(now) else it.stalled(now, patience) }?.let {
+                            if (mine == null) patience = minOf(patience * 2, MAX_PATIENCE)
                             lock.unlock()
                             try { yieldFlight(it) } finally { lock.lock() }
                         }
@@ -232,7 +254,8 @@ internal class InterleaveReadCache(private val source: StreamSource,
                     // a short burst to the other consumer.
                     val aheadDeadline = System.nanoTime() + readAheadBudgetMs*1_000_000
                     try {
-                        while (readAheadBytes > window.io.size && window.end < aheadEnd && System.nanoTime() < aheadDeadline) {
+                        // Given up to another reader meanwhile: a new connection is not worth opening for what nobody asked for.
+                        while (readAheadBytes > window.io.size && window.reader != null && window.end < aheadEnd && System.nanoTime() < aheadDeadline) {
                             if (cancelled()) throw IOException("Request cancelled")
                             fill(window, minOf(aheadEnd - window.end, window.io.size.toLong()).toInt(), demand, aheadDeadline)
                         }
@@ -262,9 +285,8 @@ internal class InterleaveReadCache(private val source: StreamSource,
         }
     }
 
-    /** Caller holds the gate. The window this offset extends (or a new one) with
-     * an origin slot available, or null while every usable origin is busy. */
-    private fun claim(offset: Long): Window? {
+    /** Caller holds the gate. The window whose next bytes lead to this offset. */
+    private fun extending(offset: Long): Window? {
         var window = windows.firstOrNull { offset == it.end }
         if (window == null && (audioPackets != null || limited || paired)) {
             // MOV can skip tiny AAC between video packets, or video
@@ -275,6 +297,13 @@ internal class InterleaveReadCache(private val source: StreamSource,
             window = windows.filter { it.end < offset && offset - it.end <= maxForwardGapBytes }
                 .maxByOrNull { it.end }
         }
+        return window
+    }
+
+    /** Caller holds the gate. The window this offset extends (or a new one) with
+     * an origin slot available, or null while every usable origin is busy. */
+    private fun claim(offset: Long): Window? {
+        var window = extending(offset)
         if (window?.owner != null) return null
         if (window == null) {
             val storage = if (windows.size == windowCount) {
@@ -307,10 +336,11 @@ internal class InterleaveReadCache(private val source: StreamSource,
     /** Caller holds the gate and owns origin IO on the window. The gate is released
      * only around the network read itself; bytes are committed under it. */
     private fun fill(window: Window, wanted: Int, demand: Demand, deadline: Long = Long.MAX_VALUE, retried: Boolean = false): Int {
-        if (window.reader == null) { window.reader = source.open(); opens++ }
+        val opened = window.reader == null
+        if (opened) { window.reader = source.open(); opens++ }
         val offset = window.end
         val reader = window.reader!!
-        val active = Flight(reader, demand, deadline != Long.MAX_VALUE)
+        val active = Flight(reader, demand, deadline != Long.MAX_VALUE, window, opened)
         flights.add(active)
         // Bound each speculative read itself, not just the gap between reads.
         val timeout = if (limited && active.speculative) cancellations.schedule(
@@ -339,6 +369,7 @@ internal class InterleaveReadCache(private val source: StreamSource,
             throw failure
         }
         if (n !in 1..wanted) throw IOException("Invalid upstream read")
+        if (opened) patience = ((System.nanoTime() - active.startedAt) / QUICK_ANSWER_NS).coerceIn(1.0, MAX_PATIENCE)
         val at = (offset % windowBytes).toInt()
         val first = minOf(n, windowBytes - at)
         window.io.copyInto(window.bytes, at, 0, first)
@@ -367,6 +398,9 @@ internal class InterleaveReadCache(private val source: StreamSource,
         // 115 responses through the loopback proxy can take ~0.5 s to start.
         private const val RESPONSE_GRACE_NS = 750_000_000L
         private const val BODY_GRACE_NS = 300_000_000L
+        private const val QUICK_ANSWER_NS = 500_000_000.0
+        private const val MAX_PATIENCE = 14.0 // about ten seconds: asking for a new address and then the answer
+        private const val SILENT_BODY_NS = 5_000_000_000L
         // A reader with enough for now stops reading; nobody waits for that one.
         private const val PLACE_ALIVE_NS = 400_000_000L
         private const val PAIRED_PATIENCE_NS = 3_000_000_000L

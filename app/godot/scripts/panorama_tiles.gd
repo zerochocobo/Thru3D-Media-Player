@@ -57,6 +57,11 @@ func _stop_session() -> void:
 	_stereo=false; _strength=-1.0; _plan_session=0; _planned_direction=Vector3.ZERO; _clock=0.0
 	_last_view=Vector3.ZERO; _upload_delay=0.0
 
+## Flips the tiles with the picture under them. Their own space stays the file's, so which ones to fetch follows by itself.
+func flip(axes: Vector2i) -> void:
+	basis=Basis.from_scale(Vector3(1-2*axes.x,1-2*axes.y,1))
+	if not tiles.is_empty(): _update_materials()
+
 func _exit_tree() -> void:
 	clear()
 	if _thread: _thread.wait_to_finish(); _thread=null
@@ -116,7 +121,7 @@ func _process(delta: float) -> void:
 		if session<=0: error="Panorama detail unavailable"; return
 	_update_materials()
 	var forward: Vector3=global_basis.inverse()*(-photo.view_camera.global_basis.z) if photo.view_camera else Vector3.FORWARD
-	if photo.inspect: forward=photo._detail_direction
+	if photo.inspect: forward=basis.inverse()*photo._detail_direction
 	forward=forward.normalized()
 	# The base is already stereoscopic everywhere. During a brisk turn keep using it
 	# and retain at most one pending tile instead of submitting texture uploads mid-turn.
@@ -221,7 +226,7 @@ func apply_color_grade(grade: RefCounted) -> void:
 func _update_materials() -> void:
 	var opacity: float=photo.material.get_shader_parameter("presentation_opacity")
 	var revealed: bool=photo._reveal_seconds==0
-	var detail_state := [visible and photo.inspect]
+	var detail_state := [visible and photo.inspect,photo.active_mirror()]
 	if detail_state[0]:
 		for key in ["detail_forward","detail_right","detail_up","content_zoom"]:
 			detail_state.append(photo._detail_material.get_shader_parameter(key))
@@ -230,6 +235,7 @@ func _update_materials() -> void:
 	for cell in tiles: _sync_tile(tiles[cell],details[cell])
 
 func _sync_tile(tile: MeshInstance3D, detail: MeshInstance3D) -> void:
+	for target in [tile,detail]: target.material_override.set_shader_parameter("mirror_axes",Vector2(photo.active_mirror()))
 	tile.material_override.set_shader_parameter("opacity",photo.material.get_shader_parameter("presentation_opacity"))
 	tile.visible=photo._reveal_seconds==0
 	detail.visible=visible and photo.inspect

@@ -61,7 +61,7 @@ func draw_star(menu: Node, index: int, centre: Vector2, size: Vector2, caption_y
 
 func highlight(menu: Node) -> void:
 	var changed := []
-	var hovered: Array = menu._hover.values()
+	var hovered: Array = menu.highlighted_targets()
 	for star in stars:
 		var show: bool = star.on or hovered.has(star.card) or hovered.has(star.target)
 		if star.node.visible != show:

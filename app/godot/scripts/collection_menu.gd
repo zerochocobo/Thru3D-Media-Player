@@ -204,10 +204,10 @@ func make_actions(row_id: int) -> void:
 	menu.set_meta("composition_adopting", false)
 	menu.adopt_row_nodes(row_id - menu.ROW_BASE, menu._buttons.slice(buttons), pending.parent.get_children().slice(children), pending.tile)
 
-## Row targets of the cards under a ray, by the card or one of its actions.
+## Row targets of the cards lit under a ray, by the card or one of its actions.
 func _hovered_rows() -> Dictionary:
 	var hovered := {}
-	for value in menu._hover.values():
+	for value in menu.highlighted_targets(true):
 		var id := int(value)
 		if menu._row_target(id): hovered[id] = true
 		for base in CARD_ACTIONS:

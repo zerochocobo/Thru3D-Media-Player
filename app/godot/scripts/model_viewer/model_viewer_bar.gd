@@ -19,7 +19,7 @@ static var SELECTED: Color:
 const PREVIOUS_MODEL := 1
 const SHELF := 2
 const NEXT_MODEL := 3
-const SIZES := 10
+const HAND := 10
 const RESET := 20
 const STRAIGHTEN := 21
 const TURNTABLE := 22
@@ -53,7 +53,6 @@ const POSE_NAME := 79
 const POSE_CONFIRM := 80
 const POSE_NAME_BACK := 81
 const CARD := 100
-const SIZE_MODES := [["10x", "10:1", "Ten times"], ["real", "1:1", "Actual size"], ["hand", "palm", "Hand size"], ["10", "1:10", "One tenth"], ["100", "1:100", "One hundredth"]]
 const SHELF_TABS := [["recent", "Recently viewed"], ["items", "My items"], ["folder", "This folder"]]
 const WIDTH := 0.74
 const SHELF_WIDTH := 0.88
@@ -92,6 +91,10 @@ var _watch_fps_until := 0
 var _slow_since := -1
 var _limit_label: Label3D
 var _limit_target := -1
+var _scale_target := -1
+var _shown_scale := 0.0
+var _size_readout: Label3D
+var _count_readout: Label3D
 var _prior_limit := -1
 
 func _ready() -> void:
@@ -209,6 +212,10 @@ func _preview_control(key: String, value: Variant) -> void:
 		var slider: Dictionary = _choices.sliders[_limit_target]
 		composition_nodes_changed.emit([slider.node, slider.reset.node])
 		return
+	if key == "scale":
+		command.emit("scale_preview", value)
+		_name_scale(scale_at(float(value.value)))
+		return
 	if key == "animation_speed" or key.begins_with("joint_rotate_"):
 		command.emit(key, value)
 		var slider: Dictionary = _choices.sliders.get(_choices.capture.get("target", -1), {})
@@ -237,6 +244,9 @@ func _draw() -> void:
 	_fps_readout = null
 	_limit_label = null
 	_limit_target = -1
+	_scale_target = -1
+	_size_readout = null
+	_count_readout = null
 	_detail_heading = null
 	_showing_warning = false
 	_clear_layout()
@@ -272,34 +282,59 @@ func _right(text: String, point: Vector2, size: int, ink: Color) -> Label3D:
 func _divider(x: float, y: float) -> void:
 	_decoration(Vector2(0.002, ROUND * 0.62), Vector2(x, y), Color(UiTheme.color("label"), 0.16))
 
-## Buttons that are one choice among several, sharing one pill: the chosen one is filled.
-func _segments(base: int, options: Array, chosen: String, left: float, y: float, width: float) -> float:
-	# Under the buttons, not over them: a control plate below the button tiles.
-	var pill := _quad(Vector2(width * options.size() + 0.012, ROUND + 0.006), Vector3(left + width * options.size() * 0.5, y, 0.001), TILE, 11)
-	pill.material_override.render_priority = 10
-	pill.material_override.set_shader_parameter("corner_radius", (ROUND + 0.006) * 0.5)
-	add_child(pill)
-	_decorations.append(pill)
-	var limited: Array = _state.get("limited_sizes", [])
-	for index in options.size():
-		var option: Array = options[index]
-		var centre := Vector2(left + width * (index + 0.5), y)
-		var on := str(option[0]) == chosen
-		var capped := limited.has(option[0])
-		var maximum: bool = option[0] == "10x" and capped
-		var glyph := str(option[1])
-		# The largest usable preset replaces 10:1 when the model's file units are too large.
-		var text_only := glyph.contains(":")
-		var caption := I18n.t("Maximum") if maximum else glyph if text_only else ""
-		_button(base + index, caption, centre, Vector2(width - 0.006, ROUND - 0.006), not capped or maximum, "" if text_only else glyph, on)
-		if maximum: set_label_size(_buttons.back().node.get_child(0), TEXT_AUX)
-		_buttons.back().node.material_override.set_shader_parameter("corner_radius", (ROUND - 0.006) * 0.5)
-		if not on:
-			# Flat on the shared plate from the first frame, not only once a pointer has passed.
-			_buttons.back().base_color = Color(TILE, 0.0)
-			_buttons.back().node.material_override.set_shader_parameter("surface_color", Color(TILE, 0.0))
-		_tips[base + index] = I18n.t("Maximum" if maximum else str(option[2]))
-	return left + width * options.size()
+## The slider runs in hundredths of a power of ten, so a hand's breadth is as many times larger
+## anywhere along it, and nought is actual size.
+static func scale_at(value: float) -> float:
+	return pow(10.0, value / 100.0)
+
+static func scale_value(scale: float) -> float:
+	var value := 100.0 * log(maxf(scale, 0.000001)) / log(10.0)
+	# A model's own numbers are single precision: 1 has to read as 1, for the reset to know it is there.
+	return roundf(value) if absf(value - roundf(value)) < 0.01 else value
+
+func _draw_scale(centre: Vector2, width: float) -> void:
+	var limits: Variant = _state.get("scale_range")
+	var known := limits is Vector2
+	var span := Vector3(scale_value(limits.x), scale_value(limits.y), 1) if known else Vector3(0, 0, 1)
+	_shown_scale = float(_state.get("scale", 1.0))
+	_choices.field(null, {"key": "scale", "slider": true, "span": span, "value": clampf(scale_value(_shown_scale), span.x, span.y),
+		"ticks": [0] if known and span.y > 0.0 else [], "unit": "", "value_width": 0.092, "source_uri": _state.get("id", ""),
+		"reset_value": scale_value(float(_state.get("scale_reset", 1.0)))}, centre, width, 0.068)
+	for target in _choices.sliders:
+		if _choices.targets[target].key == "scale": _scale_target = target
+	# Its hint goes under it: above are the lengths, which are what a drag is watched by.
+	for button in _buttons:
+		if button.target == _scale_target: button["tip_below"] = true
+	if known: _tips[_scale_target] = I18n.t("Size") + "\n" + I18n.t("Or pull with both hands: hold both grips, or pinch")
+	_name_scale(scale_at(float(_choices.capture.value)) if _scaling() else _shown_scale)
+
+func _scaling() -> bool:
+	return _choices.capture.get("item", {}).get("key", "") == "scale" and _choices.capture.has("value")
+
+## The number beside the slider, written the way a scale model says it.
+func _name_scale(scale: float) -> void:
+	var slider: Dictionary = _choices.sliders.get(_scale_target, {})
+	if slider.is_empty(): return
+	slider.label.text = _ratio(scale)
+	composition_nodes_changed.emit([slider.node, slider.reset.node])
+
+## Two hands, a stick or the slider changed the size: the slider and the measurements follow in
+## place, since redrawing the menu every frame of it would be felt.
+func update_scale(scale: float) -> void:
+	if view != "bar" or not _choices.sliders.has(_scale_target) or is_equal_approx(scale, _shown_scale): return
+	_shown_scale = scale
+	if not _scaling():
+		var span: Vector3 = _choices.sliders[_scale_target].span
+		_choices._refresh_slider(_scale_target, clampf(scale_value(scale), span.x, span.y))
+		_name_scale(scale)
+	if not is_instance_valid(_size_readout): return
+	_state.scale = scale
+	_size_readout.text = _measurements(_state.size, scale)
+	var changed: Array = [_size_readout]
+	if is_instance_valid(_count_readout):
+		_count_readout.position.x = -WIDTH * 0.5 + 0.035 + text_width(_size_readout.text, TEXT_AUX)
+		changed.append(_count_readout)
+	composition_nodes_changed.emit(changed)
 
 func _measurements(size: Array, scale: float, common_unit: bool = false) -> String:
 	var facts: Array = []
@@ -399,12 +434,14 @@ func _draw_bar(extra: float) -> void:
 	else:
 		line = _measurements(size, scale)
 	var readout := _left(line, Vector2(left, top - 0.092), TEXT_AUX, 0.5, MUTED)
-	if total > 0 and status.is_empty(): _splat_readout = readout
+	if status.is_empty():
+		if total > 0: _splat_readout = readout
+		elif size.size() == 3: _size_readout = readout
 	if status.is_empty() and int(_state.get("triangles", 0)) > 0:
 		# Over what this headset draws smoothly, the count says so by its colour.
 		var heavy: bool = _state.get("heavy", false)
 		var count := (" · " if not line.is_empty() else "") + I18n.t("%s triangles") % _count(int(_state.triangles))
-		_left(count, Vector2(left + text_width(line, TEXT_AUX), top - 0.092), TEXT_AUX, 0.2, UiTheme.color("warning") if heavy else MUTED)
+		_count_readout = _left(count, Vector2(left + text_width(line, TEXT_AUX), top - 0.092), TEXT_AUX, 0.2, UiTheme.color("warning") if heavy else MUTED)
 	var gaussian := bool(_state.get("gaussian", false))
 	var kept: bool = _state.get("kept", false)
 	if has_joints:
@@ -426,7 +463,9 @@ func _draw_bar(extra: float) -> void:
 	_round(SHELF, "grid", Vector2(x + PITCH, y), ROUND, true, false, I18n.t("Models"))
 	_round(NEXT_MODEL, "next", Vector2(x + PITCH * 2, y), ROUND, _state.get("has_next", false), false, I18n.t("Next model"))
 	_divider(x + PITCH * 2.5 + 0.004, y)
-	_segments(SIZES, SIZE_MODES, str(_state.get("scale_mode", "real")), group, y, 0.082)
+	var near: bool = str(_state.get("scale_mode", "")) == "hand"
+	_draw_scale(Vector2((group - x - ROUND * 0.5 - 0.008) * 0.5, y), -x - ROUND * 0.5 - 0.008 - group)
+	_round(HAND, "palm", Vector2(-x, y), ROUND, _state.has("scale_range"), near, I18n.t("Put it back where it was" if near else "Hand size"))
 	# Second row: how it stands, how it is lit, what is drawn round it.
 	y -= PITCH + 0.004
 	_round(RESET, "recenter", Vector2(x, y), ROUND, true, false, I18n.t("Put it back in front of you"))
@@ -662,6 +701,7 @@ func _activate(target: int) -> void:
 			view = "shelf"; page = 0; refresh()
 		SHELF_BACK:
 			view = "bar"; refresh()
+		HAND: command.emit("hand", str(_state.get("scale_mode", "")) != "hand")
 		RESET: command.emit("reset", null)
 		STRAIGHTEN: command.emit("straighten", null)
 		TURNTABLE: command.emit("turntable", not _state.get("turntable", false))
@@ -704,8 +744,7 @@ func _activate(target: int) -> void:
 		NEXT:
 			page += 1; refresh()
 		_:
-			if target >= SIZES and target < SIZES + SIZE_MODES.size(): command.emit("size", SIZE_MODES[target - SIZES][0])
-			elif target >= TABS and target < TABS + SHELF_TABS.size():
+			if target >= TABS and target < TABS + SHELF_TABS.size():
 				shelf_tab = SHELF_TABS[target - TABS][0]; page = 0; refresh()
 			elif target >= CARD and target < CARD + _cards.size():
 				command.emit("open", _cards[target - CARD])

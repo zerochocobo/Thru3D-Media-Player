@@ -1,7 +1,7 @@
 extends Node
 ## Quest and PICO packages: opens the system window (QuestPanelActivity), a plain Android screen
 ## with its own player. The window shares files with this app, never live engine objects: the film on
-## screen crosses over by its name and position, both ways.
+## screen or the open book crosses over by its name and position, both ways.
 const I18n := preload("res://scripts/i18n.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const DepthPosition := preload("res://scripts/depth_position.gd")
@@ -11,7 +11,11 @@ const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
+const SoundField := preload("res://scripts/sound_field.gd")
+const SoundEars := preload("res://scripts/sound_ears.gd")
 const Geometry := preload("res://scripts/video_geometry.gd")
+const UiTheme := preload("res://scripts/ui_theme.gd")
+const Methods := preload("res://scripts/platform_methods.gd")
 ## The very end would finish the film again on arrival.
 const END_MARGIN_MS := 1500
 const SUBTITLE_WAIT_MS := 15000
@@ -23,6 +27,10 @@ const CARRIED := ["file://", "smb://", "cloud://", "medialib://", "http://"]
 const AWAY := -1000.0 # metres down
 ## The films after the one that moves; a list can be too long for the switch itself.
 const QUEUE := "user://window_queue.json"
+## Where the books stopped that the window may open from its own list.
+const PLACES := "user://window_books.json"
+const MAX_PLACES := 300
+const WINDOW_COLORS := ["panel", "tile", "text", "muted", "accent", "primary_ink", "primary_hover", "selected", "hover", "track", "knob", "danger"]
 var app: Node
 var bridge: Object
 enum { HERE, BACK, ASKED } # BACK: this app came to the front, ASKED: the window is asked for its film
@@ -32,6 +40,7 @@ var _subtitle_until := 0
 var depth := {} # 2D to 3D chosen in the window, the same
 var _leaving := "" # the film for the window, while the last pictures turn black
 var _leaving_frames := 0
+var book_away := false # the open book is being read in the window
 var _facing := 0.0 # seconds left to look back from the button to the film
 var _left_menu: Node3D
 var _hidden := {} # what the black picture replaced; empty while the scene shows
@@ -64,7 +73,7 @@ func _process(delta: float) -> void:
 		_show_scene()
 	if not subtitle.is_empty() and not app.video.parked: _show_subtitle()
 	if not depth.is_empty() and not app.video.parked: _show_depth()
-	if state == HERE and not app.video.parked: return
+	if state == HERE and not app.video.parked and not book_away: return
 	# With the headset only: until then the window may still be the one in use, or just opening.
 	if not app._input_focused() or bridge.busy(): return
 	if state != ASKED:
@@ -75,8 +84,14 @@ func _process(delta: float) -> void:
 	state = HERE
 	var left: String = bridge.take_film()
 	var film: Variant = JSON.parse_string(left) if not left.is_empty() else null
-	if film is Dictionary and not str(film.get("uri", "")).is_empty(): receive(film)
-	# The window left nothing for it: the film waits where it went.
+	var away := book_away
+	book_away = false
+	if FileAccess.file_exists(PLACES): DirAccess.remove_absolute(PLACES)
+	if film is Dictionary:
+		# Before a film that takes its place here, which would close it where it was.
+		receive_books(film, away)
+		if not str(film.get("uri", "")).is_empty(): receive(film)
+	# The window left nothing for it: the film waits where it went, and so does the book.
 	if app.video.parked: app.video.unpark(int(playing_film().get("position_ms", 0)), false)
 
 ## The film playing now if the window can play it too: an ordinary file, here or on a network source. The window
@@ -98,7 +113,8 @@ func playing_film() -> Dictionary:
 		# Alternating frames it can: there the pair is only made while playing.
 		"layout": 0 if video.swap_eyes and not video.frame_sequential else packed, "packed": packed, "half": layout > 2,
 		"depth": video.depth_requested and layout == 0, "sequential": video.frame_sequential,
-		"swapped": video.frame_sequential and video.swap_eyes, "paired": _decoder_pair(video)}
+		"swapped": video.frame_sequential and video.swap_eyes, "paired": _decoder_pair(video),
+		"around": video.film_sound.choice != SoundField.STEREO}
 	var details: Dictionary = video.media.playback.get("details", {})
 	for track in details.get("audio_tracks", []):
 		# Sound added by this app (a cloned voice) is not in the file.
@@ -200,11 +216,52 @@ func receive(film: Dictionary) -> void:
 		if seen.uri != uri and not video.recent_files.lookup(seen.uri).is_empty():
 			video.recent_files.save_progress(seen.uri, at, length, at >= length - END_MARGIN_MS, true)
 
+## The open book, if the window can go on with it.
+func reading_book() -> Node3D:
+	var book: Node3D = app.book
+	if book == null or not book.can_carry() or not CARRIED.any(func(scheme): return book.uri.begins_with(scheme)): return null
+	return null if book.uri.begins_with("cloud://hidden115-") else book
+
+## The book the window had last, and those it closed before.
+func receive_books(left: Dictionary, away: bool) -> void:
+	var before: Array = left.get("books", [])
+	if not left.get("book") is Dictionary and before.is_empty(): return
+	app._late.need("book")
+	var book: Node3D = app.book
+	var laid: int = book.font
+	var own := {} # the one still open here
+	for row in before:
+		if book.active and book.uri == row.uri: own = row
+		else: book.keep_place(row.uri, row.at, row.name)
+	if left.get("book") is Dictionary: receive_book(left.book, away)
+	if own.is_empty(): return
+	if book.active and book.uri == own.uri: book.resume(own, laid)
+	else: book.keep_place(own.uri, own.at, own.name)
+
+## [away]: the book open here went to the window, where another one has taken its place.
+func receive_book(back: Dictionary, away: bool = false) -> void:
+	app._late.need("book")
+	var book: Node3D = app.book
+	var uri := str(back.get("uri", ""))
+	var laid: int = book.font
+	var open: bool = back.get("open", false)
+	book.adopt(back)
+	if book.active and book.uri == uri:
+		book.resume(back, laid)
+		if open and book.bar.visible: book.bar.dismiss()
+		if open and app.recent_menu.visible:
+			app.recent_menu.dismiss()
+			app.stick_controls.suspend()
+	elif open and (away or not book.active) and not (app.photo_active or app.video.parked or app._has_open_media()): app._open_book(uri, str(back.get("name", "")), back)
+	elif back.get("remember", true): book.keep_place(uri, str(back.get("at", "")), str(back.get("name", "")))
+
 func can_switch(menu: Node3D) -> bool:
 	if not bridge.can_switch() or not _leaving.is_empty(): return false
 	if app.video.parked: return false # its film is still on its way here
 	if menu == app.video_menu: return not playing_film().is_empty()
-	return menu.section == menu.Section.RECENT and not menu.archives.browsing and menu._file_browsing_plain() \
+	if app.book and menu == app.book.bar: return reading_book() != null
+	# An open book goes along, wherever its library stands.
+	return (menu.section == menu.Section.RECENT or reading_book() != null) and not menu.archives.browsing and menu._file_browsing_plain() \
 		and not menu.compact and not menu.playback_expanded and not app._has_open_media()
 
 func sync_footer(menu: Node3D) -> void:
@@ -240,19 +297,39 @@ func switch_mode(menu: Node3D) -> void:
 		film = playing_film()
 		app.video.checkpoint_playback()
 		app.video.pause_playback()
+	else:
+		var book := reading_book()
+		if book:
+			film.book = book.carried()
+			book_away = true
+			book.narration.stop()
+			# The window loads the voice again in its own process: there is no memory for both on a small headset.
+			if Methods.supports(book.platform, "comic_reader_release"): book.platform.comic_reader_release()
+	app._late.need("book")
+	if app.book: film.books = app.book.desk(app.platform_plugin)
 	# Also for the films opened there.
 	var languages := TrackLanguage.resolve(app.video.track_preferences, I18n.choice, OS.get_locale())
 	film.subtitle_rule = {"auto": app.video.subtitle_auto_load, "order": languages.subtitle, "reading": languages.script}
 	film.depth_view = _depth_view()
+	film.sound = {"around": app.video.film_sound.preference != SoundField.STEREO, "ears": SoundEars.EARS.find(app.sound_ears.ears)}
 	film.play_mode = app.playback_mode
+	film.colors = _colors()
 	_leave_queue(film)
+	_leave_places()
 	_leaving = JSON.stringify(film)
 	_leaving_frames = DARK_FRAMES
 	_left_menu = menu
 	_facing = FACE_SECONDS if bridge.follows_head() else 0.0
-	menu.refresh_session_controls()
+	if app.book and menu == app.book.bar: menu.refresh()
+	else: menu.refresh_session_controls()
 	if _facing <= 0.0: _go_dark()
 	elif menu == app.video_menu: menu.dismiss()
+
+## The window's menus look as the ones here do (WindowColors).
+func _colors() -> Dictionary:
+	var colors := {}
+	for role in WINDOW_COLORS: colors[role] = UiTheme.color(role).to_html(false)
+	return colors
 
 func _go_dark() -> void:
 	if _left_menu == app.video_menu: app.video.park()
@@ -278,6 +355,13 @@ func _leave_queue(film: Dictionary) -> void:
 				films.append({"uri": uri, "name": file_name if not file_name.is_empty() else str(row.title), "title": str(row.title)})
 	var file := FileAccess.open(QUEUE, FileAccess.WRITE)
 	if file: file.store_string(JSON.stringify({"films": films, "more": _more_films()}))
+
+func _leave_places() -> void:
+	var places: Dictionary = app.book.places(MAX_PLACES) if app.book else {}
+	for uri in places.keys():
+		if not CARRIED.any(func(scheme): return uri.begins_with(scheme)): places.erase(uri)
+	var file := FileAccess.open(PLACES, FileAccess.WRITE)
+	if file: file.store_string(JSON.stringify(places))
 
 ## Where the window finds the next page of the list, when not all of it was read here.
 func _more_films() -> Variant:
@@ -310,6 +394,7 @@ func _hide_scene() -> void:
 ## layer frees its swapchain, and menu_composition.gd then crashes the engine when the session stops.
 func _hide_layers() -> void:
 	app.xr_camera.cull_mask = 0
+	if app.book and app.book.bar.visible: app.book.bar.touch() # it would put itself away
 	for layer in app.find_children("*", "OpenXRCompositionLayer", true, false):
 		if layer.position.y > AWAY / 2: layer.position.y += AWAY
 

@@ -35,6 +35,9 @@ internal class WindowRemote(private val context: Context) {
         return (0 until tracks.length()).map(tracks::getJSONObject).map { SidecarSubtitles.Track(it.getString("location"), it.getString("title"), it.optString("language")) }
     }
     fun release(urls: List<String>) { if (urls.isNotEmpty()) runCatching { call("release", JSONObject().put("urls", JSONArray(urls))) } }
+    /** {path} of a copy the caller deletes, or {error}. Lasts as long as the book takes to arrive. */
+    fun book(uri: String): JSONObject = runCatching { call("book", JSONObject().put("uri", uri)) }.getOrElse { JSONObject().put("error", "failed") }
+    fun stopBook() { runCatching { call("book_stop", JSONObject()) } }
     /** For a media server's own record of what was watched. */
     fun watched(state: JSONObject) { runCatching { call("watched", state) } }
     fun cover(request: JSONObject): Bitmap? {

@@ -442,7 +442,9 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                 } else {
                     val redirect = redirectKind(redirects, uri, target)
                     // A storage host's refusal says nothing about the account's sign-in.
-                    val said = if (errorDetail && status !in 200..299) refusal(c) else null
+                    // fnOS answered PlaybackInfo with 400. Only for that question: the rest is not made safe to log.
+                    val asked = errorDetail || status == 400 && uri.path.orEmpty().endsWith("/PlaybackInfo")
+                    val said = if (asked && status !in 200..299) refusal(c) else null
                     val detail = said?.let { "${it.first} ${it.second}".trim() }.orEmpty()
                     val message = if (status == 403 && sendServerCredentials && said != null) refusalMessage(said.first, said.second) else ""
                     if (message.isNotEmpty()) throw MediaServerFailure("Server refused access", status, redirect = redirect,
@@ -552,10 +554,10 @@ internal fun mediaClient(account: MediaServerAccount, http: MediaServerHttp): Me
     else -> throw MediaServerFailure("Unsupported server")
 }
 internal class StashClient(private val account: MediaServerAccount, private val http: MediaServerHttp) : MediaLibraryClient {
-    override fun capabilities(): JSONObject = MediaLibraryPresentation.capabilities(
+    override fun capabilities(): JSONObject = MediaLibraryPresentation.landscapePages(MediaLibraryPresentation.capabilities(
         facets = listOf("tags", "performers", "studios"),
         filters = listOf("watched", "min_duration", "min_rating", "resolution"),
-        excludes = listOf("tags", "performers", "studios"), tagMatchAll = true, descendants = true)
+        excludes = listOf("tags", "performers", "studios"), tagMatchAll = true, descendants = true))
     fun query(query: String, variables: JSONObject = JSONObject()): JSONObject {
         val raw = http.bytes(account.endpoint("graphql"), 4 * 1024 * 1024,
             JSONObject().put("query", query).put("variables", variables))
@@ -588,14 +590,39 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         return query("query Scene(\$id: ID!) { findScene(id: \$id) { $SUMMARY details tags { id name } performers { id name } scene_markers { id title seconds } paths { stream screenshot } } }",
             JSONObject().put("id", id)).optJSONObject("findScene") ?: throw MediaServerFailure("Video unavailable")
     }
+    /** The detail page's own query. A Stash too old for the picture fields still gives the plain one. */
+    private fun pictured(id: String): JSONObject = try {
+        query("query Detail(\$id: ID!) { findScene(id: \$id) { $SUMMARY details tags { id name } performers { id name image_path } scene_markers { id title seconds screenshot } } }",
+            JSONObject().put("id", mediaId(id))).optJSONObject("findScene") ?: throw MediaServerFailure("Video unavailable")
+    } catch (error: MediaServerFailure) {
+        if (error.code != "Server query unsupported" && error.httpStatus !in setOf(400, 422)) throw error
+        rawScene(id)
+    }
     override fun detail(id: String): JSONObject {
-        val scene = rawScene(id)
-        val result = summary(scene).put("description", scene.optString("details").take(2000))
-            .put("tags", scene.optJSONArray("tags") ?: JSONArray()).put("performers", scene.optJSONArray("performers") ?: JSONArray())
-        val markers = JSONArray(); val original = scene.optJSONArray("scene_markers") ?: JSONArray()
-        for (i in 0 until minOf(original.length(), 500)) {
-            val m = original.getJSONObject(i); val seconds = m.optDouble("seconds", -1.0)
-            if (seconds.isFinite() && seconds >= 0 && seconds <= 2147483) markers.put(JSONObject().put("title", m.optString("title").take(150)).put("position_ms", (seconds * 1000).toLong()))
+        val scene = pictured(id)
+        val people = scene.optJSONArray("performers").records()
+        val studio = scene.optJSONObject("studio")
+        val result = summary(scene).put("description", scene.words("details").take(2000))
+            .put("tags", scene.optJSONArray("tags") ?: JSONArray())
+            // What the filters and the on-device favorites keep: no picture addresses.
+            .put("performers", JSONArray(people.map { JSONObject().put("id", it.optString("id")).put("name", it.words("name")) }))
+            .put("studios", JSONArray(listOfNotNull(studio)))
+        result.put("backdrops", JSONArray().put(result.getJSONObject("cover_image")))
+        result.put("actors", JSONArray(people.map { person ->
+            val face = person.words("image_path")
+            JSONObject().put("id", person.optString("id")).put("name", person.words("name")).apply {
+                // Stash marks its own silhouette with this; the initial on the card says more.
+                if (face.isNotBlank() && !face.contains("default=true"))
+                    put("cover_image", MediaLibraryPresentation.image(person.optString("id"), "Performer", 0, Integer.toHexString(face.hashCode())))
+                put("has_cover", has("cover_image"))
+            }
+        }))
+        val markers = JSONArray()
+        for (m in scene.optJSONArray("scene_markers").records().take(500)) {
+            val seconds = m.optDouble("seconds", -1.0); val number = m.optString("id").toIntOrNull()
+            if (seconds.isFinite() && seconds >= 0 && seconds <= 2147483) markers.put(JSONObject().put("title", m.words("title").take(150)).put("position_ms", (seconds * 1000).toLong()).apply {
+                if (number != null && m.words("screenshot").isNotBlank()) put("image", MediaLibraryPresentation.image(result.getString("id"), "Chapter", number, result.optString("updated")))
+            })
         }
         return result.put("markers", markers)
     }
@@ -604,8 +631,9 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         // Keep all names; only an unambiguous single file is used to infer projection.
         val file = if (files.length() == 1) files.getJSONObject(0) else JSONObject()
         val id = mediaId(scene.getString("id"))
-        return JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
-            .put("title", scene.optString("title").take(256).ifBlank { file.optString("basename", "Video") })
+        return MediaLibraryPresentation.still(JSONObject(), id, scene.words("updated_at")).put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
+            .put("title", scene.words("title").take(256).ifBlank { file.optString("basename", "Video") })
+            .put("year", scene.words("date").take(4).toIntOrNull() ?: 0)
             .put("basename", file.optString("basename")).put("duration_ms", (file.optDouble("duration", 0.0) * 1000).toLong().coerceAtLeast(0))
             .put("width", file.optInt("width")).put("height", file.optInt("height"))
             .put("rating", scene.optInt("rating100")).put("studio", scene.optJSONObject("studio") ?: JSONObject())
@@ -615,6 +643,30 @@ internal class StashClient(private val account: MediaServerAccount, private val 
         val link = rawScene(id).getJSONObject("paths").optString("screenshot")
         mediaRequire(link.isNotBlank(), "Cover unavailable")
         return account.endpoint("").resolve(link)
+    }
+    override fun image(id: String, type: String, index: Int, tag: String, width: Int, original: Boolean): URI {
+        mediaRequire(tag.length <= 256 && width in 64..1024 && index >= 0, "Invalid server request")
+        if (type in setOf("Primary", "Thumb")) { mediaRequire(index == 0, "Cover unavailable"); return cover(id) }
+        val which = JSONObject().put("id", mediaId(id))
+        val link = when (type) {
+            "Performer" -> query("query Face(\$id: ID!) { findPerformer(id: \$id) { image_path } }", which)
+                .optJSONObject("findPerformer")?.words("image_path")
+            "Chapter" -> query("query Stills(\$id: ID!) { findScene(id: \$id) { scene_markers { id screenshot } } }", which)
+                .optJSONObject("findScene")?.optJSONArray("scene_markers").records().firstOrNull { it.optString("id") == index.toString() }?.words("screenshot")
+            else -> null
+        }.orEmpty()
+        mediaRequire(link.isNotBlank(), "Cover unavailable")
+        return account.endpoint("").resolve(link)
+    }
+    override fun <T> readImage(id: String, type: String, index: Int, tag: String, width: Int, read: (URI) -> T): T {
+        val address = image(id, type, index, tag, width)
+        // For a marker still nobody generated, Stash answers with a PNG that says so; its real stills are JPEG.
+        if (type == "Chapter") {
+            val answer = http.open(address)
+            val drawn = try { answer.contentType.orEmpty().startsWith("image/png", true) } finally { http.release(answer) }
+            mediaRequire(!drawn, "Cover unavailable")
+        }
+        return read(address)
     }
     override fun coverFallback(id: String): MediaCover? {
         mediaId(id)
@@ -678,7 +730,9 @@ internal class StashClient(private val account: MediaServerAccount, private val 
             val uri = runCatching { vtt.resolve(cue.substringBefore('#')) }.getOrNull() ?: return null
             return MediaCover(uri, parts[0], parts[1], parts[2], parts[3])
         }
-        private const val SUMMARY = "id title updated_at rating100 studio { id name } files { id basename width height duration size }"
+        /** Android reads a JSON null as the word "null". */
+        private fun JSONObject.words(key: String): String = if (isNull(key)) "" else optString(key)
+        private const val SUMMARY = "id title date updated_at rating100 studio { id name } files { id basename width height duration size }"
         fun variables(request: JSONObject): JSONObject {
             val filter = JSONObject().put("page", request.optInt("page", 1).coerceIn(1, 100000)).put("per_page", 48)
                 .put("q", request.optString("q").take(200)).put("sort", request.optString("sort", "created_at").let {

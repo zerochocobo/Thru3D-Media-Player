@@ -268,6 +268,58 @@ inline void compose_rows(const Image& source,const std::vector<Image>& images,co
     }
     if(cancelled())throw std::runtime_error("Cancelled screenshot");
 }
+// One packed eye of the source, or all of it: the picture a still keeps, or looks into.
+struct Region { int x=0,y=0,width=0,height=0; };
+inline void check_region(const Image& source,const Region& r) {
+    if(!source.data||r.x<0||r.y<0||r.width<2||r.height<2||r.x>source.width-r.width||r.y>source.height-r.height)
+        throw std::runtime_error("Invalid region");
+}
+// The composed picture into a bitmap: only the region is written, the windows still sample the whole film.
+inline void compose_region(const Image& source,const std::vector<Image>& images,const Mode& mode,
+    const std::vector<Window>& windows,const Region& region,uint8_t* target,size_t pitch,const std::function<bool()>& cancelled) {
+    check_region(source,region);int y=0;
+    compose_rows(source,images,mode,windows,[&](const uint8_t* row) {
+        const int line=y++-region.y;
+        if(line>=0&&line<region.height)std::memcpy(target+line*pitch,row+size_t(region.x)*4,size_t(region.width)*4);
+    },cancelled);
+}
+// The view ahead as an ordinary flat picture. All axes are the film's own (x right, y up, -z ahead) and
+// lengths are in sphere radii, so a zoomed or shifted view stands off the centre as it does on the headset.
+struct Look {
+    Vec right,up,forward,origin; double tangent_x=0,tangent_y=0; bool flip_x=false,flip_y=false;
+    explicit Look(const float* p):right{p[0],p[1],p[2]},up{p[3],p[4],p[5]},forward{p[6],p[7],p[8]},origin{p[9],p[10],p[11]},
+        tangent_x(p[12]),tangent_y(p[13]),flip_x(p[14]>.5f),flip_y(p[15]>.5f) {
+        for(int i=0;i<16;++i)if(!std::isfinite(p[i])||std::abs(p[i])>16)throw std::runtime_error("Invalid view");
+        right=unit(right);up=unit(up);forward=unit(forward);
+        if(tangent_x<=.05||tangent_y<=.05||dot(origin,origin)>=.98)throw std::runtime_error("Invalid view");
+    }
+    static constexpr int count=16;
+    Vec at(double u,double v) const {
+        const Vec d=unit(forward+right*((2*u-1)*tangent_x)+up*((1-2*v)*tangent_y));
+        const double along=dot(origin,d);
+        Vec hit=origin+d*(std::sqrt(along*along+1-dot(origin,origin))-along);
+        if(flip_x)hit.x=-hit.x;
+        if(flip_y)hit.y=-hit.y;
+        return hit;
+    }
+};
+inline void project(const Image& source,const Mode& mode,const Region& region,const Look& look,
+    int width,int height,uint8_t* target,size_t pitch,const std::function<bool()>& cancelled) {
+    check_region(source,region);
+    if(width<2||height<2||width>4096||height>4096||pitch<size_t(width)*4||mode.geometry<1||mode.geometry>3||mode.fov<180||mode.fov>220)
+        throw std::runtime_error("Invalid view");
+    for(int y=0;y<height;++y) {
+        if(y%16==0&&cancelled())throw std::runtime_error("Cancelled screenshot");
+        uint8_t* out=target+y*pitch;
+        for(int x=0;x<width;++x,out+=4) {
+            double u,v;out[0]=out[1]=out[2]=0;out[3]=255; // Where the film has no picture it is black, as in the headset.
+            if(!coordinates(mode,region.width,region.height,look.at((x+.5)/width,(y+.5)/height),u,v))continue;
+            const Color color=sample(source,region.x,region.y,region.width,region.height,u,v);
+            for(int c=0;c<3;++c)out[c]=uint8_t(std::lround(color[c]*255));
+        }
+    }
+    if(cancelled())throw std::runtime_error("Cancelled screenshot");
+}
 // Lossless host oracle and compatibility output; Android saves JPEG directly from compose_rows.
 inline void compose(const Image& source,const std::vector<Image>& images,const Mode& mode,
     const std::vector<Window>& windows,const char* path,const std::function<bool()>& cancelled) {

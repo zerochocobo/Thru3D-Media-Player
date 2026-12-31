@@ -98,7 +98,6 @@ func layer_points(eye_size: Vector2i, baseline_flip: bool) -> Array:
 		var basis := Basis(Quaternion(row[5], row[6], row[7], row[8]))
 		var rect := Rect2(row[9], row[10], row[11], row[12])
 		var inverted := (row[17] > .5) != baseline_flip
-		if inverted: rect.position.y = dims.y - rect.end.y
 		var slot := int(rect.get_center().y / eye_size.y) if video.top_bottom else int(rect.get_center().x / eye_size.x)
 		var offset := Vector2(0, slot * eye_size.y) if video.top_bottom else Vector2(slot * eye_size.x, 0)
 		for i in 3:

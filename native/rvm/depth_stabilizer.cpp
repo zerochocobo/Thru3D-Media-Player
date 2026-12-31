@@ -334,7 +334,7 @@ bool DepthStabilizer::anchor(const float* inv, int frame_step) {
     const size_t n = static_cast<size_t>(w_) * h_;
     anchored_ = false;
     if (!(still_hold_ > 0) || !initialized_ || held_.size() != n || !have_small_ || resid_small_.size() != small_cur_.size()) return false;
-    const float span = hi_ - lo_;
+    const float span = range();
     if (!(span > 1e-12f)) return false;
     const float s0 = 1.f / span, b0 = -lo_ * s0;
     const float dx = mc_valid_ ? std::clamp(mc_dx_ * (float(w_) / float(sw_)), -kMcMaxShift, kMcMaxShift) : 0.f;
@@ -697,6 +697,13 @@ void DepthStabilizer::hold_detail(const float* rgb, int frame_step, float* near)
     previous_rgb_.assign(rgb, rgb + 3*n);
 }
 
+void DepthStabilizer::ease_far(float* near) const {
+    if (!far_ease_ || !(floor_ > 0)) return;
+    const float gain = std::clamp(depth_ / floor_, 0.f, 1.f);
+    const size_t n = static_cast<size_t>(w_) * h_;
+    for (size_t p = 0; p < n; ++p) near[p] *= gain * (1.f - kFarPress * std::max(1.f - near[p] / kFarKnee, 0.f));
+}
+
 void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step, float* near) {
     const size_t n = static_cast<size_t>(w_) * h_;
     frame_step = std::max(1, frame_step);
@@ -741,12 +748,14 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
         // The previous frames' picture stays the motion reference; the gap counts as elapsed frames.
         ++flat_frames_;
         std::copy(last_near_.begin(), last_near_.end(), near);
+        ease_far(near);
         return;
     }
     if (!have_band_ || flat_) { std::fill(near, near + n, 0.f); have_band_ = false; initialized_ = false; last_near_.clear(); return; }
+    depth_ = initialized_ ? depth_ + (hi_ - lo_ - depth_) * rate(kFarFollow, frame_step) : hi_ - lo_;
     if (!initialized_) have_scale_ = false;
     if (!anchor(inv, frame_step)) {
-        const float s = hi_ - lo_ > 1e-12f ? 1.f / (hi_ - lo_) : 0.f;
+        const float s = range() > 1e-12f ? 1.f / range() : 0.f;
         for (size_t p = 0; p < n; ++p)
             near_[p] = std::isfinite(inv[p]) ? std::clamp((inv[p] - lo_) * s, 0.f, 1.f) : 0.f;
     }
@@ -775,6 +784,7 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
         timing_.detail_ms = elapsed(started);
     }
     last_near_.assign(near, near + n);
+    ease_far(near);
 }
 
 } // namespace quest

@@ -340,7 +340,7 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 			if not swatch: continue
 			var button: Dictionary = menu._buttons.back()
 			button.base_color = UiTheme.color("swatch_ring") if selected else menu.TILE
-			button.hover_color = UiTheme.color("swatch_ring")
+			button.hover_color = UiTheme.color("swatch_ring"); button["hover_frame"] = true
 			button.node.material_override.set_shader_parameter("surface_color", button.base_color)
 			button.node.material_override.set_shader_parameter("corner_radius", diameter / 2)
 			if option.has("picture"):

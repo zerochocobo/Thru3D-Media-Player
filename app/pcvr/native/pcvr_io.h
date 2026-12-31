@@ -71,7 +71,9 @@ public:
     godot::PackedStringArray shares(godot::String host);
     godot::PackedStringArray file_servers();
     godot::String file_stamp(godot::String path);
+    godot::Dictionary read_identity(godot::String path);
     godot::String save_subtitle(godot::String path, godot::String stamp, godot::String language, godot::PackedByteArray data);
+    godot::Dictionary add_subtitle(godot::String path, godot::String stamp, godot::String suffix, godot::PackedByteArray data);
     bool move_file(godot::String path, godot::String expected, godot::String directory, godot::String name);
     bool rename_file(godot::String path, godot::String expected, godot::String name);
     bool delete_share_file(godot::String path, godot::String expected);

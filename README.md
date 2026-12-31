@@ -6,9 +6,9 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.15** · Android versionCode **200**
+**0.20.16** · Android versionCode **202**
 
-Both store builds are 0.20.15. The PICO China store uses versionCode 201 and the Meta store uses 200.
+Both store builds are 0.20.16. The PICO China store uses versionCode 203 and the Meta store uses 202.
 
 | Target | Start here | Source |
 | --- | --- | --- |
@@ -23,9 +23,10 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 ## Standalone headset features
 
-- **PS5 streaming (beta)** supports up to 1080p60 on the same LAN. Enable Remote Play on the console, then sign in to PSN and pair from the toolbox. Play with VR controllers and on-screen shortcuts or a gamepad connected to the headset. VR controller vibration is unavailable. The headset can upscale PC and PS5 streams to 4K without changing the source resolution.
+- **PS5 streaming (beta)** supports up to 1080p60 on the same LAN. Enable Remote Play on the console, then sign in to PSN and pair from the toolbox. Play with VR controllers and on-screen shortcuts or a gamepad connected to the headset. Connecting wakes a resting PS5. You can enable VR controller vibration and use the right controller for DualSense motion input. Motion input is off by default. The headset can upscale PC and PS5 streams to 4K without changing the source resolution.
 - **LogVar scrolling comments** work with local, SMB, DLNA, cloud and media server videos. Test and save the full server address in **Settings → Video → Danmaku** to enable automatic loading. Pick an episode once to reuse its provider for the series. Titles of hidden 115 files and locked favorites are excluded from automatic searches.
 - Browse CBZ and CBR comics under **Books** in the local library. Covers come from an image named `cover` in the same or parent folder, or from the first page in reading order.
+- Read comics in a vertical strip or wrap pages horizontally around you. Both layouts support narration and translation.
 - Keep up to 1,000 imported scenes, each with its own fill light type, direction and brightness. Santorini Terrace supports screen edge feathering, mood lighting and reflections of the video in the pool.
 - **Virtual surround** is on by default for 5.1 and 7.1 tracks. Choose **Match the scene** to hear sound from the screen and speakers in your cinema, cabin, attic, beach or concert. This works with stereo tracks too. Set a global preference, override it in a film’s audio panel or choose separately for music. **Stereo only** is also available. Dialogue stays at the screen as you turn. Choose an ear profile or take a 28-sound listening test. The player also supports Ambisonic audio in 360° video and simulates echoes from the layout of imported rooms.
 - All four cinemas have redesigned seats, lighting and carpets. The default Grand seat puts the screen center at eye level. Seat numbers and saved choices stay the same.
@@ -33,11 +34,13 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Use **WebXR** in the built-in Quest browser. Enable “VR websites” under General in browser settings and restart the app. Approve each site on first use and press the left controller’s menu button to exit VR. This option is off by default.
 - Adjust sharpness, denoising and super resolution separately for PC streaming. Sharpness and denoising also work during 2D-to-3D conversion or AI passthrough.
 - **Window mode** on Quest and PICO lets you move a video between immersive playback and a system window without losing your place. Open local files, SMB shares, cloud drives and media servers. Quest and PICO Space Pro support stereo and 2D-to-3D in a window. PICO 4 and PICO 4 Ultra show one eye until you return to immersive playback. Window mode on PICO 4 Ultra has not been verified on hardware. The generic OpenXR build has no window mode. Quest and PICO Space Pro windows also support MVC (MKV and progressive TS/MTS), frame-sequential 3D and spatial video up to 1080p per eye. Insta360 and DJI originals that require stitching play only in immersive mode.
+- On Quest and PICO, switch between immersive and window modes while reading or listening to supported TXT, EPUB, MOBI and AZW3 books. Your place, font size and narration speed carry over.
 - Play compatible local and SMB videos **in reverse** from the playback bar or More. To reverse temporarily, hold grip and trigger and push the stick down. Release to return to the previous state. Reverse playback mutes audio and hides subtitles and danmaku. At 8K it runs at reduced resolution and 15 fps.
 - Enable **Auto Vertical Alignment** in Stereo View to correct height differences between the eyes in stereo VR180 videos. It is off by default. Adjusting vertical alignment manually turns it off.
 - Switch between **Modern** and Classic in Settings → Display → UI layout. Modern is the default. Anyone who has chosen Classic keeps it after an update. Modern shows 18 file cards per page. Hover over source icons to see labels, customize the playback and photo toolbars, or drag a menu corner to resize it from 70% to 130%. The player remembers the menu size.
 - Configure **Automatic mode matching** in Settings → Video. Filename matching and frame analysis are on by default. Aspect ratio guessing is optional. Recheck the video during playback if the opening was inconclusive. Your manual selection takes priority.
 - View JPEG, PNG, WebP and HEIC pictures at up to 8192 × 4096. Fisheye photos, stereo 180° and 360° photos and mono 180° photos can reach **16K**. Keep the photo open while the full image loads. The preview stays visible if memory or storage runs low.
+- Choose both eyes, left or right separately for screenshots and recordings. Capture the current view of 180°, 360° or fisheye video as a flat 16:9 photo.
 - Tap either side of a comic, magazine or PDF to turn pages in the selected reading direction. Tap the center for controls. For regular photos, enable **Tap photo sides to switch** in photo browsing settings.
 - The scene importer simplifies and merges complex geometry to preserve walls and furniture. It scales scenes automatically and allows manual adjustments from 0.01× to 100×.
 - Crop scene decorations and soften their edges without changing the original file. Convert opaque pictures to stereo with 10%–200% strength, saved per scene.
@@ -54,6 +57,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Stream full-screen side-by-side 3D with full or half width, eye swapping and a 3840 × 1080 option. Ray mouse control is unavailable in this mode.
 - Enable head following for the current session to move the stream, standalone keyboard, picture-in-picture and AirPlay windows with you. It starts off each time you launch the player.
 - In **Toolbox → Connect to PC (beta)**, pair with Sunshine or another Moonlight-compatible host on your LAN. Stream at up to 4K with full-resolution 2D-to-3D, select a region or use a curved screen. Bluetooth keyboards, mice and touchpads are forwarded automatically. Pause mouse control, use hands or gaze, or forward a gamepad. See [build dependencies](docs/BUILD.md#pc-streaming).
+- Each PC streaming session starts in mouse mode. Use both VR controllers as one Xbox gamepad or switch to an external gamepad. PC and PS5 streams both support Thru3D and ZipDepth for 2D-to-3D conversion.
 - Choose a compact Windows or Mac keyboard for each computer. The floating keyboard has arrow keys, F1–F12 and modifier keys for repeated shortcuts. Compatible headsets also offer system or built-in Chinese input. Swap the trigger and A/X mouse buttons or lock hand input while gaming. When you disconnect, keep the Sunshine session running or confirm that you want to end it. Scene audio resumes on disconnect.
 - Resize projected PC and browser screens in cinemas and on the beach by dragging a corner or holding the grip button and moving the stick. Floating browser windows remember size and zoom separately for portrait and landscape.
 - Place a matching XML file beside a video to enable optional scrolling comments (danmaku) on local storage, SMB shares, cloud drives and USB. For example, pair `Movie.mp4` with `Movie.xml`. Comments are off by default.
@@ -66,6 +70,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - View photos in the same scenes and panoramas as videos, change cinema seats or use Photo Wall and Memory Space. Recent playback now includes 3D model previews, book and comic covers, and reading progress.
 - With [file management](docs/LOCAL_FILE_MANAGEMENT.md) enabled, assign controller shortcuts to move local or SMB videos and photos to Deleted and undo the move. Both shortcuts start unassigned.
 - Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection. Search and favorites span all libraries on the selected server, including series and collections.
+- Mark actors as favorites in Emby or Jellyfin and browse their titles under Favorites → People. Jellyfin resumes from the more recent of the local and server positions.
 - Experimental HTC VIVE Wave support in the OpenXR build includes Focus 3 controller bindings and a display fallback for browser and cloud sign-in pages. Headset verification is pending.
 - Measure distances with the **Toolbox** spatial ruler. On compatible headsets, capture a 360° panorama (beta) or save stereo photos as side-by-side JPG, spatial HEIC or both. Take another shot while the last one saves. Adjust blur, fill light and skin smoothing, then open the thumbnail for 3D review and return to the viewfinder. Record full-width side-by-side 3D MP4 video with optional audio. Resolution and support for 30 or 60 fps depend on the headset.
 - Regular photos start in 2D and remember your 3D preference. On PICO Space Pro, Smart mode uses fast depth while you flip through photos and refines the current image when you pause.

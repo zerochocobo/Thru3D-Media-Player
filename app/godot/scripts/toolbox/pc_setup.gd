@@ -6,6 +6,7 @@ const Art := preload("res://scripts/toolbox/pc_illustration.gd")
 const BASE := 982000
 const BITRATE := "pc_bitrate"
 const RATE_SPAN := Vector3(5,150,1)
+const PS_POWER := {"on":"Powered on", "resting":"In rest mode", "silent":"Not reachable"}
 var menu: Node
 var pc: Node
 var base := 0
@@ -75,7 +76,8 @@ func draw(panel: Node, session: Node) -> void:
 				else: _row(7,"Retry" if pc.endpoint else "Enter IP",.3,-.26,.5,true)
 		_:
 			Art.draw(menu,"link",center+Vector2(0,.07),.86)
-			var status := "Connecting…" if pc._closing.is_empty() else "Disconnecting…"
+			var status := "Disconnecting…" if not pc._closing.is_empty() else "Waking the PS5, about half a minute…" if pc.waking else "Connecting…"
+			if pc.waking: _row(441,"Cancel",0,-.33,.35)
 			_line(I18n.t("Ending stream…" if pc._closing=="quit" else status),-.16)
 
 func _ps_device(ip: String) -> void:
@@ -143,6 +145,8 @@ func _ps_link() -> void:
 func _ps_start() -> void:
 	menu._icon("gamepad",Vector3(center.x-.53,.321,.006),.072,menu.ACCENT)
 	_caption("PS5    " + str(pc.endpoint.ip),Vector2(-.464,.321),23)
+	for host in pc.data.get("hosts",[]):
+		if host.ip == pc.endpoint.ip: _ps_power(host,Vector2(.13,.321))
 	_row(408,"Remove pairing",-.379,-.389,.371)
 	_caption(I18n.t("Resolution"),Vector2(-.565,.157),20,true)
 	_row(410,"1080p · 60 fps",.01,.157,.36,pc.profile==0)
@@ -157,6 +161,13 @@ func _ps_start() -> void:
 	_caption(I18n.t("Login PIN"),Vector2(-.565,-.215),20,true)
 	_button(428,pc.ps_login if pc.ps_login else I18n.t("Optional"),Vector2(.204,-.215),Vector2(.746,.086))
 	_button(407,I18n.t("Start streaming"),Vector2(.204,-.389),Vector2(.746,.115),true,true)
+
+## Whether the console is on, resting or away. Nothing until it is known.
+func _ps_power(host: Dictionary, xy: Vector2, parent: Node = null) -> void:
+	var on := str(host.get("power",""))
+	if not PS_POWER.has(on): return
+	var label := _caption("●  "+I18n.t(PS_POWER[on]),xy,18,on!="on",parent)
+	if on == "on": label.modulate = menu.ACCENT
 
 func _console() -> void:
 	match pc.state:
@@ -173,7 +184,8 @@ func _console() -> void:
 				menu._icon("gamepad",Vector3(-.488,0,.006),.077,menu.ACCENT,card.node)
 				_caption("PS5",Vector2(-.402,.023),22,false,card.node)
 				_caption(str(host.ip),Vector2(-.402,-.025),18,true,card.node)
-				_caption(I18n.t("Connect" if host.paired else "Pair"),Vector2(.206,0),21,false,card.node)
+				_ps_power(host,Vector2(-.12,0),card.node)
+				_caption(I18n.t("Connect" if host.paired else "Pair"),Vector2(.246,0),21,false,card.node)
 				menu._icon("next",Vector3(.497,0,.006),.04,menu.ACCENT,card.node)
 			if hosts.size() > 4:
 				_glyph(5,"previous",Vector2(-.46,-.34),.08,pc.offset>0)
@@ -193,7 +205,12 @@ func _console() -> void:
 			_row(432,"Cancel",-.28,-.26,.47,true)
 			_row(409,"Remove pairing",.28,-.26,.47)
 		"error":
-			var reason := str(pc.data.get("error",""))
+			var reason: String = pc.failure
+			if reason == "asleep":
+				_line(I18n.t("The PS5 is not responding"),.2,true)
+				_line(I18n.t("Turn the PS5 on. To wake it from this headset, allow turning it on from the network: Settings → System → Power Saving → Features Available in Rest Mode"),-.01).modulate = menu.MUTED
+				_row(415,"Retry",0,-.29,.48,true)
+				return
 			_line(I18n.t("Check the account ID and 8-digit link code" if reason in ["account","pair"] else "Check the IP address" if reason=="address" else "PS5 connection failed"),.04,true)
 			_row(415,"Retry",0,-.25,.48,true)
 

@@ -204,9 +204,10 @@ try {
         # opens the same clips, so it starts without the first round's choices.
         if ($decoder -eq 'software') { $env:APPDATA = Join-Path $Stage ('software-profile-' + [Guid]::NewGuid().ToString('N')) }
         $cases = @('test_decoder','test_opening','test_web_stream','test_player','test_media','test_narration','test_panorama','test_autofocus','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
-        if ($decoder -eq 'auto') { $cases += @('test_feed','test_audit','test_xr_start','test_log_upload','test_pages','test_books','test_covers','test_depth_pair','test_photo','test_picture','test_perspective','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_seek_depth','test_depth_start','test_web_capture','test_web_faults','test_return','test_recording','test_room') }
+        if ($decoder -eq 'auto') { $cases += @('test_feed','test_audit','test_xr_start','test_log_upload','test_pages','test_books','test_covers','test_depth_pair','test_photo','test_picture','test_perspective','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_mounted','test_seek_depth','test_depth_start','test_web_capture','test_web_faults','test_return','test_recording','test_room') }
         if ($decoder -eq 'auto') { $cases += 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo' }
         if ($decoder -eq 'auto') { $cases += 'test_sound_sides','test_pickers','test_model_download','test_web_mask' }
+        if ($decoder -eq 'auto') { $cases += 'test_capture_names','test_capture_eyes' }
         if ($decoder -eq 'auto') { $cases += 'test_licenses','test_disc_folder','test_share_moved','test_web_windows','test_web_sites','test_web_private','test_web_extensions' }
         if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_danmaku','test_track_language','test_strm','test_folder_order','test_select_all','test_ears_page','test_concert','test_cinemas','test_terrace','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
@@ -234,6 +235,7 @@ try {
             # Every page and bubble goes through the real models.
             if ($test -eq 'test_comic') { $options[11] = '30000' }
             if ($test -eq 'test_photo') { $options[11] = '9000' }
+            if ($test -in 'test_capture_names','test_capture_eyes') { $options[11] = '12000' }
             if ($test -in 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo') { $options[11] = '9000' }
             if ($test -in 'test_sound_sides','test_pickers','test_model_download','test_web_mask','test_remote','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_concert','test_opening','test_danmaku') { $options[11] = '9000' }
             if ($test -in 'test_cinemas','test_terrace') { $options[11] = '30000' }
@@ -320,6 +322,8 @@ try {
                 'test_web_sites' {'PCVR_WEB_SITES checks=\d+ failures=0'}
                 'test_web_private' {'PCVR_WEB_PRIVATE checks=\d+ failures=0'}
                 'test_web_extensions' {'PCVR_WEB_EXTENSIONS checks=\d+ failures=0'}
+                'test_capture_names' {'PCVR_NAMES checks=[1-9]\d* ok=true'}
+                'test_capture_eyes' {'PCVR_EYES checks=[1-9]\d* ok=true'}
                 'test_depth_pair' {'PCVR_PAIR passed'}
                 'test_picture' {'PCVR_PICTURE_OK'}
                 'test_perspective' {'PCVR_PERSPECTIVE_OK'}

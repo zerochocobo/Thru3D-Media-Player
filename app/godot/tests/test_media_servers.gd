@@ -103,28 +103,27 @@ func _run() -> void:
 		menu.press_pointer("right_hand", Vector3.ZERO, direction, true)
 		menu.release_pointer("right_hand", Vector3.ZERO, direction, true)
 	var cards := menu._buttons.filter(func(button): return button.target >= Menu.ToolCards.BASE and button.target < Menu.ToolCards.BASE + Menu.ToolCards.ITEMS.size())
-	check(menu.rows.is_empty() and cards.size() == 6, "six toolbox cards without a file")
-	check(Menu.ToolCards.ITEMS.front().kind == "pc" and Menu.ToolCards.ITEMS[1].kind == "translation", "Connect to PC precedes translation")
+	check(menu.rows.is_empty() and cards.size() == 7, "seven toolbox cards without a file")
+	check(Menu.ToolCards.ITEMS.slice(0, 3).map(func(item): return item.kind) == ["pc", "ps5", "translation"], "The two streaming cards precede translation")
 	# Click the translation card last because it replaces the grid.
 	for offset in cards.size():
-		var i := (offset+2) % cards.size()
+		var i := (offset+3) % cards.size()
 		var card: Dictionary = cards[i]
-		check(card.rect.size.is_equal_approx(Vector2(0.434, 0.42)), "tool card size preserved")
-		var expected_center := Vector2(0.13 + 0.46 * (i % 3 - 1.0), 0.17 if i < 3 else -0.28)
-		check(card.rect.get_center().is_equal_approx(expected_center), "two rows of three cards")
+		check(card.rect.size.is_equal_approx(cards[0].rect.size), "tool cards share one size")
+		check(is_equal_approx(card.rect.get_center().y, 0.17 if i < 4 else -0.28), "a row of four cards over a row of three")
 		for other in cards:
 			if other.target > card.target: check(not card.rect.intersects(other.rect), "tool cards do not overlap")
 		var direction: Vector3 = card.node.global_position.normalized()
 		check(menu.press_pointer("right_hand", Vector3.ZERO, direction, true), "card ray accepted")
 		menu.release_pointer("right_hand", Vector3.ZERO, direction, true)
-	check(launches == ["ruler", "stereo", "panorama", "doodle", "pc"], "scanner hidden, five tools launch, translation opens its page")
+	check(launches == ["ruler", "stereo", "panorama", "doodle", "pc", "ps5"], "scanner hidden, six tools launch, translation opens its page")
 	check(menu.translation_settings.opened and menu.translation_settings.page == "home" and menu.rows.is_empty(), "the translation card opens its task home")
 	var sidebar := menu._buttons.filter(func(button): return button.target >= Menu.NAV_BASE and button.target < Menu.NAV_BASE + Menu.NAV.size())
 	for i in range(1, sidebar.size()):
 		check(sidebar[i - 1].rect.position.y > sidebar[i].rect.end.y, "sidebar targets separated at %d" % i)
 	menu._activate(Menu.NAV_BASE + Menu.Section.RECENT)
 	menu._activate(Menu.ToolCards.BASE)
-	check(launches.size() == 5 and not menu.translation_settings.opened, "stale tool press ignored on home page")
+	check(launches.size() == 6 and not menu.translation_settings.opened, "stale tool press ignored on home page")
 	for provider in ["emby", "jellyfin"]:
 		b.server = {"id": "test", "provider": provider}; b.view = "filters"
 		b.capabilities = {"facets": ["genres", "tags", "performers", "studios"], "filters": ["watched", "min_rating"]}

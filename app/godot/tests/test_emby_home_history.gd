@@ -43,14 +43,14 @@ func movie(id: String, pos: int, stamp: int = 0) -> Dictionary:
 	if stamp > 0: row.server_played_ms = stamp
 	return row
 
-func sync_checks(layout: String) -> void:
+func sync_checks(layout: String, provider := "emby") -> void:
 	var platform := Fixture.Platform.new()
 	var catalog := Catalog.new()
 	var menu := preload("res://scripts/modern_ui/library.gd").new()
 	root.add_child(menu); menu.attach_platform(platform); menu.toggle()
 	menu.ui_prefs.layout = layout; menu.section = Menu.Section.MEDIA_SERVER; menu.catalog = catalog
 	var b: RefCounted = menu.server_browser
-	b.server = {"id":"profile","name":"NAS","provider":"emby"}
+	b.server = {"id":"profile","name":"NAS","provider":provider}
 	b.display_preferences.clear()
 	var caps := {"home_layout":"libraries","artwork":true,"navigation":[],"home_resume":true,"sorts":["created_at","title"]}
 	var first := movie("shared", 90000).merged({"opened_at":100.0, "progress_at":150.0})
@@ -90,6 +90,9 @@ func sync_checks(layout: String) -> void:
 	platform.answer(request_id(b, "home"), {"capabilities":caps,"libraries":[], "recent_opened":[movie("shared", 450000, 250000)]})
 	platform.answer(request_id(b, "home_resume"), {"state":"error","http_status":404})
 	check(not b.busy and b.home_recent_entries()[0].position_ms == 450000 and menu.status == "", layout + " unsupported Resume leaves DatePlayed available")
+	if provider != "emby": # The rest is about how an Emby series and its seasons are listed.
+		b.cancel(); menu.free(); platform.free()
+		return
 	b.choose({"container_node":{"id":"show","type":"Series","title":"Series","container":true}})
 	check(platform.requests[request_id(b, "browse")].get("parent_type") == "Series", layout + " known series requests seasons")
 	var season := {"id":"s1","type":"Season","title":"Season","container":true,"season_number":1,"child_count":108}
@@ -118,6 +121,20 @@ func sync_checks(layout: String) -> void:
 	var part := movie("sparse", 420000, 200000)
 	platform.answer(request_id(b, "detail"), {"detail":part.merged({"parts":[part,movie("part2",0)]})})
 	check(b.selection.start_ms == 420000 and request_id(b,"detail") < 0, layout + " compact part resolves once, keeping detail progress")
+	b.cancel(); menu.free(); platform.free()
+
+## fnOS sends no dates: nothing extra is asked for, and the headset's own place stays.
+func headset_only(provider: String) -> void:
+	var platform := Fixture.Platform.new(); var catalog := Catalog.new()
+	var menu := Menu.new(); root.add_child(menu); menu.attach_platform(platform); menu.toggle()
+	menu.section = Menu.Section.MEDIA_SERVER; menu.catalog = catalog
+	var b: RefCounted = menu.server_browser
+	b.server = {"id":"profile","name":"NAS","provider":provider}
+	catalog.records = [movie("shared", 90000).merged({"opened_at":100.0, "progress_at":150.0})]
+	b.open_home()
+	platform.answer(request_id(b, "home"), {"capabilities":{"home_layout":"libraries","artwork":true,"navigation":[],"home_resume":false},
+		"libraries":[], "recent_opened":[movie("shared", 34000)]})
+	check(request_id(b, "home_resume") < 0 and b.home_recent_entries()[0].position_ms == 90000, provider + " keeps to the headset's progress")
 	b.cancel(); menu.free(); platform.free()
 
 func _run() -> void:
@@ -171,7 +188,10 @@ func _run() -> void:
 	catalog.records.clear(); b.home_data.recent_opened = []; b.home_data.libraries = [libraries[0]]; menu.refresh()
 	check(not menu._buttons.any(func(button): return button.target >= Gallery.RECENT) and not home_text(b).contains("Recently opened"), "empty history does not fabricate recent videos")
 	menu.free(); platform.free()
-	for layout in ["classic","modern"]: sync_checks(layout)
+	for layout in ["classic","modern"]:
+		sync_checks(layout)
+		sync_checks(layout, "jellyfin")
+	headset_only("fnos")
 	for failure in failures: push_error(failure)
 	print("Emby home history checks=%d failures=%d" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

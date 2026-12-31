@@ -19,6 +19,8 @@ uniform bool keep_opacity = false;
 // Opt-in media-library feedback reuses this surface; no extra geometry or render pass.
 uniform bool hovered = false;
 uniform vec3 hover_border = vec3(0.38, 0.94, 0.73);
+// Under the eyes the border is softer (UiTheme.EYE_FRAME).
+uniform float hover_strength = 1.0;
 // Opt-in slider marker ink; the classic material keeps this disabled.
 uniform vec4 marker_outline : source_color = vec4(0.0);
 uniform float marker_outline_width = 0.001;
@@ -116,7 +118,7 @@ void fragment() {
     }
     if (hovered) {
         float border = smoothstep(-0.0025 - edge, -0.0025 + edge, distance);
-        ALBEDO = mix(ALBEDO, hover_border.rgb, border);
+        ALBEDO = mix(ALBEDO, hover_border.rgb, border * hover_strength);
     }
     ALBEDO = qiyu_menu_color(ALBEDO, FRAGCOORD.xy);
 }

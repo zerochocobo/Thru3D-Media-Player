@@ -1,7 +1,21 @@
 """Reuse the Android player-plugin connection state machine in the Windows service."""
 import re
 
-NAMES = ("PcHost","PcKeyboard","PcGamepad","PcConnection")
+NAMES = ("PcHost","PcKeyboard","PcGamepad","PcVrPad","PcConnection")
+
+
+CONTROLLERS = """    /** One sample of both VR controllers, with the button flags of Limelight.h. */
+    @Synchronized fun controllers(epoch: Int, buttons: Int, lx: Int, ly: Int, rx: Int, ry: Int, left: Int, right: Int) {
+        if (!playing || generation.get() != epoch) return
+        vrPad.sticks(buttons,lx,ly,rx,ry)
+        vrPad.triggers(left,right)
+    }
+
+    /** Heavy motor << 8 | light motor. */
+    @Synchronized fun shake(epoch: Int): Int =
+        if (playing && generation.get() == epoch && vrPad.active()) PcNative.rumble() else 0
+
+"""
 
 
 def edit(src,old,new):
@@ -20,7 +34,9 @@ def without_console(conn):
         return src[:i]+src[src.index(end,i):]
     conn=edit(conn,"    @Volatile private var ps5 = false\n","")
     conn=cut(conn,"            if (ps5 && playing) {","            gamepad.reset()")
-    conn=cut(conn,"    @Synchronized fun xrController(","    @Synchronized fun input(")
+    # Both devices' VR controllers arrive in there. The computer's part is short enough to be written out.
+    conn=cut(conn,"    /** Buttons are the console's","    @Synchronized fun input(")
+    conn=edit(conn,"    @Synchronized fun input(",CONTROLLERS+"    @Synchronized fun input(")
     conn=cut(conn,"        if (ps5 && type != 8) {","        // Guard the transport too")
     conn=cut(conn,"    private fun console(","    private fun halt(")
     conn=edit(conn,"if (ps5) Ps5Native.stop() else PcNative.stop()","PcNative.stop()")
@@ -31,8 +47,12 @@ def without_console(conn):
     for end in ("                load(app,trace)","                val problem ="):
         i=conn.index(ask)
         conn=conn[:i]+conn[conn.index(end,i):]
+    # Which of the consoles are on, and the one just woken.
+    conn=edit(conn,", power: Ps5Wake.Power? = null","")
+    conn=edit(conn,'                .apply { if (power != null) put("power",power.name.lowercase()) }\n',"")
+    conn=cut(conn,"    private var wokenIp","    private var closed")
     if "ps5" in conn.lower() or "console(" in conn:
-        raise ValueError("Review PS5 streaming in the PC connection")
+        raise ValueError("Review PS5 streaming in the PC connection: "+next((l.strip() for l in conn.splitlines() if "ps5" in l.lower()),"console("))
     return conn
 
 
@@ -61,6 +81,7 @@ def assemble(part,prefix):
         private fun flag(code: Int) = if (code in 1..0x8000 && code.countOneBits()==1) code else 0
 """ +part("PcGamepad","        private fun stick(","    fun capture(event: KeyEvent)")+"}\n"
     pad=edit(pad,part("PcGamepad","        if (bit == 0)","        // Android may report"),"        if (bit == 0) return false\n")
+    vr=prefix+part("PcVrPad","/** Both VR controllers",None)
     conn = prefix+part("PcConnection","import org.json.JSONArray","import java.util.concurrent.atomic.AtomicInteger")+"""
 import java.util.concurrent.atomic.AtomicInteger
 internal class PcConnection(private val storage: WindowsRemote) {
@@ -94,7 +115,7 @@ internal class PcConnection(private val storage: WindowsRemote) {
     conn=re.sub(r'^ +(?:Log\.[iw]\(|main\.post \{|trace\?\.checkpoint\().*\n','',conn,flags=re.M)
     conn=edit(conn,"private fun save(id: String, record: JSONObject?)","private fun save(epoch: Int, id: String, record: JSONObject?)")
     conn=conn.replace("save(id,","save(epoch,id,").replace("storage.save(updated.toString(),generation.get())","storage.save(updated.toString(),epoch)")
-    parts=dict(PcHost=host,PcKeyboard=keyboard,PcGamepad=pad,PcConnection=conn)
+    parts=dict(PcHost=host,PcKeyboard=keyboard,PcGamepad=pad,PcVrPad=vr,PcConnection=conn)
     for name,text in parts.items():
         for line in text.splitlines():
             if "android." in line or "app.noBackup" in line:

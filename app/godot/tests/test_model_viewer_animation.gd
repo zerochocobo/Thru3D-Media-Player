@@ -119,6 +119,11 @@ func _click(target: int) -> bool:
 	_bar.release_pointer("right_hand", ray[0], ray[1], true)
 	return used
 
+func _picker(key: String) -> int:
+	for target in _bar._choices.targets:
+		if str(_bar._choices.targets[target].get("key", "")) == key: return target
+	return -1
+
 func _timeline(fraction: float) -> Array[Vector3]:
 	return _slider_ray(_bar._seek_target, fraction)
 
@@ -193,17 +198,22 @@ func _run() -> void:
 	at = _timeline(0.85)
 	_bar.press_pointer("right_hand", at[0], at[1], true)
 	_bar.release_pointer("right_hand", at[0], at[1], true)
-	_check(_click(_bar._choices.BASE) and _bar._choices.opened == "animation_clip", "Ray opens clip picker")
+	_check(_click(_picker("animation_clip")) and _bar._choices.opened == "animation_clip", "Ray opens clip picker")
 	var choice_id := -1
 	for target in _bar._choices.targets:
 		var entry: Dictionary = _bar._choices.targets[target]
-		if entry.get("value") == "clip:Shift": choice_id = target
+		if str(entry.get("value", "")) == "clip:Shift": choice_id = target
 	_check(_click(choice_id) and viewer.animation.clip == &"Shift", "Ray selects the second clip")
 	_check(viewer.animation.position() == 0 and viewer.animation.duration() > 1.9 and neutral.angle_to(rig.get_bone_pose_rotation(joint)) < 0.01,
 		"Clip switch clears the pose left on an untracked bone")
-	_check(_click(Bar.SIZES) and is_equal_approx(viewer.props.size_of(viewer.item()), Viewer.MAX_PREVIEW_SIZE),
-		"The largest preset keeps the full-size rig inside the preview limit")
-	_click(Bar.SIZES + 1)
+	at = _slider_ray(_bar._scale_target, 1.0)
+	_bar.press_pointer("right_hand", at[0], at[1], true)
+	_bar.release_pointer("right_hand", at[0], at[1], true)
+	var largest: float = viewer.props.size_of(viewer.item())
+	_check(largest <= Viewer.MAX_PREVIEW_SIZE + 0.001 and largest > Viewer.MAX_PREVIEW_SIZE * Bar.scale_at(-1.0),
+		"The end of the scale slider keeps the full-size rig inside the preview limit")
+	_check(_click(_bar._choices.sliders[_bar._scale_target].reset.target) and is_equal_approx(viewer.item().node.global_basis.get_scale().x, 1.0),
+		"Its reset returns the rig to actual size")
 	at = _timeline(1.0)
 	_bar.press_pointer("right_hand", at[0], at[1], true)
 	_bar.release_pointer("right_hand", at[0], at[1], true)
@@ -214,9 +224,9 @@ func _run() -> void:
 	_check(viewer.animation.playing() and viewer.animation.position() < 0.3 and viewer.animation.clip == &"Shift",
 		"A named clip automatically loops at the end")
 	_click(Bar.ANIMATION_PLAY)
-	_click(_bar._choices.BASE)
+	_click(_picker("animation_clip"))
 	for target in _bar._choices.targets:
-		if _bar._choices.targets[target].get("value") == "random": choice_id = target
+		if str(_bar._choices.targets[target].get("value", "")) == "random": choice_id = target
 	_check(_click(choice_id) and viewer.animation.random and viewer.animation.clip != &"Shift",
 		"Random selects a different clip and waits to play")
 	var previous_clip := viewer.animation.clip
@@ -629,7 +639,7 @@ func _named_pose_cases(directory: String, glb: String) -> void:
 	_check(_click(menu.CARD) and menu.modal == "decor_pose", "A decoration card offers that model's named poses")
 	_check(_click(menu.choices.BASE), "Ray opens placement pose picker")
 	for target in menu.choices.targets:
-		if menu.choices.targets[target].get("value") == "坐姿":
+		if str(menu.choices.targets[target].get("value", "")) == "坐姿":
 			_click(target)
 			break
 	_check(menu.place_pose == "坐姿" and _click(DecorView.PLACE_POSE), "Ray places the chosen pose")
@@ -648,7 +658,7 @@ func _named_pose_cases(directory: String, glb: String) -> void:
 		if viewer.bar._choices.targets[target].get("key") == "pose_pick": pose_target = target
 	_check(_click(pose_target), "Ray opens saved poses in the joint editor")
 	for target in viewer.bar._choices.targets:
-		if viewer.bar._choices.targets[target].get("value") == "坐姿":
+		if str(viewer.bar._choices.targets[target].get("value", "")) == "坐姿":
 			_click(target)
 			break
 	rig = viewer.item().node.find_children("*", "Skeleton3D", true, false)[0]

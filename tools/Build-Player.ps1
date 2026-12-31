@@ -161,6 +161,10 @@ try {
         try { $buildLockHeld = $buildMutex.WaitOne() }
         catch [Threading.AbandonedMutexException] { $buildLockHeld = $true }
     }
+# Stops here when the folders moved to the fast disk lost their links; otherwise the build
+# would quietly start over on the slow disk.
+$buildDiskSwitch = Join-Path $PSScriptRoot 'Switch-BuildDisk.ps1'
+if (Test-Path -LiteralPath $buildDiskSwitch) { & $buildDiskSwitch -Check -ToolRoot $ToolRoot }
 . "$PSScriptRoot\environment\Activate-QuestEnvironment.ps1" -ToolRoot $ToolRoot
 if ($DouyinPlaybackLog) {
     $probeRepo = Join-Path $workspace 'build/gecko-frame-maven'
@@ -1029,6 +1033,11 @@ if ($BuildType -eq 'Release') {
 }
 $buildManifest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $artifactDirectory 'build_manifest.json') -Encoding utf8
 $buildManifest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $artifactDirectory ($ApkName.Replace('.apk', '.build.json'))) -Encoding utf8
+# Old unpacked copies of our own plugins pile up by about 1 GB per change. Never a reason to fail a build.
+$transformCleanup = Join-Path $PSScriptRoot 'Clear-PluginTransforms.ps1'
+if (Test-Path -LiteralPath $transformCleanup) {
+    try { & $transformCleanup -Workspace $workspace -ToolRoot $ToolRoot } catch { Write-Warning "Old plugin copies were not removed: $($_.Exception.Message)" }
+}
 Write-Output "Built: $apkPath"
 Write-Output "SHA256: $($buildManifest.apk_sha256)"
 } finally {

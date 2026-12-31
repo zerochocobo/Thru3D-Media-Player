@@ -334,6 +334,10 @@ def portable_script(name, text):
 \treturn photo.platform if photo.platform or not photo.has_method("_page_owner") else photo.call("_page_owner")
 
 func active() -> bool:""")
+    if name == "scripts/comic_sections.gd":
+        if text.count("photo.platform") != 4:
+            raise ValueError("Review the platform of the comic sections")
+        text = text.replace("reader.photo.platform", "reader._pc_platform()").replace("photo.platform", "reader._pc_platform()")
     if name == "scripts/subtitle_search.gd":
         # The headset's platform object is absent on PC. The film's own service answers.
         if text.count("video.platform") != 3:
@@ -559,6 +563,9 @@ func active() -> bool:""")
         # library use the same prefetcher as any folder.
         text = change(text, 'if path.is_empty() or path.begins_with("content://"): return ""',
                       'if path.is_empty() or path.begins_with("content://"): return ""\n\tif menu.local_library.listing(): return path')
+        # A folder mounted as a drive answers later than a disk. See local_thumbnail.gd.
+        text = change(text, "if now - job.started > 2800 and not job.cancelled:",
+                      'if now - job.started > int(parsed.get("patience", 2800)) and not job.cancelled:')
     if name == "scripts/book_reader.gd":
         text = change(text, "WorkerThreadPool.add_task(_decode.bind(id, _generation, index, path))",
                       'if path.begins_with("pcvr-book://"):\n\t\t_decoded(id, _generation, index, path, platform.take_book_page(path))\n\t\treturn\n\tWorkerThreadPool.add_task(_decode.bind(id, _generation, index, path))')
@@ -581,8 +588,8 @@ func active() -> bool:""")
         # A dialog of Windows opens on the desk, where nobody wearing the headset sees it.
         for dialog in ("_pip_image_dialog", "_audio_file_dialog"):
             text = change(text, 'if not Engine.has_singleton("QuestPlayer"):\n\t\tif not ' + dialog + ':', 'if false:\n\t\tif not ' + dialog + ':')
-        text = change(text, "func _open_book(uri: String, title: String) -> void:",
-                      'func _open_book(uri: String, title: String) -> void:\n\tcast_session.local_selection()')
+        text = change(text, "func _open_book(uri: String, title: String, from: Dictionary = {}) -> void:",
+                      'func _open_book(uri: String, title: String, from: Dictionary = {}) -> void:\n\tcast_session.local_selection()')
         text = change(text, "background_audio.set_context(has_video, focused)",
                       'background_audio.set_context(has_video, focused and (not has_method("_pc_present") or bool(call("_pc_present"))))')
         text = change(text, "photo = PhotoDisplay.new()", 'photo = preload("res://pcvr/photo.gd").new()')
@@ -787,6 +794,10 @@ static func owned(path: String, verify := false) -> bool:
     if name == "scripts/player_menu.gd":
         text = change(text, 'recording or (value.get("ready", false) and not value.get("clip_busy", false))',
                       'recording or (value.get("can_record", true) and value.get("ready", false) and not value.get("clip_busy", false))')
+    if name == "scripts/danmaku_api.gd":
+        # Clips are kept beside the player's own data, not in Android's folder for them.
+        text = change(text, 'uri.get_base_dir().ends_with("/Movies/Thru3D")',
+                      'uri.get_base_dir().ends_with("/Movies/Thru3D") or preload("res://pcvr/capture.gd").saved_here(uri)')
     if name == "scripts/video_capture.gd":
         text = change(text,'var value: Dictionary = video.bookmark_snapshot()',
                       'var value: Dictionary = _bridge().current_frame() if video.get("pc_exports") else video.bookmark_snapshot()')
@@ -880,7 +891,7 @@ static func owned(path: String, verify := false) -> bool:
         text = change(text, 'var width := int(info.get("width", 0)); var height := int(info.get("height", 0))\n\tif uri.is_empty()',
                       'var width := int(info.get("pc_width", info.get("width", 0))); var height := int(info.get("pc_height", info.get("height", 0)))\n\tif uri.is_empty()')
         text = change(text, 'info.merge(job.info, true)',
-                      'info.merge(job.info, true)\n\tif path.get_file().begins_with("pcvr-capture-"): info.capture_mode = preload("res://pcvr/capture.gd").read_layout(path)')
+                      'info.merge(job.info, true)\n\tvar captured: Dictionary = preload("res://pcvr/capture.gd").read_layout(path)\n\tif not captured.is_empty(): info.capture_mode = captured')
         text = change(text, 'if not platform:\n\t\tvar path := MediaUri.decode_path(str(item.uri).trim_prefix("file://"))',
                       'if not platform and has_method("_pc_remote") and call("_pc_remote",str(item.uri)):\n\t\tcall("_pc_open_remote",_request,item.uri)\n\telif not platform and str(item.uri).begins_with("pcvr-cast://"):\n\t\t_on_ready(_request, JSON.stringify({"state":"ready","path":item.uri}))\n\telif not platform:\n\t\tvar path := MediaUri.decode_path(str(item.uri).trim_prefix("file://"))')
         # A neighbour on a server is really fetched. Its address looks like an absolute path to Godot.

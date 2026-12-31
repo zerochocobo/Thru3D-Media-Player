@@ -4,12 +4,18 @@ signal saved(result: Dictionary)
 const Methods := preload("res://scripts/platform_methods.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const Mode := preload("res://scripts/capture_mode.gd")
+const View := preload("res://scripts/capture_view.gd")
+const Privacy := preload("res://scripts/media_privacy.gd")
+const CaptureName := preload("res://scripts/capture_name.gd")
 var video: Node3D
 var recording: Dictionary = {}
 var jobs: Dictionary = {}
 var notice := ""
 var notice_until := 0
 var last_result: Dictionary = {}
+var view := View.DEFAULT # screenshots
+var clip_view := View.DEFAULT # recordings and A-B clips
+var name_rule := {} # capture_name.gd
 var _poll_after := 0
 var _clock_after := 0
 var _clock_playing := false
@@ -19,6 +25,56 @@ func _init(owner_video: Node3D) -> void: video = owner_video
 
 func supported() -> bool:
 	return Methods.supports(video.platform, "original_capture_supported") and video.platform.original_capture_supported()
+
+func views_supported() -> bool:
+	return Methods.supports(video.platform, "original_capture_views_supported") and video.platform.original_capture_views_supported()
+
+## The camera button first shows what will be in the picture; the button that took it had the head turned to the menu.
+func wants_frame() -> bool:
+	return can_frame() and ready()
+
+## Holds through a skip, when for a moment there is no picture to take.
+func can_frame() -> bool:
+	return view == "view" and View.can_look(video) and views_supported() and not video.get("cast_token")
+
+func names_supported() -> bool:
+	return Methods.supports(video.platform, "original_capture_names")
+
+## What a file's name can be made of; the rule only where there is one, and never for a film that must not be named.
+func _naming(rule: Dictionary) -> Dictionary:
+	var naming := {"source_name": source_name()}
+	if naming.source_name.is_empty() or rule.is_empty() or not names_supported(): return naming
+	naming.name_rule = rule
+	naming.title = str(video.shown_title() if video.has_method("shown_title") else video.get("display_name")).replace("/", "_").replace("\\", "_")
+	if video.get("frame_sequential") == true: naming.packing = "FS3D"
+	elif View.eyes_apart(video): naming.packing = "spatial"
+	return naming
+
+## {screenshot, recording: their names; parts: what each part stands for}: of the open film, else of an example.
+func name_examples(rule: Dictionary) -> Dictionary:
+	if not names_supported(): return {}
+	var naming := _naming(rule if not rule.is_empty() else {"parts": CaptureName.USUAL})
+	var open: bool = not video.local_uri.is_empty() and not naming.source_name.is_empty() and not mode().is_empty()
+	if not open:
+		naming = {"source_name": "Show.S01E02.1080p.mkv", "title": "Show S01E02 Pilot", "name_rule": rule}
+	var start := int(frame().get("position_ms", 0)) * 1000 if open else 754567000
+	var asked := {}
+	for kind in ["screenshot", "recording"]:
+		var request := {"kind": kind, "start_us": start, "end_us": start + 25433000,
+			"mode": mode() if open else {"version": 1, "geometry": 0, "stereo_sbs": false}}
+		request.merge(naming)
+		if open: _add_view(request)
+		asked[kind] = request
+	var told: Variant = JSON.parse_string(video.platform.original_capture_names(JSON.stringify(asked)))
+	return told if told is Dictionary else {}
+
+func _add_view(request: Dictionary) -> void:
+	var choice := view if request.kind == "screenshot" else clip_view
+	if choice == View.DEFAULT or not views_supported(): return
+	var value := View.request(video, choice)
+	if not value.is_empty(): request["view"] = value
+	if value.has("look"): request["exact_frame"] = true # what was framed, not the nearest key picture
+	elif choice == "view" and video.geometry != 0: request["refused"] = true
 
 ## Screenshots and clips read the file itself, where an Insta360 original holds the two lens pictures.
 func _lens_pictures() -> bool:
@@ -68,15 +124,22 @@ func export_loop(segment: Dictionary) -> bool:
 			tell(I18n.t("Audio track unavailable for export")); return false
 		else:
 			audio.audio_index = -2 # Auto: let the independent reader discover the source audio.
-	var metadata: Dictionary = video.get("_bookmark_metadata") if video.get("_bookmark_metadata") is Dictionary else {}
-	var source_name := str(metadata.get("basename", ""))
-	if source_name.is_empty(): source_name = str(video.get("display_name") if video.get("display_name") else "")
-	if source_name.is_empty(): source_name = preload("res://scripts/media_uri.gd").filename(video.local_uri)
-	if source_name.is_empty(): source_name = "video"
 	var request := {"kind": "clip", "uri": video.local_uri, "mode": mode(true), "loop_id": str(segment.id),
-		"source_name": source_name, "start_us": int(segment.a_ms) * 1000, "end_us": int(segment.b_ms) * 1000}
+		"start_us": int(segment.a_ms) * 1000, "end_us": int(segment.b_ms) * 1000}
 	request.merge(audio)
+	request.merge(_naming(name_rule))
+	_add_view(request)
 	return _request(request)
+
+## What everything kept of this film is called after (CaptureName.kt): its file's name, else its title. Empty for a
+## film that must not be named: the saved files lie in the public gallery.
+func source_name() -> String:
+	var metadata: Dictionary = video.get("_bookmark_metadata") if video.get("_bookmark_metadata") is Dictionary else {}
+	if Privacy.discreet(video.local_uri, metadata) or metadata.get("private_window", false): return ""
+	var name := str(metadata.get("basename", ""))
+	if name.is_empty(): name = str(video.get("display_name") if video.get("display_name") else "").replace("/", "_").replace("\\", "_") # A title is no path.
+	if name.is_empty(): name = preload("res://scripts/media_uri.gd").filename(video.local_uri)
+	return name if not name.is_empty() else "video"
 
 func busy(kind: String) -> bool:
 	return jobs.values().any(func(job): return job.kind == kind)
@@ -116,10 +179,12 @@ func screenshot() -> bool:
 	if not ready() or busy("screenshot"): return false
 	var request := {"kind": "screenshot", "uri": video.local_uri, "mode": mode(),
 		"position_us": int(frame().position_ms) * 1000, "exact_frame": not video.requested_play}
+	request.merge(_naming(name_rule))
 	if _has_pip():
 		var layout: Dictionary = preload("res://scripts/pip_screenshot.gd").snapshot(video)
 		if layout.is_empty(): tell(I18n.t("Picture in picture capture unavailable")); return false
 		request["pip"] = layout
+	_add_view(request)
 	return _request(request)
 
 func start() -> bool:
@@ -132,6 +197,7 @@ func start() -> bool:
 	var position := int(frame().position_ms) * 1000
 	var request := {"kind": "live_clip", "uri": video.local_uri, "mode": mode(), "session_id": video.media.session_id,
 		"start_us": position, "playing": _playing()}
+	request.merge(_naming(name_rule))
 	var with_pip: bool = _has_pip()
 	if with_pip:
 		if not Methods.supports(video.platform, "original_capture_pip"):
@@ -139,6 +205,7 @@ func start() -> bool:
 		var layout: Dictionary = preload("res://scripts/pip_screenshot.gd").snapshot(video)
 		if layout.is_empty(): tell(I18n.t("Picture in picture capture unavailable")); return false
 		request["pip"] = layout
+	_add_view(request)
 	var id: int = video.platform.original_capture_request(JSON.stringify(request))
 	if id <= 0: tell(I18n.t("Capture is busy")); return false
 	jobs[id] = {"kind": "clip", "uri": video.local_uri, "live": true}
@@ -200,6 +267,7 @@ func tick() -> void:
 			jobs[id].progress = maxi(int(jobs[id].get("progress", 0)), clampi(int(result.progress), 0, 99))
 		if result.get("state", "saving") not in ["saved", "exists", "error", "cancelled"]: continue
 		var loop_export: bool = jobs[id].has("loop_id")
+		var whole: bool = result.get("both_eyes", false) or result.get("other_eye", false) or jobs[id].get("refused", false)
 		last_result = result.duplicate(true)
 		if int(recording.get("id", 0)) == int(id): recording.clear()
 		jobs.erase(id)
@@ -211,6 +279,7 @@ func tick() -> void:
 				var filename := str(result.get("name", ""))
 				if not filename.is_empty(): destination += "\n" + filename
 				tell(destination + "\n" + I18n.t("Find it in Library → Local") + " · " + I18n.t("Images" if result.get("kind", "screenshot") == "screenshot" else "Video"), 10000)
+			if whole: notice = I18n.t("This film cannot be cut this way. Its own picture was saved.") + "\n" + notice
 			if result.state == "saved": saved.emit(result)
 		elif result.state == "cancelled": tell(I18n.t("Clip export cancelled"))
 		else: tell(I18n.t(str(result.get("error", "Capture save failed"))))

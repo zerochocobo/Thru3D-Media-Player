@@ -46,6 +46,9 @@ func run() -> void:
 	check(Page.channels(6) == "6 channels" and Page.channels(8) == "8 channels" and Page.channels(0) == "", "No invented speaker roles")
 	check(Page.channels(8, "7.1") == "7.1" and Page.channels(6, "5.1(side)") == "5.1 (side)" and Page.channels(8, "7.1(wide)") == "7.1 (wide)", "Known speaker layouts")
 	check(Page.channels(6, "7.1") == "6 channels" and Page.channels(4, "ambisonic 1") == "4 channels", "Conflicting or unknown layouts keep the count")
+	check(Page.channels(12, "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr") == "7.1.4" and Page.channels(8, "7.1(top)") == "5.1.2"
+		and Page.channels(8, "fl-fr-fc-lfe-sl-sr-tsl-tsr") == "5.1.2" and Page.channels(6, "fl-fr-fc-lfe-bl-br-tfl-tfr") == "6 channels", "Speakers above are counted last")
+	check(Page.audio_path({"audio_input_layout": "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr", "audio_channels": 12, "audio_output_layout": "stereo", "audio_output_channels": 2}) == "7.1.4 → Stereo audio", "A long list of speakers is not cut")
 	check(Page.audio_path({"audio_input_layout": "stereo", "audio_output_layout": "stereo"}) == "2.0", "No redundant stereo arrow")
 	check(Page.audio_path({"audio_output_layout": "stereo"}, {"channels": 6, "layout_supported": false}) == "6 channels · Unavailable", "Rejected layout has no implied output")
 	check(Page.audio_summary({"audio_input_layout": "7.1", "audio_output_layout": "stereo", "audio_channels": 8, "audio_output_channels": 2,

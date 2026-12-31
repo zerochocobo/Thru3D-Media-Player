@@ -167,14 +167,7 @@ func start(page: int = -1, paragraph: int = 0) -> bool:
 	if not supported() or reader.count <= 0 or reader.session <= 0:
 		reader.tell("Read aloud is not available for this book"); return false
 	stop(false)
-	if _language_for != reader.session:
-		# Sampled once per opened book, from the pages where reading begins.
-		_language_for = reader.session
-		var first: int = reader.first_page() if page < 0 else page
-		var sample := ""
-		for at in range(first, mini(first + 3, reader.count)):
-			for row in _rows(at): sample += str(row.get("text", ""))
-		_language = detect(sample)
+	_learn_language(reader.first_page() if page < 0 else page)
 	if not _configure():
 		reader.tell("Read aloud is not available for this book"); return false
 	_epoch += 1
@@ -187,6 +180,45 @@ func start(page: int = -1, paragraph: int = 0) -> bool:
 	_expect = reader.page
 	_load(reader.first_page() if page < 0 else page, paragraph)
 	return true
+
+## Sampled once per opened book, from the pages where reading begins.
+func _learn_language(first: int) -> void:
+	if _language_for == reader.session: return
+	_language_for = reader.session
+	var sample := ""
+	for at in range(first, mini(first + 3, reader.count)):
+		for row in _rows(at): sample += str(row.get("text", ""))
+	_language = detect(sample)
+
+## Reads on from the sentence at [at] ("chapter/block/character"), wherever this layout has it.
+func start_at(at: String) -> bool:
+	var page: int = reader._page_at(at)
+	# The end of a sentence that runs over the leaf is read with the page before it.
+	if _rows(page - 1).any(func(row): return str(row.get("at", "")) == at): page -= 1
+	var rows := _rows(page)
+	var paragraph := 0
+	for i in rows.size():
+		if rows[i].has("at") and not reader._before(at, str(rows[i].at)): paragraph = i
+	# The window may have had two pages open where this shows one.
+	var seen := page + (1 if paragraph < rows.size() and rows[paragraph].get("next", false) else 0)
+	if not seen in reader.open_pages(): reader.go_to(seen)
+	return start(page, paragraph)
+
+## The sentence being read, as [start_at] takes it, or "".
+func place() -> String:
+	return str(blocks[index].get("at", "")) if on and not audition and index < blocks.size() else ""
+
+## What the system window needs to read this book as it is read here (WindowBook.Speech), or null.
+func desk(platform: Object) -> Variant:
+	if not is_instance_valid(platform) or not Methods.supports(platform, "narration_supported") or not platform.narration_supported(): return null
+	var chosen := {}
+	for lang in Narration.VOICES: chosen[lang] = str(voices.get(lang, Narration.VOICES[lang][0]))
+	return {"voices": chosen, "speeds": SPEEDS, "speed": speed}
+
+func carried() -> Variant:
+	if not supported() or reader.session <= 0 or reader.count <= 0: return null
+	_learn_language(reader.first_page())
+	return {"voice": voice(), "language": language(), "speeds": SPEEDS, "speed": speed}
 
 func stop(release: bool = true) -> void:
 	var was := on

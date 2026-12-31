@@ -3,6 +3,9 @@ extends RefCounted
 ## already handles visit quotas, cancellation, privacy and cache ownership.
 const Cache := preload("res://scripts/thumbnail_cache.gd")
 const URI := preload("res://scripts/media_uri.gd")
+## A mounted drive fetches the film first: 0.8 to 4.5 seconds each on CloudDrive2. The list waits as long, see flat.py.
+const PATIENCE := 2800
+const MOUNTED_PATIENCE := 8000
 var worker := preload("res://pcvr/inference.gd").new()
 var serial := 0
 var current := 0
@@ -28,6 +31,14 @@ func shutdown() -> void:
 	if photo: photo.wait_to_finish()
 	photo = null
 
+## Each reason once a run, without a name: a folder may hold thousands.
+static var _noted := {}
+static func _note(why: String, code := 0, mounted := false) -> void:
+	var said := {"why":why,"code":code,"mounted":mounted}
+	if _noted.size()>=24 or _noted.has(said): return
+	_noted[said] = true
+	preload("res://scripts/diagnostic_log.gd").record("pcvr_thumbnail_failed",said)
+
 func _refused() -> int:
 	# Negative IDs tell the common scheduler to retry a busy bridge. A file
 	# that permanently fails validation should consume only this visit's try.
@@ -52,7 +63,10 @@ func start(payload: String, source: Dictionary = {}) -> int:
 		if value.begins_with("/") and value.substr(2,2)==":/": value = value.substr(1)
 		if not value.is_absolute_path() or value.begins_with("//") or value.contains("\\") or value.contains("://"): return _refused()
 		if not storage: storage = ClassDB.instantiate("PcvrStorage")
-		stamp = str(storage.file_stamp(value))
+		# A picture is only read, so a folder mounted as a drive (CloudDrive2) will do.
+		var told: Dictionary = storage.read_identity(value)
+		stamp = str(told.get("stamp",""))
+		if stamp.is_empty(): _note(str(told.get("why","")),int(told.get("code",0)))
 	if stamp.length()!=56: return _refused()
 	if photo:
 		if photo.is_alive(): return -1
@@ -76,6 +90,7 @@ func start(payload: String, source: Dictionary = {}) -> int:
 	result = {"uri":item.uri,"sampled":1,"state":"reading",
 		"size":source.size if remote else FileAccess.get_size(path),
 		"modified":source.modified if remote else 1000*FileAccess.get_modified_time(path)}
+	if _mounted(): result.patience = MOUNTED_PATIENCE
 	return current
 
 func cancel(id: int) -> void:
@@ -88,11 +103,13 @@ func cancel(id: int) -> void:
 	path = ""
 	current = 0
 
+func _mounted() -> bool: return token.begins_with("000000000000000000000000")
+
 func _verified() -> bool:
 	# The subprocess checks the identity on its open, write-denying handle.
 	# Do not issue synchronous UNC I/O from the renderer.
 	if path.begins_with("//"): return validate.is_valid() and validate.call()
-	return storage.file_stamp(path)==token
+	return str(storage.read_identity(path).get("stamp",""))==token
 
 func poll(id: int) -> String:
 	if id!=current or current<=0: return '{"state":"gone"}'
@@ -109,14 +126,17 @@ func poll(id: int) -> String:
 				result.facts = thumb.facts
 				if not jpeg.is_empty(): result.state = "ready"
 	elif result.state=="reading":
-		if Time.get_ticks_msec()-worker.submitted>2800 and worker.task and worker.task.is_alive():
+		if Time.get_ticks_msec()-worker.submitted>int(result.get("patience",PATIENCE)) and worker.task and worker.task.is_alive():
+			_note("slow",0,_mounted())
 			cancel(id)
 			return '{"state":"gone"}'
 		var reply := worker.poll()
 		if not reply.is_empty():
 			result.state = "failed"
 			if reply.has("data") and _verified(): _accept(reply.data)
-			else: result.reason = "identity" if reply.has("data") else "decoder"
+			else:
+				result.reason = "identity" if reply.has("data") else "decoder"
+				_note(result.reason,0,_mounted())
 			worker.stop()
 	return JSON.stringify(result)
 

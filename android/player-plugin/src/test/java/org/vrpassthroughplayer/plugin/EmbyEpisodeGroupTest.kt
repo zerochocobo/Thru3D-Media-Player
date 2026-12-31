@@ -22,7 +22,8 @@ class EmbyEpisodeGroupTest {
                 return MediaServerHttp(account).use { EmbyClient(account, it).detail("ep837") }
             }
             assertEquals(837, detail().getInt("episode_number"))
-            assertFalse(detail("jellyfin").has("episode_number"))
+            assertEquals(listOf(837, 837), listOf(detail("jellyfin").getInt("episode_number"), detail("jellyfin").getInt("search_episode")))
+            assertFalse(detail("fnos").has("episode_number"))
             raw.put("IsMissing", true)
             assertTrue(detail().getBoolean("unavailable"))
             raw.remove("IsMissing")
@@ -31,6 +32,8 @@ class EmbyEpisodeGroupTest {
             assertFalse(detail().has("episode_number"))
             assertEquals(listOf(0, 837), listOf(detail().getInt("season_number"), detail().getInt("special_number")))
             assertFalse("the searches must not take a special for a season's episode", detail().has("search_episode"))
+            assertFalse(detail("jellyfin").has("episode_number"))
+            assertEquals(837, detail("jellyfin").getInt("special_number"))
             raw.put("ParentIndexNumber", 1).put("Type", "Movie")
             assertFalse(detail().has("episode_number"))
             raw.put("Type", "Episode").put("IndexNumber", 20261215)
@@ -38,7 +41,7 @@ class EmbyEpisodeGroupTest {
         }
     }
 
-    private fun season(numbers: List<Int>, run: (EmbyClient, List<URI>) -> Unit) {
+    private fun season(numbers: List<Int>, provider: String = "emby", run: (EmbyClient, List<URI>) -> Unit) {
         val calls = CopyOnWriteArrayList<URI>()
         MediaServerClientTest.Fixture { request, _, _ ->
             val uri = URI(request.split(' ')[1])
@@ -54,7 +57,7 @@ class EmbyEpisodeGroupTest {
             MediaServerClientTest.Reply(body = JSONObject().put("TotalRecordCount", filtered.size)
                 .put("Items", JSONArray(items)).toString().toByteArray())
         }.use { fixture ->
-            val account = MediaServerAccount("test", "Test", fixture.url + "/emby", "fake", "emby", "user1")
+            val account = MediaServerAccount("test", "Test", fixture.url + "/emby", "fake", provider, "user1")
             MediaServerHttp(account).use { run(EmbyClient(account, it), calls) }
         }
     }
@@ -99,7 +102,7 @@ class EmbyEpisodeGroupTest {
     }
 
     @Test fun playbackReadsShortSeasonsWithoutThePickerThresholdOrLibrarySort() {
-        season(listOf(2, 1, 4)) { client, calls ->
+        for (provider in listOf("emby", "jellyfin")) season(listOf(2, 1, 4), provider) { client, calls ->
             val data = client.browse(request(1).put("mode", "episode_queue").put("sort", "random").put("q", "old search"))
             assertEquals(setOf(1, 2, 4), data.getJSONArray("entries").objects().map { it.getInt("episode_number") }.toSet())
             assertTrue(data.getJSONArray("entries").objects().all { it.getString("series_title") == "Show" && it.getInt("season_number") == 3 })
@@ -111,7 +114,7 @@ class EmbyEpisodeGroupTest {
     }
 
     @Test fun playbackCursorCountsSkippedRowsAndReachesTheEndOfLongSeasons() {
-        season((1..205).toList()) { client, calls ->
+        for (provider in listOf("emby", "jellyfin")) season((1..205).toList(), provider) { client, calls ->
             val page = client.browse(request(1).put("mode", "episode_queue"))
             val entries = page.getJSONArray("entries").objects()
             assertEquals(198, entries.size)

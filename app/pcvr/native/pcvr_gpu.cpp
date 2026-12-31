@@ -79,6 +79,12 @@ bool PcvrGpu::supported() {
 void PcvrGpu::warm_dolby() { PcvrDolbyPass::compiled(); }
 void PcvrGpu::warm_fel() { PcvrFelPass::compiled(); }
 
+// The decoder has cut a surface at its right and bottom only. What a stream hides on the left or above is still there:
+// all of the other eye, where one eye of a pair was kept.
+static RECT shown(const AVFrame *frame) {
+    return {LONG(frame->crop_left), LONG(frame->crop_top), LONG(frame->width), LONG(frame->height)};
+}
+
 struct PcvrGpu::Impl {
     HGLRC context = wglGetCurrentContext();
     ComPtr<ID3D11Device> device;
@@ -91,6 +97,7 @@ struct PcvrGpu::Impl {
     ComPtr<ID3D11Texture2D> staging;
     PcvrDolbyPass dolby;
     PcvrFelPass both;
+    RECT part{}; // of the decoded surface
     int width = 0, height = 0;
     GLuint shared = 0, memory = 0;
     void (APIENTRY *destroy)(GLsizei, const GLuint *) = proc<decltype(destroy)>("glDeleteMemoryObjectsEXT");
@@ -181,8 +188,9 @@ struct PcvrGpu::Impl {
     }
 
     const char *init(AVD3D11VADeviceContext *hw, AVFrame *frame, D3D11_TEXTURE2D_DESC source) {
-        width = frame->width;
-        height = frame->height;
+        part = shown(frame);
+        width = part.right - part.left;
+        height = part.bottom - part.top;
         device = hw->device;
         if (FAILED(device.As(&video)) ||
                 FAILED(hw->device_context->QueryInterface(IID_PPV_ARGS(&commands)))) return "video_device";
@@ -211,9 +219,9 @@ struct PcvrGpu::Impl {
         if (FAILED(video->CreateVideoProcessorOutputView(surface.Get(), formats.Get(), &view, &output))) return "view";
         commands->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), 0, FALSE);
         commands->VideoProcessorSetStreamFrameFormat(processor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
-        RECT crop = {0, 0, width, height};
-        commands->VideoProcessorSetStreamSourceRect(processor.Get(), 0, TRUE, &crop);
-        commands->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &crop);
+        RECT whole = {0, 0, width, height};
+        commands->VideoProcessorSetStreamSourceRect(processor.Get(), 0, TRUE, &part);
+        commands->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &whole);
         // GL_EXT_memory_object_win32. A KMT handle belongs to the D3D texture.
         auto create = proc<void (APIENTRY *)(GLsizei, GLuint *)>("glCreateMemoryObjectsEXT");
         auto param = proc<void (APIENTRY *)(GLuint, GLenum, const GLint *)>("glMemoryObjectParameterivEXT");
@@ -294,8 +302,9 @@ const char *PcvrGpu::present(AVFrame *frame, uint64_t texture) {
         single = GetEnvironmentVariableA("THRU3D_PCVR_SINGLE_SURFACE",policy,sizeof(policy))==1 && policy[0]=='1';
     }
     auto &s = *state;
+    const RECT part = shown(frame);
     if (!s.staging || s.device.Get() != hw->device || s.context != wglGetCurrentContext() ||
-            frame->width != s.width || frame->height != s.height) return "changed";
+            !EqualRect(&part, &s.part)) return "changed";
     auto dc = hw->device_context;
     const auto slice = static_cast<UINT>(reinterpret_cast<uintptr_t>(frame->data[1]));
     const auto rpu = pcvr_dolby(frame);
@@ -427,8 +436,10 @@ bool PcvrAhead::grab(AVFrame *frame, int w, int h, int as) {
     if (FAILED(s.video->CreateVideoProcessorInputView(input, s.formats.Get(), &view, &source))) return false;
     set_colours(s.commands.Get(), s.formats.Get(), s.processor.Get(), frame, desc.Format);
     const int parts = layout == 2 ? 2 : 1;
+    const RECT part = shown(frame);
+    const LONG rows = part.bottom - part.top;
     for (int i = 0; i < parts; ++i) {
-        const RECT from = {0, frame->height * i / parts, frame->width, frame->height * (i + 1) / parts};
+        const RECT from = {part.left, part.top + rows * i / parts, part.right, part.top + rows * (i + 1) / parts};
         const RECT to = {width * i / parts, 0, width * (i + 1) / parts, height};
         s.commands->VideoProcessorSetStreamSourceRect(s.processor.Get(), 0, TRUE, &from);
         s.commands->VideoProcessorSetStreamDestRect(s.processor.Get(), 0, TRUE, &to);

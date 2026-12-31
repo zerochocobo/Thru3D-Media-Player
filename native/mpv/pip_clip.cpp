@@ -1,4 +1,5 @@
 #include "pip_clip_core.h"
+#include "eye_cut_jni.h"
 #include <android/bitmap.h>
 #include <jni.h>
 
@@ -33,7 +34,15 @@ extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNa
 extern "C" JNIEXPORT jintArray JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNative_size(JNIEnv* env,jclass,jlong handle) {
     auto* decoder=reinterpret_cast<quest::pipclip::Decoder*>(handle);if(!decoder)return nullptr;
     auto* codec=decoder->local.input.ctx->streams[decoder->video]->codecpar;
-    jint values[]={codec->width,codec->height};auto result=env->NewIntArray(2);if(result)env->SetIntArrayRegion(result,0,2,values);return result;
+    jint values[]={codec->width,codec->height};
+    if(decoder->eye) { // one eye in its own shape: a squeezed one is widened here, once
+        const auto rect=quest::capture::eye_rect(decoder->eye,codec->width,codec->height);
+        values[0]=rect.width*(decoder->eye.half&&!decoder->eye.top_bottom?2:1);values[1]=rect.height*(decoder->eye.half&&decoder->eye.top_bottom?2:1);
+    }
+    auto result=env->NewIntArray(2);if(result)env->SetIntArrayRegion(result,0,2,values);return result;
+}
+extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNative_eye(JNIEnv* env,jclass,jlong handle,jintArray eye) {
+    if(auto* decoder=reinterpret_cast<quest::pipclip::Decoder*>(handle))decoder->eye=quest::capture::eye_cut(env,eye);
 }
 extern "C" JNIEXPORT jlong JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNative_next(JNIEnv* env,jclass,jlong handle,jobject target,jobject cancelled) {
     try {
@@ -67,6 +76,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_vrpassthroughplayer_plugin_PipCli
         return !env->ExceptionCheck();
     }catch(...){return false;}
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNative_mux(JNIEnv* env,jclass,jstring video,jstring source,jstring output,jstring mode,jobject cancelled) {
-    try{quest::pipclip::mux(text(env,video),text(env,source),text(env,output),text(env,mode),cancel(env,cancelled));return true;}catch(...){return false;}
+extern "C" JNIEXPORT jboolean JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNative_mux(JNIEnv* env,jclass,jstring video,jstring source,jstring output,jstring mode,jintArray eye,jboolean pip,jobject cancelled) {
+    try{quest::pipclip::mux(text(env,video),text(env,source),text(env,output),text(env,mode),cancel(env,cancelled),quest::capture::eye_cut(env,eye),pip==JNI_TRUE);return true;}catch(...){return false;}
 }

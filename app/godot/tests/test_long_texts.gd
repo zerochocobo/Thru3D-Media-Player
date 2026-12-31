@@ -7,6 +7,7 @@ extends SceneTree
 const Sweep := preload("res://tests/test_player_menu_activation_sweep.gd")
 const HostTest := preload("res://tests/test_player_menu.gd")
 const LibraryTest := preload("res://tests/test_library_menu.gd")
+const NameHost := preload("res://tests/capture_name_host.gd")
 const Memory := preload("res://scripts/file_mode_memory.gd")
 const Catalog := preload("res://scripts/recent_files.gd")
 const Library := preload("res://scripts/library_menu.gd")
@@ -25,6 +26,9 @@ var tight := {} # the same for what fits only small or cut
 var pages := 0
 var texts := 0
 var modern := false
+
+class Namer extends HostTest.Host:
+	func original_capture_names(json: String) -> String: return NameHost.new().original_capture_names(json)
 
 func _initialize() -> void: _run.call_deferred()
 
@@ -142,7 +146,7 @@ func _run() -> void:
 	main.video.history_enabled = false; main.photo.history_enabled = false
 	main.video.mode_memory = Memory.new(folder.path_join("modes.cfg"))
 	main.video.recent_files = Catalog.new(folder.path_join("recent.cfg"))
-	main.video.platform = HostTest.Host.new()
+	main.video.platform = Namer.new()
 	main.video.media.begin(7)
 	var part := func(name: String) -> bool: return name in args or not ("library" in args or "panels" in args or "others" in args)
 	if part.call("library"): await _library(main.recent_menu)
@@ -166,6 +170,13 @@ func _library(menu: Node3D) -> void:
 	menu.section = Library.Section.SETTINGS
 	for tab in Library.SETTING_ORDER: await _setting(menu, tab, "")
 	for page in Library.SETTING_PAGES: await _setting(menu, Library.SETTING_PAGES[page][0], page)
+	# Naming saved files, with every part, with none, and where one's own words are typed.
+	var names: RefCounted = menu.name_page
+	for state in ["every part", "no part", "words"]:
+		await _compare("settings names " + state, menu, func() -> void:
+			menu.tab = Library.VIDEO_TAB; menu.settings_page = names.PAGE; menu.refresh()
+			names.writing = state == "words"; names.text = "Trip"; names.parts = [] if state == "no part" else names.CaptureName.PARTS.duplicate(); menu.refresh())
+	names.writing = false; menu.settings_page = ""
 	menu.visible = false
 
 func _setting(menu: Node3D, tab: int, page: String) -> void:

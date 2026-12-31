@@ -6,10 +6,12 @@
 #include <filesystem>
 
 int main(int argc,char** argv) {
-    if(argc!=4&&argc!=5)return 2;
-    const bool normal=argc==5&&std::string(argv[4])=="normal";
-    const bool surround=argc==5&&std::string(argv[4])=="surround";
-    const bool missing_timestamps=surround||(argc==5&&std::string(argv[4])=="mkv");
+    if(argc!=4&&argc!=5&&argc!=8)return 2;
+    quest::capture::EyeCut cut;
+    if(argc==8)cut={std::stoi(argv[5]),std::stoi(argv[6])!=0,std::stoi(argv[7])!=0};
+    const bool normal=argc>=5&&std::string(argv[4])=="normal";
+    const bool surround=argc>=5&&std::string(argv[4])=="surround";
+    const bool missing_timestamps=surround||(argc>=5&&std::string(argv[4])=="mkv");
     try {
         quest::live::Queue<int,4> queue;
         for(int i=0;i<4;++i)assert(queue.offer([&](int& value){value=i;}));
@@ -132,7 +134,7 @@ int main(int argc,char** argv) {
         if(session->status().find("\"ready\"")==std::string::npos)return 1;
         std::atomic<bool> exported{false};std::vector<int> progress;
         std::thread monitor([&]{while(!exported.load()){progress.push_back(session->export_percent());std::this_thread::sleep_for(std::chrono::milliseconds(1));}});
-        const auto result=session->export_file(argv[3],missing_timestamps?"{\"version\":1,\"geometry\":0}":"{\"version\":1,\"geometry\":3}");
+        const auto result=session->export_file(argv[3],missing_timestamps?"{\"version\":1,\"geometry\":0}":"{\"version\":1,\"geometry\":3}",cut);
         exported.store(true);monitor.join();progress.push_back(session->export_percent());
         assert(session->export_percent()==100);
         assert(std::is_sorted(progress.begin(),progress.end()));

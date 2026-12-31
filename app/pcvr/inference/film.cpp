@@ -12,6 +12,7 @@ extern "C" {
 }
 #include "insv/insv_format.h"
 #include "sound_field.h"
+#include "../native/pcvr_identity.h"
 
 static void put(Bytes& out,uint32_t data) {
     for (unsigned i=0;i<4;i++) out.push_back(uint8_t(data>>(8*i)));
@@ -182,6 +183,15 @@ public:
         snprintf(stamp,sizeof(stamp),"%08lx%08lx%08lx%08lx%08lx%08lx%08lx",info.dwVolumeSerialNumber,
                  info.nFileIndexHigh,info.nFileIndexLow,info.ftLastWriteTime.dwHighDateTime,
                  info.ftLastWriteTime.dwLowDateTime,info.nFileSizeHigh,info.nFileSizeLow);
+        if (!share) {
+            // A folder mounted as a drive has no path to compare. See PcvrStorage::read_identity.
+            const auto known=pcvr_readable(file);
+            if (known.mounted) {
+                require(expected==known.stamp);
+                decode_open(track,preview,remux);
+                return;
+            }
+        }
         require(info.nNumberOfLinks==1 && expected==stamp);
         wchar_t full[32768];
         auto used=GetFinalPathNameByHandleW(file,full,std::size(full),FILE_NAME_NORMALIZED);
@@ -505,7 +515,8 @@ int wmain(int argc,wchar_t **argv) {
         for (auto code:{"en","zh","ja","es","de","ar","ko","yue"})
             if (mode==std::wstring(code,code+strlen(code))) lang=code;
         bool preview=mode==L"thumbnail";
-        bool capture=mode==L"clip" || mode==L"picture";
+        bool shown=mode==L"shown";
+        bool capture=mode==L"clip" || mode==L"picture" || shown;
         bool song=mode==L"music";
         require(song || capture || preview || !lang.empty());
         std::unique_ptr<Engine> asr;
@@ -513,7 +524,7 @@ int wmain(int argc,wchar_t **argv) {
         for (;;) {
             uint32_t header[2];
             if (!transfer(input,header,8,false)) break;
-            require(header[0]<=(song ? 512u*1024*1024 : 32768u));
+            require(header[0]<=(song || shown ? 512u*1024*1024 : 32768u));
             Bytes body(header[0]);
             if (!transfer(input,body.data(),header[0],false)) break;
             if (song) {
@@ -521,7 +532,7 @@ int wmain(int argc,wchar_t **argv) {
                 break;
             }
             if (capture) {
-                auto data=capture_export(movie,body,mode==L"picture",input,pipe);
+                auto data=capture_export(movie,body,mode!=L"clip",shown,input,pipe);
                 uint32_t reply[]={uint32_t(data.size()),1};
                 require(transfer(pipe,reply,8,true) && transfer(pipe,data.data(),reply[0],true));
                 break;

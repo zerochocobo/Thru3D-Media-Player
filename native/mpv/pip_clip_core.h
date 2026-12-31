@@ -41,6 +41,7 @@ struct Decoder {
     capture::Frame frame=capture::frame();
     capture::Packet packet=capture::packet();
     int video=-1;bool flushing=false;int64_t bucket=-1;
+    capture::EyeCut eye; // set for a stream whose own cropping cannot keep one eye
     explicit Decoder(const std::string& path):local(path) {
         video=av_find_best_stream(local.input.ctx,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);capture::check(video);
         auto* stream=local.input.ctx->streams[video];capture::frame_size(stream->codecpar->width,stream->codecpar->height);
@@ -69,6 +70,12 @@ struct Decoder {
                 if(frame->color_trc==AVCOL_TRC_SMPTE2084||frame->color_trc==AVCOL_TRC_ARIB_STD_B67)
                     throw std::runtime_error("HDR picture in picture recording unavailable");
                 bucket=selected;
+                if(eye) {
+                    const auto rect=capture::eye_rect(eye,frame->width,frame->height);
+                    frame->crop_left=rect.left;frame->crop_right=frame->width-rect.left-rect.width;
+                    frame->crop_top=rect.top;frame->crop_bottom=frame->height-rect.top-rect.height;
+                    capture::check(av_frame_apply_cropping(frame.get(),AV_FRAME_CROP_UNALIGNED));
+                }
                 auto* scaler=sws_getContext(frame->width,frame->height,static_cast<AVPixelFormat>(frame->format),width,height,AV_PIX_FMT_RGBA,SWS_BILINEAR,nullptr,nullptr,nullptr);
                 if(!scaler)throw std::bad_alloc();
                 std::unique_ptr<SwsContext,decltype(&sws_freeContext)> owned(scaler,sws_freeContext);
@@ -93,24 +100,33 @@ struct Decoder {
     }
 };
 // Copy heard PCM unchanged; retain the same time origin used by Decoder::next.
-inline void mux(const std::string& encoded,const std::string& source,const std::string& target,const std::string& mode,const std::function<bool()>& cancelled) {
+inline void mux(const std::string& encoded,const std::string& source,const std::string& target,const std::string& mode,const std::function<bool()>& cancelled,
+    const capture::EyeCut& cut={},bool pip=true) {
     Local video(encoded),audio(source);
     const int vi=av_find_best_stream(video.input.ctx,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
     const int ai=av_find_best_stream(audio.input.ctx,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);
-    capture::check(vi);capture::check(ai);
+    capture::check(vi);const bool sound=ai>=0;
+    if(pip)capture::check(ai); // a composed recording always has the sound that was heard
+    std::unique_ptr<capture::EyeFilter> eye;
+    if(cut) {
+        Local first(encoded);auto key=capture::packet();
+        do {av_packet_unref(key.get());capture::check(av_read_frame(first.input.ctx,key.get()));}while(key->stream_index!=vi);
+        eye=std::make_unique<capture::EyeFilter>(cut,*first.input.ctx->streams[vi],*key);
+    }
     capture::Output output;capture::check(avformat_alloc_output_context2(&output.ctx,nullptr,"matroska",nullptr));
     if(!output.ctx)throw std::bad_alloc();
-    auto* vs=avformat_new_stream(output.ctx,nullptr);auto* as=avformat_new_stream(output.ctx,nullptr);
-    if(!vs||!as)throw std::bad_alloc();
-    auto* vin=video.input.ctx->streams[vi];auto* ain=audio.input.ctx->streams[ai];
-    capture::check(avcodec_parameters_copy(vs->codecpar,vin->codecpar));capture::check(avcodec_parameters_copy(as->codecpar,ain->codecpar));
-    vs->codecpar->codec_tag=as->codecpar->codec_tag=0;vs->time_base=vin->time_base;as->time_base=ain->time_base;
+    auto* vs=avformat_new_stream(output.ctx,nullptr);auto* as=sound?avformat_new_stream(output.ctx,nullptr):nullptr;
+    if(!vs||(sound&&!as))throw std::bad_alloc();
+    auto* vin=video.input.ctx->streams[vi];auto* ain=sound?audio.input.ctx->streams[ai]:nullptr;
+    capture::check(avcodec_parameters_copy(vs->codecpar,vin->codecpar));vs->codecpar->codec_tag=0;vs->time_base=vin->time_base;
+    if(eye)eye->describe(*vs);
+    if(sound) {capture::check(avcodec_parameters_copy(as->codecpar,ain->codecpar));as->codecpar->codec_tag=0;as->time_base=ain->time_base;}
     av_dict_set(&output.ctx->metadata,"thru3d_mode",mode.c_str(),0);
-    av_dict_set(&output.ctx->metadata,"thru3d_pip","composed",0);av_dict_set(&as->metadata,"title","Live audio",0);
+    if(pip) {av_dict_set(&output.ctx->metadata,"thru3d_pip","composed",0);av_dict_set(&as->metadata,"title","Live audio",0);}
     if(auto* mask=av_dict_get(audio.input.ctx->metadata,"thru3d_audio_channel_mask",nullptr,0))
         av_dict_set(&output.ctx->metadata,"thru3d_audio_channel_mask",mask->value,0);
     capture::check(avio_open(&output.ctx->pb,target.c_str(),AVIO_FLAG_WRITE));capture::check(avformat_write_header(output.ctx,nullptr));
-    auto vp=capture::packet(),ap=capture::packet();bool hv=false,ha=false,ev=false,ea=false;
+    auto vp=capture::packet(),ap=capture::packet();bool hv=false,ha=false,ev=false,ea=!sound;
     auto read=[&](Local& local,int track,AVPacket* packet,bool& have,bool& ended,int64_t origin) {
         while(!have&&!ended) {
             if(cancelled())throw std::runtime_error("Clip export cancelled");
@@ -128,6 +144,7 @@ inline void mux(const std::string& encoded,const std::string& source,const std::
         if(!hv&&!ha)break;
         const bool v=hv&&(!ha||capture::micros(vp->dts,vin->time_base)<=capture::micros(ap->dts,ain->time_base));
         auto* packet=v?vp.get():ap.get();auto* in=v?vin:ain;auto* out=v?vs:as;
+        if(v&&eye)eye->apply(packet);
         av_packet_rescale_ts(packet,in->time_base,out->time_base);packet->stream_index=out->index;packet->pos=-1;
         capture::check(av_interleaved_write_frame(output.ctx,packet));av_packet_unref(packet);
         if(v)hv=false;else ha=false;

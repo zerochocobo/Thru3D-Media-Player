@@ -157,8 +157,9 @@ class ServiceTest(unittest.TestCase):
     def test_layout(self):
         import base64
         mode = {"geometry":2, "stereo_sbs":True,"fisheye_fov":190}
-        reply = self.ask("capture", mode=mode,picture=True,source="clip.mov",start=0,end=1000000)
-        self.assertIn("clip", reply["base"])
+        reply = self.ask("capture", folder=tempfile.gettempdir(), home=tempfile.gettempdir(),
+                         request=dict(kind="screenshot", mode=mode, source_name="clip.mov", position_us=0))
+        self.assertEqual("clip_00-00-00.000", reply["base"])
         prefix = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC")
         encoded = prefix + base64.b64decode(reply["chunk"])
         def read(content):
@@ -166,6 +167,162 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(read(encoded)["stereo_sbs"])
         self.assertEqual(read(encoded)["fisheye_fov"],190)
         self.assertFalse(read(encoded[:-1]+bytes([encoded[-1]^1])))
+
+    def plan(self, folder, kind="clip", start=1000000, end=2500000, one_eye=False, home=None, **more):
+        request = dict(kind=kind, mode=dict(geometry=1, stereo_sbs=True), source_name="Movie_180_LR.mkv", title="My film")
+        request |= dict(position_us=start) if kind == "screenshot" else dict(start_us=start, end_us=end)
+        if kind == "clip": request["loop_id"] = "a"
+        return self.ask("capture", request=request | more, folder=str(folder), home=str(home or folder), one_eye=one_eye, size=[4096, 2048])
+
+    def test_saved_names(self):
+        with tempfile.TemporaryDirectory() as made:
+            folder = Path(made)
+            shot = "Movie_180_LR_00-00-01.000"
+            clip = "Movie_180_LR_00-00-01.000--00-00-02.500"
+            self.assertEqual(shot, self.plan(folder, "screenshot")["base"])
+            self.assertEqual(clip, self.plan(folder, "live_clip")["base"])
+            self.assertEqual(clip, self.plan(folder)["base"])
+            # Taken names are numbered. A file of the other kind is not in the way.
+            (folder/(shot + ".png")).write_bytes(b"x")
+            (folder/(shot + "_2.png")).write_bytes(b"x")
+            self.assertEqual(shot + "_3", self.plan(folder, "screenshot")["base"])
+            (folder/(clip + ".mkv")).write_bytes(b"x")
+            self.assertEqual(clip + "_2", self.plan(folder, "live_clip")["base"])
+            # The same loop again, by today's name and by the one before it; an empty file is no clip.
+            self.assertEqual(clip + ".mkv", self.plan(folder)["exists"])
+            (folder/(clip + ".mkv")).unlink()
+            older = folder/("pcvr-clip-" + clip + ".mp4")
+            older.write_bytes(b"")
+            self.assertEqual(clip, self.plan(folder)["base"])
+            older.write_bytes(b"x")
+            self.assertEqual(older.name, self.plan(folder)["exists"])
+            # A film that must not be named.
+            self.assertRegex(self.plan(folder, source_name="", title="secret")["base"], r"^clip_\d{8}_\d{6}_\d{3}$")
+
+    def test_saved_names_by_rule(self):
+        with tempfile.TemporaryDirectory() as made:
+            folder = Path(made)
+            rule = dict(name_rule=dict(parts=["title", "kind", "layout", "text"], gap="-", text="mine"))
+            self.assertEqual("My film-screenshot-180_LR-mine", self.plan(folder, "screenshot", **rule)["base"])
+            self.assertEqual("My film-recording-180_LR-mine", self.plan(folder, "live_clip", **rule)["base"])
+            # One eye of a spatial film is saved flat.
+            flat = self.plan(folder, one_eye=True, packing="spatial", **rule)
+            self.assertEqual("My film-clip-180-mine", flat["base"])
+            self.assertFalse(json.loads(flat["mode"])["stereo_sbs"])
+            first = self.plan(folder, **rule)
+            self.assertEqual("My film-clip-180_LR-mine", first["base"])
+            name = first["base"] + ".mp4"
+            (folder/name).write_bytes(b"x")
+            self.assertTrue(self.ask("capture_saved", home=str(folder), record=first["record"], name=name)["noted"])
+            self.assertEqual(name, self.plan(folder, **rule)["exists"])
+            # Another range, or another rule, is another clip; a deleted one can be saved again.
+            self.assertEqual(first["base"] + "_2", self.plan(folder, end=3000000, **rule)["base"])
+            self.assertIn("base", self.plan(folder, name_rule=dict(parts=["title", "text"], gap="-", text="mine")))
+            self.assertNotIn("Movie_180", (folder/"saved_clips.json").read_text(encoding="utf8"))
+            (folder/name).unlink()
+            self.assertEqual(first["base"], self.plan(folder, **rule)["base"])
+
+    def test_saved_names_beside_older_files(self):
+        # Before they had a folder of their own, files were saved among the player's data. They stay there.
+        with tempfile.TemporaryDirectory() as made:
+            home = Path(made)
+            folder = home/"Captures" # not there before the first file
+            clip = "Movie_180_LR_00-00-01.000--00-00-02.500"
+            rule = dict(name_rule=dict(parts=["title", "kind"], gap="-", text=""))
+            self.assertEqual(clip, self.plan(folder, home=home)["base"])
+            for name in (clip + ".mp4", "pcvr-clip-" + clip + ".mkv"):
+                (home/name).write_bytes(b"x")
+                self.assertEqual({"success": True, "exists": name, "older": True}, self.plan(folder, home=home))
+                (home/name).unlink()
+            # A picture or recording there is not in the way of a new one.
+            (home/"Movie_180_LR_00-00-01.000.png").write_bytes(b"x")
+            self.assertEqual("Movie_180_LR_00-00-01.000", self.plan(folder, "screenshot", home=home)["base"])
+            # The record stays with the player's data and knows a clip in either place, the new one first.
+            first = self.plan(folder, home=home, **rule)
+            self.ask("capture_saved", home=str(home), record=first["record"], name="a.mp4")
+            self.assertTrue((home/"saved_clips.json").is_file())
+            (home/"a.mp4").write_bytes(b"x")
+            self.assertTrue(self.plan(folder, home=home, **rule)["older"])
+            folder.mkdir()
+            (folder/"a.mp4").write_bytes(b"x")
+            self.assertEqual({"success": True, "exists": "a.mp4", "older": False}, self.plan(folder, home=home, **rule))
+            self.assertEqual(["a.mp4"], [p.name for p in folder.iterdir()])
+
+    def test_saved_names_in_deep_folder(self):
+        # The folder need not exist to be measured. Windows opens nothing longer than 259 characters.
+        for deep in (60, 150, 200, 215):
+            folder = Path("C:/") / ("d" * (deep - 3))
+            for kind, rule in (("screenshot", {}), ("clip", {}), ("clip", dict(name_rule=dict(parts=["name", "time", "text"], gap="_", text="t" * 24)))):
+                base = self.plan(folder, kind, source_name="很长的片名" * 40 + ".mkv", **rule)["base"]
+                self.assertLessEqual(len(str(folder/(base + "_9999.png"))), 259)
+                self.assertLessEqual(len(base.encode()), 240)
+                if deep <= 150: self.assertIn("00-00-01.000", base)
+                self.assertTrue(base)
+
+    def test_saved_views(self):
+        with tempfile.TemporaryDirectory() as made:
+            folder = Path(made)
+            shot = "Movie_180_LR_00-00-01.000"
+            clip = "Movie_180_LR_00-00-01.000--00-00-02.500"
+            one, piece = (name.replace("_LR", "") for name in (shot, clip)) # no pair any more, and not called one
+            flat = dict(stereo_sbs=False, top_bottom=False, stereo_half=False, swap_eyes=False)
+            film = lambda **more: dict(geometry=1, stereo_sbs=True) | more
+            # One eye: which half goes to the film program, and a name and a mark of its own.
+            for eye, name in enumerate(("_left", "_right")):
+                for kind, base in (("screenshot", one), ("live_clip", piece), ("clip", piece)):
+                    kept = self.plan(folder, kind, view=dict(eye=eye))
+                    self.assertEqual(base + name, kept["base"])
+                    self.assertEqual([eye, 0, 0], kept["cut"])
+                    self.assertEqual(flat, {k: json.loads(kept["mode"])[k] for k in flat})
+                    self.assertFalse({"look", "both_eyes", "other_eye"} & kept.keys())
+            self.assertEqual([1, 0, 0], self.plan(folder, "screenshot", mode=film(swap_eyes=True), view=dict(eye=0))["cut"])
+            self.assertEqual([1, 1, 1], self.plan(folder, "screenshot", mode=film(top_bottom=True, stereo_half=True), view=dict(eye=1))["cut"])
+            # A film with one picture has nothing to take away.
+            plain = self.plan(folder, "screenshot", mode=dict(geometry=1, stereo_sbs=False), view=dict(eye=1))
+            self.assertEqual((shot, False), (plain["base"], "cut" in plain))
+            # The same loop kept another way is another clip. Neither is taken for the whole one.
+            (folder/(clip + ".mp4")).write_bytes(b"x")
+            self.assertEqual(piece + "_left", self.plan(folder, view=dict(eye=0))["base"])
+            (folder/(piece + "_left.mp4")).write_bytes(b"x")
+            self.assertEqual(piece + "_left.mp4", self.plan(folder, view=dict(eye=0))["exists"])
+            self.assertEqual(piece + "_right", self.plan(folder, view=dict(eye=1))["base"])
+            self.assertEqual(clip + ".mp4", self.plan(folder)["exists"])
+            rule = dict(name_rule=dict(parts=["title", "kind"], gap="-", text=""))
+            records = {self.plan(folder, **rule, **kept)["record"] for kept in ({}, dict(view=dict(eye=0)), dict(view=dict(eye=1)))}
+            self.assertEqual(3, len(records))
+            # The view ahead: an ordinary flat picture, as fine as the film straight ahead.
+            look = [1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0, 0.7673, 0.4316, 0, 0]
+            ahead = self.plan(folder, "screenshot", view=dict(eye=0, look=look))
+            self.assertEqual([0, 0, 0], ahead["cut"])
+            self.assertEqual([1, 180], ahead["lens"])
+            self.assertEqual(0, json.loads(ahead["mode"])["geometry"])
+            self.assertEqual(16, len(ahead["look"]))
+            self.assertAlmostEqual(0.7673 / 0.4316, ahead["size"][0] / ahead["size"][1], 2)
+            self.assertEqual(-1, self.plan(folder, "screenshot", mode=dict(geometry=3, stereo_sbs=False), view=dict(eye=0, look=look))["cut"][0])
+            # Eyes in two streams: the file gives the one it holds first; where they take turns it stays whole.
+            apart = lambda eye, one: self.plan(folder, start=0, one_eye=one, packing="spatial", view=dict(eye=eye, apart=True))
+            self.assertFalse({"cut", "both_eyes", "other_eye"} & apart(0, True).keys())
+            self.assertTrue(apart(1, True)["other_eye"])
+            self.assertTrue(apart(0, False)["both_eyes"] and apart(1, False)["both_eyes"])
+            # Found again, and told again what it holds.
+            for one, told in ((True, "other_eye"), (False, "both_eyes")):
+                name = apart(1, one)["base"] + ".mp4"
+                (folder/name).write_bytes(b"x")
+                self.assertEqual({"success": True, "exists": name, "older": True, told: True}, apart(1, one))
+                (folder/name).unlink()
+
+    def test_name_examples(self):
+        mode = dict(version=1, geometry=0, stereo_sbs=False)
+        ask = {k: dict(kind=k, mode=mode, start_us=754567000, end_us=780000000, source_name="Show.S01E02.1080p.mkv", title="Show S01E02 Pilot",
+                       name_rule=dict(parts=["title", "kind"], gap=" ", text="")) for k in ("screenshot", "recording")}
+        names = json.loads(self.ask("capture_names", json=json.dumps(ask))["names"])
+        self.assertEqual("Show S01E02 Pilot screenshot.png", names["screenshot"])
+        self.assertEqual("Show S01E02 Pilot recording.mp4", names["recording"])
+        self.assertEqual("00-12-34.567", names["parts"]["time"])
+        self.assertEqual("{}", self.ask("capture_names", json="[")["names"])
+        for one in ask.values(): one.update(mode=dict(mode, stereo_sbs=True), view=dict(eye=1), name_rule=dict(parts=["name", "time"], gap="_", text=""))
+        names = json.loads(self.ask("capture_names", json=json.dumps(ask))["names"])
+        self.assertTrue(names["screenshot"].endswith("_right.png") and names["recording"].endswith("_right.mp4"), names)
 
     def test_decoder(self):
         for encoding, text in (("GB18030", "字幕"), ("Big5", "電影"), ("cp949", "한글"),

@@ -27,6 +27,12 @@ int main() {
     assert(state.failure_json(0) == R"({"track_id":5,"serial":1,"reason":"ambisonic"})");
     assert(state.failure(5) && state.failure(5)->rejected());
     assert(input_layout(state.track(5), "quad", "native", "quad").empty());
+    {
+        LayoutState tall; // Twelve speakers, four of them above.
+        assert(tall.observe("ad", "THRU3D_AUDIO_LAYOUT track=3 status=native order=native roles=FL+FR+FC+LFE+BL+BR+SL+SR+TFL+TFR+TBL+TBR "
+                            "channels=12 rate=48000 format=s16 reason=none\n"));
+        assert(tall.track(3) && !tall.track(3)->rejected() && input_layout(tall.track(3), "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr", "", "5.1(side)") == "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr");
+    }
     state.select(2);
     assert(state.failure(0) == nullptr);
     assert(state.observe("ad", bad)); // late event from the previous selection

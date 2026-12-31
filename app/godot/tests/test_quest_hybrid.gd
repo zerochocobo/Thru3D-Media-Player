@@ -54,6 +54,10 @@ class Video extends RefCounted:
 	signal changed
 	var geometry := 0
 	var global_position := Vector3(0, 0, -3)
+	class Sound extends RefCounted:
+		var preference := "surround"
+		var choice := "surround"
+	var film_sound := Sound.new()
 	var subtitles := Subtitles.new()
 	var subtitle_auto_load := true
 	var track_preferences := {"subtitle_language": "ja", "subtitle_language_second": "zh"}
@@ -110,13 +114,57 @@ class Video extends RefCounted:
 	func seek_absolute(position: int, mode: String) -> bool: log.append([position, mode]); return true
 	func _set_backend_playing(_id: int, playing: bool) -> void: log.append(playing)
 
+class Shelf extends Node3D:
+	var active := true
+	var uri := "file:///sdcard/a.epub"
+	var carries := true
+	var font := 3
+	var platform: Object
+	var log := []
+	class Voice extends RefCounted:
+		var log: Array
+		func stop() -> void: log.append("quiet")
+	var narration := Voice.new()
+	class Ring extends Node3D:
+		var section := -1
+		var refreshed := 0
+		var touched := 0
+		func refresh() -> void: refreshed += 1
+		func touch() -> void: touched += 1
+		func dismiss() -> void: visible = false
+	var bar := Ring.new()
+	func _init() -> void: narration.log = log; bar.visible = false; add_child(bar)
+	func desk(_plugin: Object) -> Dictionary: return {"size": font, "history": "all"}
+	func places(_limit: int) -> Dictionary: return {"file:///sdcard/a.epub": "1/2/3", "usb://1/b.epub": "2/0/0", "smb://n/c.epub": "3/0/0"}
+	func can_carry() -> bool: return active and carries
+	func carried() -> Dictionary: return {"uri": uri, "name": "a.epub", "at": "1/2/3", "reading": true}
+	func comic_reader_release() -> void: log.append("released")
+	func adopt(back: Dictionary) -> void: font = int(back.get("size", font)); log.append("adopted")
+	func resume(back: Dictionary, laid: int) -> void: log.append([back.at, back.get("reading", false), laid, font])
+	func keep_place(path: String, at: String, named: String = "") -> void: log.append([path, at] if named in ["", "a.epub"] else [path, at, named])
+
 class Host extends Node:
+	class Late extends RefCounted:
+		var needed := []
+		func need(part: String) -> void: needed.append(part)
+	class Sticks extends RefCounted:
+		func suspend() -> void: pass
+	var _late := Late.new()
+	var stick_controls := Sticks.new()
+	var book: Node3D
+	var platform_plugin: Object
+	var read := []
+	var recent_menu: Node3D
+	func _open_book(uri: String, title: String, from: Dictionary) -> void: read = [uri, title, from.at]
 	var settings := ConfigFile.new()
 	var settings_path := "user://test-hybrid.cfg"
 	var menu: Node3D
 	var playing := false
 	var photo_active := false
 	var video := Video.new()
+	class Ears extends RefCounted:
+		var ears := "standard"
+	var sound_ears := Ears.new()
 	var video_menu: Node3D
 	var focused := false
 	var opened := []
@@ -167,6 +215,40 @@ func check_row(menu: Node3D, eye: bool) -> void:
 			check(is_equal_approx(previous.get_center().y, rect.get_center().y), "same row")
 		previous = rect
 
+## the tilt slider's reset button had the window switch's number, was removed in its
+## place, and the next press on the slider crashed a release build.
+func check_tilt(menu: Node3D, session: Dictionary, press: bool = true) -> void:
+	var numbers := {menu.VIEW_TILT + 1: "VIEW_TILT + 1"}
+	var constants: Dictionary = load("res://scripts/ray_menu.gd").get_script_constant_map()
+	for name in constants:
+		if not constants[name] is int or constants[name] > -1001 or constants[name] < -1999: continue
+		check(not numbers.has(constants[name]), "%s has a number of its own, not that of %s" % [name, numbers.get(constants[name], "")])
+		numbers[constants[name]] = name
+	var before := session.duplicate()
+	session.merge({"cinema_visible": true, "seat_posture": "sit", "cinema_tilt": 0}, true)
+	menu.refresh()
+	menu._activate_footer(menu.SEAT_POSTURE)
+	menu.refresh_session_controls()
+	check(has_switch(menu), "window switch beside the open tilt slider")
+	var fields: RefCounted = menu._tilt_fields
+	check(fields.sliders.has(menu.VIEW_TILT) and fields.targets.size() == 2, "tilt slider and its reset button")
+	var used := {}
+	for button in menu._buttons:
+		check(not used.has(button.target), "one button for %s" % button.target)
+		used[button.target] = true
+	if fields.sliders.has(menu.VIEW_TILT):
+		var slider: Dictionary = fields.sliders[menu.VIEW_TILT]
+		check(is_instance_valid(slider.reset.node) and not slider.reset.node.is_queued_for_deletion(), "reset button still there")
+		if press and is_instance_valid(slider.reset.node):
+			var toward: Vector3 = slider.node.global_position.normalized()
+			menu.press_pointer("right_hand", Vector3.ZERO, toward, true)
+			check(fields.capture.get("target") == menu.VIEW_TILT and slider.label.text != "0°", "the slider moves: %s" % slider.label.text)
+			menu.release_pointer("right_hand", Vector3.ZERO, toward, true)
+	menu._activate_footer(menu.SEAT_POSTURE)
+	session.clear()
+	session.merge(before)
+	menu.refresh()
+
 func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary) -> void:
 	var video := host.video
 	var bar := Player.new()
@@ -195,6 +277,7 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 			session.eye_switch = false
 			bridge.calls = 0
 			bar.refresh()
+			if locale == "en": check_tilt(bar, session)
 			video.requested_play = true
 			video.log.clear()
 			var switch: Dictionary = bar._buttons.filter(func(b): return b.target == bar.SWITCH_QUEST_MODE)[0]
@@ -216,6 +299,8 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 			check(film.depth == false and is_equal_approx(film.depth_view.strength, 0.5) and is_equal_approx(film.depth_view.convergence, 0.32)
 				and film.depth_view.stretch and film.depth_view.steady and film.depth_view.fade and int(film.depth_view.motion) == 3 and film.depth_view.cpu and film.depth_view.own, "2D to 3D settings carried")
 			check(film.subtitle_rule.auto and film.subtitle_rule.order == ["ja", "zh"] and film.subtitle_rule.reading is String, "subtitle settings carried")
+			check(film.colors.size() == 12 and film.colors.values().all(func(hex): return hex.length() == 6 and hex.is_valid_hex_number()) and film.colors.panel == Hybrid.UiTheme.color("panel").to_html(false), "colours carried")
+	check_sound_sent(host, hybrid, bridge, bar)
 	bridge.calls = 0
 	video.requested_play = true
 	for item in [[0, 0, false], [1, 1, false], [2, 2, false], [3, 1, true], [4, 2, true]]:
@@ -255,6 +340,20 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 	check(has(bar, bar.SWITCH_QUEST_MODE), "switch back with an ordinary film")
 	check_head_led(host, hybrid, bridge)
 	bar.quest_hybrid = null
+
+## The settings, and what was chosen for the film itself. The scene stays behind: there its speakers are the ring.
+func check_sound_sent(host: Host, hybrid: Node, bridge: Bridge, bar: Node3D) -> void:
+	for item in [["surround", "surround", "standard", true, true, 0], ["stereo", "surround", "h11", false, true, 1], ["surround", "stereo", "h14", true, false, 4], ["scene", "scene", "h12", true, true, 2]]:
+		host.video.film_sound.preference = item[0]; host.video.film_sound.choice = item[1]; host.sound_ears.ears = item[2]
+		bridge.calls = 0
+		hybrid.switch_mode(bar)
+		leave_dark(host, hybrid, bridge)
+		var film: Dictionary = JSON.parse_string(bridge.film)
+		check(film.sound.around == item[3] and int(film.sound.ears) == item[5], "sound settings carried %s" % [item])
+		check(film.around == item[4], "the film's own surround choice carried %s" % [item])
+		host.focused = false; host.video.parked = false
+	host.video.film_sound.preference = "surround"; host.video.film_sound.choice = "surround"; host.sound_ears.ears = "standard"
+	bridge.calls = 0
 
 ## Two views joined while decoding: the window must not cut the picture of one view in two.
 func check_pairs_sent(video: Video, hybrid: Node) -> void:
@@ -457,6 +556,82 @@ func check_return(host: Host, hybrid: Node, bridge: Bridge) -> void:
 	hybrid.receive(other.merged({"open": false}, true))
 	check(video.recent_files.saved.is_empty(), "history off")
 
+func check_book(host: Host, hybrid: Node, bridge: Bridge, menu: Node3D) -> void:
+	var book := Shelf.new()
+	book.platform = book
+	host.book = book
+	host.recent_menu = menu
+	host.playing = false; host.video.parked = false
+	var bar := host.video_menu
+	menu.visible = true
+	for section in [menu.Section.RECENT, menu.Section.LOCAL]:
+		menu.section = section
+		for case in [["file:///sdcard/a.epub", true, true], ["smb://n/a.epub", true, true], ["usb://1/a.epub", true, false],
+				["cloud://hidden115-1/a.epub", true, false], ["file:///sdcard/a.pdf", false, false]]:
+			book.uri = case[0]; book.carries = case[1]
+			check(hybrid.can_switch(menu) == (case[2] or section == menu.Section.RECENT), "offered over a book %s %s" % [section, case])
+	# A book that cannot go stays as it is; the window opens with its own library.
+	menu.section = menu.Section.RECENT
+	hybrid.switch_mode(menu)
+	for frame in hybrid.DARK_FRAMES + 2: hybrid._process(0.1)
+	check(not JSON.parse_string(bridge.film).has("book") and not hybrid.book_away and book.log.is_empty(), "left alone")
+	bridge.calls = 0; hybrid._process(0.1)
+	book.uri = "file:///sdcard/a.epub"; book.carries = true
+	var back := {"uri": book.uri, "name": "a.epub", "at": "4/5/6", "size": 5, "speed": 1, "reading": true, "reading_at": "4/6/0", "open": true}
+	for case in [["read on", {"book": back}, ["adopted", ["4/5/6", true, 3, 5]], false], ["closed there", {"book": back.merged({"open": false, "reading": false}, true)}, ["adopted", ["4/5/6", false, 3, 5]], true],
+			["nothing left", {}, [], true]]:
+		menu.visible = true
+		hybrid.switch_mode(menu)
+		check(book.log == ["quiet", "released"] and hybrid.book_away, "the voice makes room %s" % case[0])
+		for frame in hybrid.DARK_FRAMES + 2: hybrid._process(0.1)
+		check(JSON.parse_string(bridge.film).get("book") == book.carried(), "goes along %s" % case[0])
+		bridge.calls = 0; book.log.clear(); book.font = 3
+		bridge.returned = JSON.stringify(case[1]) if not case[1].is_empty() else ""
+		for frame in 3: hybrid._process(0.1)
+		check(book.log == case[2] and not hybrid.book_away, "%s %s" % [case[0], book.log])
+		check(menu.visible == case[3], "the library makes way for the open book %s" % case[0])
+		book.log.clear()
+	# This app was ended meanwhile: the book is opened again, unless something else is open by now.
+	book.active = false
+	hybrid.receive_book(back)
+	check(host.read == [back.uri, "a.epub", "4/5/6"] and host._late.needed.has("book") and book.log == ["adopted"], "opened again")
+	host.read.clear(); book.log.clear()
+	hybrid.receive_book(back.merged({"open": false}, true))
+	host.playing = true
+	hybrid.receive_book(back)
+	check(host.read.is_empty() and book.log == ["adopted", [back.uri, "4/5/6"], "adopted", [back.uri, "4/5/6"]], "only its place")
+	host.playing = false; book.active = true; book.log.clear()
+	# The film the window played last takes over, the book first gets its place.
+	host.video.parked = false; host.opened.clear(); bridge.returned = JSON.stringify({"uri": "file:///sdcard/known.mp4", "name": "known.mp4", "position_ms": 5, "duration_ms": 90000,
+		"playing": true, "open": true, "book": back.merged({"open": false}, true)})
+	hybrid.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	for frame in 3: hybrid._process(0.1)
+	check(book.log.size() == 2 and host.opened.size() == 3, "both come back")
+	# From the ring over the pages themselves
+	host.opened.clear(); book.log.clear(); book.bar.visible = true; menu.visible = false; bridge.returned = ""
+	for case in [["file:///sdcard/a.epub", true, true], ["usb://1/a.epub", true, false], ["file:///sdcard/a.pdf", false, false]]:
+		book.uri = case[0]; book.carries = case[1]
+		check(hybrid.can_switch(book.bar) == case[2], "on the ring %s" % [case])
+	book.uri = "file:///sdcard/a.epub"; book.carries = true
+	hybrid.switch_mode(book.bar)
+	check(hybrid.book_away and book.bar.refreshed == 1 and not hybrid.can_switch(book.bar), "the ring lets go of its button")
+	for frame in hybrid.DARK_FRAMES + 2: hybrid._process(0.1)
+	var sent: Dictionary = JSON.parse_string(bridge.film)
+	check(sent.book == book.carried() and int(sent.books.size) == book.font, "the book and how the others are set go along")
+	check(book.bar.visible and book.bar.touched > 0, "the ring must not put itself away while the picture is black: its layer would lose its swapchain")
+	var left: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(hybrid.PLACES))
+	check(left == {"file:///sdcard/a.epub": "1/2/3", "smb://n/c.epub": "3/0/0"}, "places the window can open %s" % [left])
+	# Another book was read there after it, and is still open
+	bridge.calls = 0; book.log.clear()
+	bridge.returned = JSON.stringify({"book": back.merged({"uri": "smb://n/c.epub", "name": "c.epub"}, true), "books": [
+		{"uri": "file:///sdcard/new.txt", "name": "new.txt", "at": "0/9/0"}, {"uri": book.uri, "name": "a.epub", "at": "7/0/0"}]})
+	host.read.clear()
+	for frame in 3: hybrid._process(0.1)
+	check(host.read == ["smb://n/c.epub", "c.epub", "4/5/6"] and not FileAccess.file_exists(hybrid.PLACES), "the one read last is opened here %s" % [host.read])
+	check(book.log.has(["file:///sdcard/new.txt", "0/9/0", "new.txt"]), "one only read there keeps its place %s" % [book.log])
+	host.opened.clear(); host.book = null; host.recent_menu = null; host.video_menu = bar
+	book.free()
+
 func check_following(host: Host, hybrid: Node, other: Dictionary) -> void:
 	var video := host.video
 	# Several films went by in the window, the last one comes back.
@@ -541,6 +716,8 @@ func run() -> void:
 			check(not has_switch(menu), "hidden while switching")
 			menu._activate_footer(menu.SWITCH_QUEST_MODE)
 			check(bridge.calls == 1, "no repeat during switch")
+		bridge.calls = 0
+		check_tilt(menu, session)
 	bridge.calls = 0
 	bridge.available = false
 	menu.refresh()
@@ -563,6 +740,7 @@ func run() -> void:
 	menu.section = menu.Section.RECENT
 	check_player(host, hybrid, bridge, session)
 	check_return(host, hybrid, bridge)
+	check_book(host, hybrid, bridge, menu)
 	menu.quest_hybrid = null
 	hybrid.free()
 	host.free()

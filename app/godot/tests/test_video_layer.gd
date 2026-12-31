@@ -280,6 +280,16 @@ func _run() -> void:
 	var turned := Quaternion(pano[5], pano[6], pano[7], pano[8])
 	var expected := Basis(Vector3.UP, -0.125 * TAU).get_rotation_quaternion()
 	_check(turned.is_equal_approx(expected) or turned.is_equal_approx(-expected), "Panorama centre to the right of forward")
+	# Flipped, every point of the window lies over on the other side: of straight ahead, or of the horizon.
+	var window := Vector4(0.5, 0.1, 0.25, 0.5)
+	var before := _layer(layer.layer_values(video, origin, VideoLayer.PICTURE, Vector2(4000, 1000), 0, Vector2.ZERO, window), 0)
+	for axes: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.ONE]:
+		video.mirror_axes = axes
+		var after := _layer(layer.layer_values(video, origin, VideoLayer.PICTURE, Vector2(4000, 1000), 0, Vector2.ZERO, window), 0)
+		for at: Vector2 in [Vector2(0.1, 0.2), Vector2(0.8, 0.35), Vector2(0.5, 0.9)]:
+			var over := _sphere_point(before, at, video, origin) * Vector3(1 - 2 * axes.x, 1 - 2 * axes.y, 1)
+			_check(_sphere_point(after, at, video, origin).distance_to(over) < 0.001, "Partial panorama flipped %s at %s" % [axes, at])
+	video.mirror_axes = Vector2i.ZERO
 	video.geometry = Geometry.Geometry.FLAT
 	video._apply_geometry()
 
@@ -343,6 +353,14 @@ func _run() -> void:
 	print("video layer: %d checks, %d failures" % [checks, failures.size()])
 	quit(1 if failures.size() > 0 else 0)
 
+## Which way from the panel's middle a sphere layer shows point [at] of its whole picture (0..1, top left first).
+func _sphere_point(row: PackedFloat32Array, at: Vector2, video: FakeVideo, origin: Node3D) -> Vector3:
+	var across := (at.x - 0.5) * row[14]
+	var height := lerpf(row[15], row[16], 1.0 - at.y if row[17] == 0 else at.y)
+	var pose := Basis(Quaternion(row[5], row[6], row[7], row[8]))
+	var panel := (origin.global_transform.affine_inverse() * video.panel.global_transform).basis.orthonormalized()
+	return panel.inverse() * pose * Vector3(sin(across) * cos(height), sin(height), -cos(across) * cos(height))
+
 func _check_mirror(layer: RefCounted, video: FakeVideo, origin: Node3D) -> void:
 	video.geometry = Geometry.Geometry.FLAT
 	video._apply_geometry()
@@ -370,7 +388,7 @@ func _check_mirror(layer: RefCounted, video: FakeVideo, origin: Node3D) -> void:
 			for eye in 2:
 				var row := _layer(values, eye)
 				var rect := _rect(row)
-				if row[17] == 0: rect.position.y = S - rect.end.y
+				# Whichever end is up, the headset takes the rectangle from the rows as stored.
 				var source := (eye + int(swap) + axes.x) % 2
 				_check(Rect2(0, source * S / 2, S, S / 2).encloses(rect) and rect.size.y < S / 2, "Mirror alignment stays in corrected source eye")
 	for geometry in [Geometry.Geometry.HALF_EQUIRECT, Geometry.Geometry.EQUIRECT_360, Geometry.Geometry.FISHEYE]:
@@ -386,7 +404,6 @@ func _check_mirror(layer: RefCounted, video: FakeVideo, origin: Node3D) -> void:
 					for eye in 2:
 						var row := _layer(values, eye)
 						var rect := _rect(row)
-						if row[17] == 0: rect.position.y = S - rect.end.y
 						var logical: int = (eye + axes.x) % 2 if viewing == 0 else viewing - 1
 						var src := 1 - logical # manual eye swap still enabled
 						var bounds := Rect2(0, src * S / 2, S, S / 2) if tb else Rect2(src * S / 2, 0, S / 2, S)

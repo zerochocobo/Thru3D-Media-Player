@@ -137,6 +137,10 @@ func _load_section() -> void:
 		_smb_found = [{"name":host,"host":host}]
 	super._load_section()
 
+func _process(delta: float) -> void:
+	super(delta)
+	if name_page.captures and name_page.captures.video.pc_exports.names_ready(name_page.shown()): refresh()
+
 func _rebuild_rows() -> void:
 	super._rebuild_rows()
 	if section==Section.SETTINGS:

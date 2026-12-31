@@ -1,0 +1,96 @@
+--- a/configure
++++ b/configure
+@@ -3662,6 +3662,7 @@
+ mjpeg_vaapi_encoder_deps="VAEncPictureParameterBufferJPEG"
+ mjpeg_vaapi_encoder_select="cbs_jpeg jpegtables vaapi_encode"
+ mp3_mf_encoder_deps="mediafoundation"
++eac3_mediacodec_decoder_deps="mediacodec"
+ mp3_mediacodec_decoder_deps="mediacodec"
+ mp3_mediacodec_decoder_select="mpegaudioheader"
+ mpeg1_cuvid_decoder_deps="cuvid"
+--- a/libavcodec/allcodecs.c
++++ b/libavcodec/allcodecs.c
+@@ -849,6 +849,7 @@
+ extern const FFCodec ff_ac3_mf_encoder;
+ extern const FFCodec ff_amrnb_mediacodec_decoder;
+ extern const FFCodec ff_amrwb_mediacodec_decoder;
++extern const FFCodec ff_eac3_mediacodec_decoder;
+ extern const FFCodec ff_h263_v4l2m2m_encoder;
+ extern const FFCodec ff_libaom_av1_decoder;
+ /* hwaccel hooks only, so prefer external decoders */
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -706,6 +706,16 @@
+             goto done;
+         break;
+ #endif
++#if CONFIG_EAC3_MEDIACODEC_DECODER
++    case AV_CODEC_ID_EAC3:
++        // Thru3D patch 0019: only a decoder that reads the Atmos part is of use, FFmpeg has its own for
++        // the rest. Android 12L and later mix down to stereo unless every channel is asked for.
++        codec_mime = "audio/eac3-joc";
++        ff_AMediaFormat_setInt32(format, "max-output-channel-count", 99);
++        // Dolby's own: how loud the dialogue of every film gets. quest_atmos.h turns it back.
++        ff_AMediaFormat_setInt32(format, "vendor.dolby.output-level.value", -18);
++        break;
++#endif
+ #if CONFIG_MP3_MEDIACODEC_DECODER
+     case AV_CODEC_ID_MP3:
+         codec_mime = "audio/mpeg";
+@@ -1127,6 +1137,10 @@
+ DECLARE_MEDIACODEC_ADEC(amrwb, "AMR-WB", AV_CODEC_ID_AMR_WB, NULL)
+ #endif
+ 
++#if CONFIG_EAC3_MEDIACODEC_DECODER
++DECLARE_MEDIACODEC_ADEC(eac3, "E-AC-3 with Dolby Atmos", AV_CODEC_ID_EAC3, NULL)
++#endif
++
+ #if CONFIG_MP3_MEDIACODEC_DECODER
+ DECLARE_MEDIACODEC_ADEC(mp3, "MP3", AV_CODEC_ID_MP3, NULL)
+ #endif
+--- a/libavcodec/mediacodecdec_common.c
++++ b/libavcodec/mediacodecdec_common.c
+@@ -186,6 +186,32 @@
+     }
+ 
+     return channel_layout;
++}
++
++// Thru3D patch 0019: which speakers a decoded Atmos track is for. The speakers above are what the decoder
++// is asked for, and a wrong name would put them somewhere else.
++static int quest_atmos_layout(AVCodecContext *avctx, int count, unsigned mask)
++{
++    uint64_t speakers;
++
++    // A MediaFormat has the masks of AudioFormat. Those of the native side, which a decoder may hand on
++    // as they are, are the same shifted by two.
++    if (mask & 3)
++        mask <<= 2;
++    speakers = mcdec_map_channel_mask(avctx, mask);
++    if (mask & 0x100000)
++        speakers |= AV_CH_TOP_SIDE_LEFT;
++    if (mask & 0x200000)
++        speakers |= AV_CH_TOP_SIDE_RIGHT;
++    // Without a mask that fits: what Android takes this many channels for.
++    if (av_popcount64(speakers) != count)
++        speakers = count == 12 ? AV_CH_LAYOUT_7POINT1POINT4_BACK :
++                   count == 10 ? AV_CH_LAYOUT_5POINT1POINT4_BACK : 0;
++    av_channel_layout_uninit(&avctx->ch_layout);
++    if (speakers)
++        return av_channel_layout_from_mask(&avctx->ch_layout, speakers);
++    av_channel_layout_default(&avctx->ch_layout, count);
++    return 0;
+ }
+ 
+ enum {
+@@ -701,7 +727,9 @@
+     avctx->sample_rate = sample_rate;
+ 
+     AMEDIAFORMAT_GET_INT32(channel_mask, "channel-mask", 0);
+-    if (channel_mask)
++    if (avctx->codec_id == AV_CODEC_ID_EAC3)
++        ret = quest_atmos_layout(avctx, channel_count, channel_mask);
++    else if (channel_mask)
+         av_channel_layout_from_mask(&avctx->ch_layout, mcdec_map_channel_mask(avctx, channel_mask));
+     else
+         av_channel_layout_default(&avctx->ch_layout, channel_count);

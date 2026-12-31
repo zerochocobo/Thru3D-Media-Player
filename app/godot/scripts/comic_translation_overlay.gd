@@ -74,7 +74,8 @@ static func fit_text(text: String, font: Font, size: Vector2, language: String =
 	var value := paragraph(text, font, best, size.x, language)
 	var extent := value.get_size()
 	var draw_scale := minf(1.0, minf(size.y / maxf(1.0, extent.y), size.x / maxf(1.0, extent.x)))
-	return {"paragraph": value, "font_size": best, "size": extent * draw_scale, "draw_scale": draw_scale, "text": text}
+	# The paragraph centres its lines within its own width, so that width is what has to be placed in the middle.
+	return {"paragraph": value, "font_size": best, "size": Vector2(size.x, extent.y) * draw_scale, "draw_scale": draw_scale, "text": text}
 
 func _create() -> void:
 	if viewport: return

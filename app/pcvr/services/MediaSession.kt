@@ -159,6 +159,7 @@ internal object MediaSession {
                         val progress=KomgaPlace.resume(account,http,raw)
                         progress.remove("locator")
                         progress.keys().forEach { detail.put(it,progress.get(it)) }
+                        KomgaReading.direction(komga,raw)?.let { detail.put("reading_direction",it) }
                         detail.put("profile",raw.getJSONObject("media").getString("mediaProfile"))
                             .put("komga_at",KomgaReading.restorePage(progress,q.optJSONObject("settings") ?: JSONObject(),detail.getInt("page_count")))
                     } else {

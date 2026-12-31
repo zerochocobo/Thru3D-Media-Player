@@ -39,6 +39,18 @@ internal class WindowProgress(private val uri: String, private val token: String
     fun stop(): JSONObject = JSONObject().put("action", "stop").put("token", token)
 }
 
+/** How the immersive app plays sound, see sound_field.gd and sound_ears.gd: from [around] the viewer or plain stereo, and
+ *  for whose [ears]. A window has no scene, so "match the scene" is the ring there as well. */
+internal data class WindowSound(val around: Boolean = true, val ears: Int = 0) {
+    companion object {
+        /** Comes with every switch, also without a film. */
+        fun parse(text: String?): WindowSound? = runCatching {
+            val sound = JSONObject(text.orEmpty()).getJSONObject("sound")
+            WindowSound(sound.getBoolean("around"), sound.getInt("ears").coerceAtLeast(0))
+        }.getOrNull()
+    }
+}
+
 /** The film that moves with a switch between the immersive app and the window, either way.
  *  [open] is false when it was no longer on screen: only its position is worth keeping. */
 internal data class WindowFilm(
@@ -52,6 +64,7 @@ internal data class WindowFilm(
     val paired: Boolean = false, // [layout] is how the decoder there joined two views; the file itself holds no such picture
     val sequential: Boolean? = null, // its frames alternate between the eyes; null: nobody looked
     val swapped: Boolean = false, // with the right eye first, of those only
+    val around: Boolean? = null, // its own WindowSound.around; null: as the settings say
 ) {
     data class Passed(val uri: String, val positionMs: Long, val durationMs: Long)
 
@@ -60,16 +73,7 @@ internal data class WindowFilm(
         .apply { subtitle?.let { put("subtitle", it.json()) }; depth?.let { put("depth", it) }; strength?.let { put("depth_strength", it.toDouble()) }
             if (passed.isNotEmpty()) put("passed", JSONArray(passed.map { JSONObject().put("uri", it.uri).put("position_ms", it.positionMs).put("duration_ms", it.durationMs) })) }.toString()
 
-    /** One film, read once. The immersive app may still have to start before it can read this. */
-    fun leave(directory: File, now: Long) {
-        val part = File(directory, "$FILE.tmp")
-        part.writeText(JSONObject(json()).put("at", now).toString())
-        part.renameTo(File(directory, FILE))
-    }
-
     companion object {
-        private const val FILE = "window_film.json"
-        private const val FRESH_MS = 120_000L
         private val schemes = setOf("file", "smb", "cloud", "medialib", "http") // http: a DLNA server's film
         /** Both sides can open it by this address. */
         fun carries(uri: String) = uri.substringBefore("://", "") in schemes && !uri.startsWith("cloud://hidden115-")
@@ -85,18 +89,8 @@ internal data class WindowFilm(
                 film.optDouble("depth_strength").takeIf(Double::isFinite)?.toFloat(),
                 film.optJSONArray("passed")?.let { rows -> (0 until rows.length()).map(rows::getJSONObject).map { Passed(it.getString("uri"), it.optLong("position_ms"), it.optLong("duration_ms")) } }.orEmpty(),
                 WindowLayout.entries.getOrNull(film.optInt("packed", -1)), film.optBoolean("paired"),
-                if (film.has("sequential")) film.getBoolean("sequential") else null, film.optBoolean("swapped"))
+                if (film.has("sequential")) film.getBoolean("sequential") else null, film.optBoolean("swapped"),
+                if (film.has("around")) film.getBoolean("around") else null)
         }.getOrNull()
-
-        /** Empty without one. A switch that never arrived must not start a film much later. */
-        fun take(directory: File, now: Long): String {
-            val file = File(directory, FILE)
-            if (!file.isFile) return ""
-            val text = runCatching { file.readText() }.getOrDefault("")
-            file.delete()
-            val film = parse(text) ?: return ""
-            val age = now - JSONObject(text).optLong("at")
-            return film.copy(open = film.open && age in 0..FRESH_MS).json()
-        }
     }
 }

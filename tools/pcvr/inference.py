@@ -57,7 +57,7 @@ MODELS = {
     "pcvr-panorama.onnx": ("build/depth/pano_depth_frozen.onnx", "f425059bd218ac7ca815a42a5c4b2167d15411583671d2d0b000f7881f19bec6"),
     "pcvr-depth.onnx": (ZIP + "zipdepth_wide_512x288.onnx", "197d598f50ee3270b12831096dbab260c6bd5979bab13b87f01a28fad0268274"),
     # The project's own video depth model, the default; ZipDepth above is the other choice (depth_model.gd).
-    "pcvr-depth-thru3d.onnx": ("models/source/depth/thru3d/thru3d_depth_512x288.onnx", "2ca544e66d8d55798bc73a3112491907b4bc3740024548014580eaaf87d642cd"),
+    "pcvr-depth-thru3d.onnx": ("models/source/depth/thru3d/thru3d_depth_512x288.onnx", "0775224362968cdf31a376d4db992be1f2601d9bd9ba74829441014a826237c3"),
     "ZipDepth-LICENSE.txt": (ZIP + "LICENSE.txt", "1d4389fc42eef7a0c0feec87235720c7e1c0a9efc70f68ccdcB2715d451c37c3".lower())
 }
 for lang, model in json.loads((MOON / "model.json").read_text())["models"].items():
@@ -169,8 +169,21 @@ def shared_clip(work):
     (work / "pc_original_frame.h").write_text(frame, encoding="utf8")
 
 
+def shared_look(work):
+    # The headset's own projection of the view ahead. What composes and packs its pictures needs zlib and is not used here.
+    src = safe(ROOT / "native/mpv/pip_screenshot_core.h").read_text(encoding="utf8")
+    marks = ["#include <zlib.h>\n", "class Png {", "// One packed eye of the source", "// The composed picture into a bitmap",
+             "// The view ahead as an ordinary flat picture", "// Lossless host oracle"]
+    if any(src.count(mark) != 1 for mark in marks) or sorted(marks, key=src.index) != marks:
+        raise ValueError("Review changes to the shared picture projection")
+    at = [src.index(mark) for mark in marks]
+    src = src[:at[1]] + src[at[2]:at[3]] + src[at[4]:at[5]] + "} // namespace quest::pipshot\n"
+    (work / "pc_look.h").write_text(src.replace(marks[0], ""), encoding="utf8")
+
+
 def compile_worker(work, out):
     shared_clip(work)
+    shared_look(work)
     compiler = Path(shutil.which("cl.exe"))
     vc = compiler.parents[3]
     sdk = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10"

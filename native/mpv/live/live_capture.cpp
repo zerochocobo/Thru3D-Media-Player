@@ -1,5 +1,6 @@
 #include "live_capture_core.h"
 #include "live_capture.h"
+#include "../eye_cut_jni.h"
 #include "../room_output.h"
 #include <mpv/quest_capture.h>
 #include <jni.h>
@@ -169,11 +170,11 @@ extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_LiveCaptur
 extern "C" JNIEXPORT jstring JNICALL Java_org_vrpassthroughplayer_plugin_LiveCaptureNative_status(JNIEnv* env,jclass,jlong id){auto s=quest::live::manager().get(id);return env->NewStringUTF(s?s->status().c_str():"{\"state\":\"error\",\"error\":\"Capture source unavailable\"}");}
 extern "C" JNIEXPORT void JNICALL Java_org_vrpassthroughplayer_plugin_LiveCaptureNative_forget(JNIEnv*,jclass,jlong id){quest::live::manager().forget(id);}
 extern "C" JNIEXPORT jint JNICALL Java_org_vrpassthroughplayer_plugin_LiveCaptureNative_exportProgress(JNIEnv*,jclass,jlong id){auto s=quest::live::manager().get(id);return s?s->export_percent():0;}
-extern "C" JNIEXPORT jstring JNICALL Java_org_vrpassthroughplayer_plugin_LiveCaptureNative_export(JNIEnv* env,jclass,jlong id,jstring output,jstring mode){
+extern "C" JNIEXPORT jstring JNICALL Java_org_vrpassthroughplayer_plugin_LiveCaptureNative_export(JNIEnv* env,jclass,jlong id,jstring output,jstring mode,jintArray eye){
     auto s=quest::live::manager().get(id);std::string result="{\"state\":\"error\",\"error\":\"Capture save failed\"}";
     if(s&&s->audio_duration()<=0)result="{\"state\":\"error\",\"error\":\"Recording is empty\"}";
     else if(s&&s->done()&&s->status().find("\"ready\"")!=std::string::npos){
-        try{result=s->export_file(quest::live::text(env,output),quest::live::text(env,mode));}catch(...){}}
+        try{result=s->export_file(quest::live::text(env,output),quest::live::text(env,mode),quest::capture::eye_cut(env,eye));}catch(...){}}
     if(s&&!result.empty()&&result.back()=='}'){result.pop_back();result+=",\"capture_metrics\":"+s->metrics()+"}";}
     return env->NewStringUTF(result.c_str());
 }

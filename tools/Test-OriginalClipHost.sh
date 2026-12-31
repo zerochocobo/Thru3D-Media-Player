@@ -14,7 +14,7 @@ if [[ ! -f config.h || ! -f capture-config.sha256 || $(cat capture-config.sha256
         --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
         --enable-demuxer=mov,matroska,mpegts,wav --enable-muxer="$muxers" \
         --enable-decoder=h264,hevc,aac,pcm_s16le,pcm_f32le,vp8 \
-        --enable-parser=h264,hevc,aac,ac3 --enable-protocol=file,http,tcp
+        --enable-parser=h264,hevc,aac,ac3 --enable-bsf=h264_metadata,hevc_metadata --enable-protocol=file,http,tcp
     printf '%s' "$fingerprint" >capture-config.sha256
 fi
 make -j4

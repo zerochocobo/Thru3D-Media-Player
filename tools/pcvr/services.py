@@ -21,11 +21,11 @@ DIRECT = """PcTrail AirplayPackets MirrorAudioFormat CastMirrorLease ArchiveUnlo
 SubtitleEncoding MediaServerClient MediaLibraryPresentation MediaServerConnectTrace
 MediaServerPlayback PlaybackPrivacy EmbyClient PlexClient PlexAuth PlexConnectionSelector XbvrClient KomgaClient KomgaStars KomgaProgress KomgaWebPub MediaArtworkFile
 RemoteMediaHttp MediaServerDiscovery BilibiliDanmaku PhoneForm SidecarDanmaku DlnaRenderer CastTrail NetworkProxyTestConnection
-BookSource BookMarkup BookMobi BookSearch MediaFileMove CaptureFormat ClipExportName
+BookSource BookMarkup BookMobi BookSearch MediaFileMove CaptureFormat ClipExportName CaptureRule
 DvdFolderSource BlurayFolderImage BlurayFolderSource IsoMetadataMemory
 DiscVolumeCheck DiscNavigationCheck DiscStreamRecovery DiscPreflightRetry Mp4BoxCheck SmbIdentity SmbLanScan SmbLocate""".split()
 PARTS = """AirplayNative ArchiveBridge CoWatchVoice NarrationPolicy ListeningModels SidecarAudio CloudSortedPages
-SubtitleExport MediaServerPreview MediaKinds DlnaReceiver MediaDeletePolicy SmbNames""".split()
+SubtitleExport MediaServerPreview MediaKinds DlnaReceiver MediaDeletePolicy SmbNames CaptureName CaptureView""".split()
 PARTS.extend(remote_kotlin.NAMES)
 PARTS.extend(library_kotlin.NAMES)
 DIRECT.extend(subtitle_kotlin.DIRECT + speech_kotlin.DIRECT)
@@ -47,6 +47,24 @@ def part(name, start, end):
         raise ValueError("Review shared Kotlin boundary " + name + " " + start)
     i = text.index(start)
     return text[i:text.index(end, i) if end else None]
+
+
+def capture_names():
+    """What saved pictures and clips are called, up to where Android's gallery begins."""
+    names = part("CaptureName", "/** What a saved screenshot", "    fun taken(resolver")
+    kinds = '"screenshot" to "jpg", "recording" to "mkv"'
+    if names.count(kinds) != 1:
+        raise ValueError("Review the examples of saved names")
+    return PREFIX + "import org.json.JSONObject\nimport java.text.SimpleDateFormat\nimport java.util.Date\nimport java.util.Locale\n\n" + \
+        names.replace(kinds, '"screenshot" to "png", "recording" to "mp4"') + "}\n"
+
+
+def capture_view():
+    """Which part of a film's picture is kept. Cutting it out of an Android Bitmap is the film program's work here (capture.h)."""
+    view = part("CaptureView", "/** What a screenshot or clip keeps", "    /** The saved picture as a new bitmap") + part("CaptureView", "    companion object {", None)
+    if "Bitmap" in view or "Matrix" in view:
+        raise ValueError("Review the shared choice of what a picture keeps")
+    return PREFIX + "import org.json.JSONObject\nimport kotlin.math.PI\nimport kotlin.math.roundToInt\n\n" + view
 
 
 def destination(path):
@@ -86,6 +104,8 @@ def assemble(work):
         "CloudSortedPages": PREFIX + "internal object CloudSortedPages {\n" +
             part("CloudSortedPages", "        internal fun natural(", "\n        }") + "\n        }\n}\n",
         "SubtitleExport": "",
+        "CaptureName": capture_names(),
+        "CaptureView": capture_view(),
         "MediaServerPreview": part("MediaServerPreview", PREFIX, '        @Suppress("DEPRECATION")') +
             """        // Carry the tile coordinates to Godot's JPEG decoder (no Android Bitmap).
         cell = intArrayOf(x, y, width, height)
@@ -159,7 +179,7 @@ internal fun playbackHeaders(account: MediaServerAccount): String {
     # What of the reading mode's server access is free of Android's context.
     parts["KomgaReading"] = PREFIX + "\nimport org.json.JSONObject\n\ninternal object KomgaReading {\n" + "\n".join(
         part("KomgaReading", start, end) for start, end in (("    fun requireReady(", "\n    /** BookBridge consumes"),
-        ("    fun restorePage(", "\n    /** Both viewers"), ("    fun pageBytes(", "\n}"))) + "\n}\n"
+        ("    fun restorePage(", "\n    /** Both viewers"), ("    fun direction(", "\n    fun pages("), ("    fun pageBytes(", "\n}"))) + "\n}\n"
     session = (SOURCE / "MediaSession.kt").read_text(encoding="utf8")
     marker = "// PCVR_SHARED_MEDIA_ACTIONS"
     if session.count(marker)!=1:

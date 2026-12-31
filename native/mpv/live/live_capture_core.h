@@ -376,7 +376,7 @@ public:
         const auto& clock=next==clocks.begin()?clocks.front():*std::prev(next);
         return std::max<int64_t>(0,clock.us+(clock.playing?(ns-clock.ns)/1000:0)-begin_us);
     }
-    std::string export_file(const std::string& path,const std::string& mode) {
+    std::string export_file(const std::string& path,const std::string& mode,const capture::EyeCut& cut={}) {
         try {
             export_progress.store(0);
             if(!done()||audio_duration()<=0)throw std::runtime_error("Recording is empty");
@@ -391,12 +391,19 @@ public:
             // These files were produced above with complete known parameters.
             // No find_stream_info, decoder probing, network reader or audio synthesis.
             if(video.ctx->nb_streams!=1||pcm.ctx->nb_streams!=1)throw std::runtime_error("Capture save failed");
+            std::unique_ptr<capture::EyeFilter> eye;
+            if(cut) {
+                Local first(video_path);auto key=capture::packet(); // the staged recording starts with a key frame
+                capture::check(av_read_frame(first.ctx,key.get()));
+                eye=std::make_unique<capture::EyeFilter>(cut,*first.ctx->streams[0],*key);
+            }
             capture::Output output;
             capture::check(avformat_alloc_output_context2(&output.ctx,nullptr,"matroska",nullptr));
             if(!output.ctx)throw std::runtime_error("Lossless container unavailable");
             auto* out_video=avformat_new_stream(output.ctx,nullptr);auto* out_audio=avformat_new_stream(output.ctx,nullptr);
             if(!out_video||!out_audio)throw std::bad_alloc();
             capture::check(avcodec_parameters_copy(out_video->codecpar,codec.get()));out_video->codecpar->codec_tag=0;out_video->time_base={1,1000000};
+            if(eye)eye->describe(*out_video);
             out_video->avg_frame_rate=codec->framerate;
             capture::check(avcodec_parameters_copy(out_audio->codecpar,pcm.ctx->streams[0]->codecpar));out_audio->codecpar->codec_tag=0;
             out_audio->time_base=pcm.ctx->streams[0]->time_base;
@@ -436,6 +443,7 @@ public:
                 const bool is_video=have_v&&video_time<=audio_time;
                 auto* packet=is_video?v.get():a.get();
                 const auto copied_us=is_video?video_time:audio_time;
+                if(is_video&&eye)eye->apply(packet);
                 // Playback keeps the I/O budget. Local finishing must not saturate
                 // shared storage while the user has continued watching another video.
                 if(playback_busy.load()) {

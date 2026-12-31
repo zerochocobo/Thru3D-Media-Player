@@ -6,6 +6,7 @@ const Narration := preload("res://scripts/narration_settings.gd")
 const LANGUAGES := ["zh","en","ja","de","es","fr","it","hu","ko","ru","fa","ar","pl","pt","cs","da","sv","el","tr"]
 const GREETINGS := {"zh":"你好，现在开始朗读漫画。","en":"Hello. Let's read this comic.","ja":"こんにちは。漫画を読みましょう。"}
 const KEPT := 4 # Pages remembered by their pixels, never by their address.
+const SECTIONS := 32 # Of a strip or of the pages around the reader, as ComicSpeechRouting has it.
 const PAGE_MS := 120000
 var document := 0
 var revision := 0
@@ -13,6 +14,8 @@ var state := "idle"
 var pages := {}
 var keys := {}
 var requested := {}
+var sections := false # Many small pages come and go, and the player says which words come next.
+var stamps := {} # The revision each page came with.
 var known := {}
 var known_order := []
 var speaking := true
@@ -71,7 +74,7 @@ func translations(epoch: int,version: String,json: String) -> bool:
 		if not row is Dictionary: return false
 		var words := str(row.get("text","")).strip_edges()
 		var place := Vector2i(int(row.get("page",-1)),int(row.get("id",-1)))
-		if place.x not in [0,1] or place.y<0 or words.is_empty() or words.length()>2000 or next.has(place): return false
+		if place.x not in range(_places()) or place.y<0 or words.is_empty() or words.length()>2000 or next.has(place): return false
 		next[place] = words
 	translated = next
 	_list = null
@@ -124,24 +127,39 @@ func _collect() -> Array:
 	return result
 
 func _prepare_pages() -> void:
-	if not speaking or document<=0 or voice.is_empty(): return
+	if not speaking or document<=0 or voice.is_empty() or sections: return
 	for item: Dictionary in _requests().slice(0,8): speech.prepare(item,false)
 
 func warm() -> void:
 	if _child.is_empty() and not _task: _recognise({})
 
-func begin(epoch: int) -> bool:
+func _places() -> int: return SECTIONS if sections else 2
+
+func begin(epoch: int,many := false) -> bool:
 	if epoch<=0 or not FileAccess.file_exists(program()): return false
 	speech.stop()
 	_leave()
 	document = epoch
+	sections = many
 	state = "recognizing"
 	_touch()
 	warm()
 	return true
 
+## A section that is far away by now; its place may be given to another.
+func forget(epoch: int,index: int) -> bool:
+	if not sections or epoch!=document: return false
+	requested.erase(index)
+	keys.erase(index)
+	stamps.erase(index)
+	for place: Vector2i in translated.keys():
+		if place.x==index: translated.erase(place)
+	_list = null
+	return pages.erase(index)
+
 func _leave() -> void:
 	document = 0
+	stamps.clear()
 	speech.retain()
 	_waiting.clear()
 	pages.clear()
@@ -152,7 +170,7 @@ func _leave() -> void:
 	hovered = ""
 
 func page(epoch: int,index: int,width: int,height: int,rgb: PackedByteArray,ahead := false) -> bool:
-	if epoch<=0 or epoch!=document or index not in [0,1] or width<16 or width>1600 or height<16 or height>1600 or rgb.size()!=width*height*3: return false
+	if epoch<=0 or epoch!=document or index not in range(_places()) or width<16 or width>1600 or height<16 or height>1600 or rgb.size()!=width*height*3: return false
 	if not ahead:
 		if requested.has(index): return false
 		requested[index] = true
@@ -167,6 +185,13 @@ func prepare(epoch: int,index: int,block: int) -> bool:
 	speech.hover_at = Time.get_ticks_msec()
 	speech.prepare(item,true)
 	return true
+
+## Prepared behind what is being read.
+func queue(epoch: int,index: int,block: int) -> bool:
+	if not speaking or voice.is_empty() or epoch!=document: return false
+	var item := _request(index,block)
+	if not item.is_empty(): speech.prepare(item,false)
+	return not item.is_empty()
 
 func read(epoch: int,index: int,block: int,selected: String,volume: float) -> bool:
 	if not speaking or epoch!=document or selected!=voice or not is_finite(volume) or volume<=0 or volume>1: return false
@@ -191,6 +216,7 @@ func status(epoch: int,seen: int) -> String:
 		var order := pages.keys()
 		order.sort()
 		for index: int in order:
+			if sections and int(stamps.get(index,0))<=seen: continue
 			list.append({"page":index,"page_size":pages[index].get("page_size",[]),"blocks":pages[index].get("blocks",[]),"state":pages[index].get("state","error")})
 		result.pages = list
 	return JSON.stringify(result)
@@ -296,6 +322,7 @@ func _failed(job: Dictionary) -> void:
 	_list = null
 	state = "unavailable"
 	_touch()
+	stamps[job.index] = revision
 
 func _process(_delta: float) -> void:
 	speech.advance(self)
@@ -322,7 +349,7 @@ func _recognised(job: Dictionary,result: Dictionary) -> void:
 		known_order.erase(result.key)
 		known[result.key] = result.page
 		known_order.append(result.key)
-		while known_order.size()>KEPT: known.erase(known_order.pop_front())
+		while known_order.size()>(SECTIONS if sections else KEPT): known.erase(known_order.pop_front())
 	if job.epoch!=document: return
 	if not job.ahead:
 		keys[job.index] = result.key
@@ -330,6 +357,7 @@ func _recognised(job: Dictionary,result: Dictionary) -> void:
 		_list = null
 		state = "ready" if result.page.state=="ready" else "unavailable"
 		_touch()
+		stamps[job.index] = revision
 		_prepare_pages()
 	elif speaking and target.is_empty() and not voice.is_empty():
 		var rows: Array = result.page.blocks.filter(func(row: Dictionary) -> bool: return row.get("eligible",false))

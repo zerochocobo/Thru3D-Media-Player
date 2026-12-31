@@ -35,6 +35,30 @@ class ReadingPageCacheTest {
             assertEquals(1, loads.get())
         } finally { cache.close() }
     }
+    /** Several pages on show at once: each fetched beside the selected one, and one scrolled past is given up. */
+    @Test fun pagesBesideTheSelectedOneShareItsFilesAndCanBeGivenUp() {
+        val loads = AtomicInteger()
+        val cache = ReadingPageCache({ _, _ -> loads.incrementAndGet(); output() }, {}, { it.delete() }, settleMillis = 1)
+        try {
+            cache.window((0..3).map(::page), emptyList())
+            val selected = read(cache, 0)
+            val beside = (0..2).map { cache.fetch(page(it)) { true } }
+            assertEquals("The selected page is not read again", 3, loads.get())
+            assertEquals(selected, beside[0])
+            assertEquals(3, beside.toSet().size)
+            assertTrue(runCatching { cache.fetch(page(3)) { false } }.isFailure)
+            assertEquals("A page scrolled past is not read", 3, loads.get())
+            val files = beside.map { File(java.net.URI(it)) }
+            cache.window(emptyList(), emptyList())
+            assertTrue("Leased files stay", files.all { it.isFile })
+            cache.release(selected)
+            assertTrue(files[0].isFile)
+            beside.forEach(cache::release)
+            assertTrue("and go with the last reader", files.none { it.exists() })
+        } finally { cache.close() }
+        assertTrue(runCatching { cache.fetch(page(0)) { true } }.isFailure)
+    }
+
     private fun page(at: Int) = "pdfpage://book/$at"
     private fun output(bytes: Int = 8): File {
         val root = File("../../build/output/reading-cache/fixtures").apply { mkdirs() }

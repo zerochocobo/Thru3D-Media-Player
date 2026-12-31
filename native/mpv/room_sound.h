@@ -270,7 +270,8 @@ public:
         voices_.resize(channels, plan_.voicing);
         filters_.resize(plan_.sources.size() * 2);
         for (const auto& name : plan_.channels) {
-            const float side = name == "FL" || name == "FR" ? 1.f : name == "LFE" || name[0] == 'D' ? 0.f : name == "BC" ? .5f : .7071f;
+            const float side = name == "FL" || name == "FR" ? 1.f : name == "LFE" || name[0] == 'D' ? 0.f
+                : name == "BC" || (overhead(name) && name.back() == 'C') ? .5f : .7071f;
             plain_.push_back({name.back() == 'R' ? 0.f : side, name.back() == 'L' ? 0.f : side});
             if (name == "LFE" && plan_.bass > 0) bass_ = static_cast<int>(&name - plan_.channels.data());
         }

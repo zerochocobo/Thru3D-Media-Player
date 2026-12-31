@@ -37,6 +37,7 @@ internal object PcNative {
     external fun stats(): IntArray
     external fun input(type: Int, x: Int, y: Int, text: ByteArray?)
     external fun gamepad(op: Int, flags: Int, lt: Int, rt: Int, x: Int, y: Int, rx: Int, ry: Int): Int
+    external fun rumble(): Int
 }
 
 // Only fixed labels go into the diagnostic log. Never log a URL, PIN or certificate.

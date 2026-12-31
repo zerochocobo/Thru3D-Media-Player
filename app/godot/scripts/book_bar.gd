@@ -490,6 +490,16 @@ func _draw_book() -> void:
 	_row_label("Page layout", 0)
 	_choice(ONE_PAGE, "", _cell(0, 0), reader.single, true, "single_page", I18n.t("One page"))
 	_choice(TWO_PAGES, "", _cell(0, 1), not reader.single, true, "magazine", I18n.t("Two-page spread"))
+	# The page goes on in the system window: seldom wanted, so it stays quiet here and off the ring.
+	if quest_hybrid and quest_hybrid.can_switch(self):
+		_button(SWITCH_QUEST_MODE, "", Vector2(0.36, _row_y(0)), Vector2(0.36, 0.075), true)
+		var button: Dictionary = _buttons.back()
+		button.base_color = Color(TILE, 0.0)
+		_quiet_face(button)
+		button.node.material_override.set_shader_parameter("corner_radius", 0.0375)
+		_icon("floating_window", Vector3(-0.145, 0, 0.004), 0.042, MUTED, button.node)
+		var words := _label(_fit_title(I18n.t("Window mode"), "", 0.27, 18), Vector3(-0.112, 0, 0.004), 18, button.node)
+		words.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; words.modulate = MUTED
 	_row_label("Book size", 1)
 	for i in reader.SIZES.size():
 		_choice(BOOK_SIZE_BASE + i, str(i + 1), _cell(1, i), i == reader.size_step)

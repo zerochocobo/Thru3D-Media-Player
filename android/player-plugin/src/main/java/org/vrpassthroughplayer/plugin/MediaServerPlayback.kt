@@ -34,6 +34,8 @@ internal class MediaServerPlaybackReporter(
     private val send: (MediaServerAccount, String, JSONObject) -> Unit = { account, path, body ->
         MediaServerHttp(account, 5000, 5000).use { it.bytes(account.endpoint(path), 65536, body) }; Unit
     },
+    /** For exported logs: provider, action and a fixed word or status. Never an address, title, item or key. */
+    private val log: (String) -> Unit = {},
 ) : Closeable {
     private class Slot(val token: String, val account: MediaServerAccount, val context: MediaServerPlaybackContext,
         var latest: MediaServerPlaybackState) {
@@ -54,6 +56,9 @@ internal class MediaServerPlaybackReporter(
     /** The viewing whose stream was given up for its own reopening (see yieldStream). */
     private var yielded = ""
     private var intervalMs = 10000L
+    /** By server: the last outcome, how many reports in a row failed, and the lines written about it. */
+    private class Outcome { var last = ""; var failed = 0; var lines = 0 }
+    private val outcomes = HashMap<String, Outcome>()
 
     @Synchronized fun setIntervalMs(value: Int) {
         if (closed) return
@@ -77,7 +82,10 @@ internal class MediaServerPlaybackReporter(
             current?.let { it.terminal = true }
             current = null
             // Refuse a new session rather than accumulating unbounded history during an outage.
-            if (slots.size >= 16 || !allowed()) { retiredToken = token; schedule(); return }
+            if (slots.size >= 16 || !allowed()) {
+                note(account, "Playing", if (allowed()) "backlog" else "history_off")
+                retiredToken = token; schedule(); return
+            }
             val slot = Slot(token, account, context, state)
             slots[token] = slot; current = slot
         }
@@ -181,12 +189,31 @@ internal class MediaServerPlaybackReporter(
             val previous = synchronized(this) {
                 slot.sent.also { slot.sent = state; slot.lastReportAt = clock() }
             }
-            runCatching { send(slot.account, path, body(slot, state, report.action, previous)) }
+            val error = runCatching { send(slot.account, path, body(slot, state, report.action, previous)) }.exceptionOrNull()
+            note(slot.account, report.action, outcome(error))
             if (report.action == "Stopped") synchronized(this) {
                 stopping = ""
                 @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") (this as java.lang.Object).notifyAll()
             }
         }
+    }
+    private fun outcome(error: Throwable?): String = when {
+        error == null -> "ok"
+        error !is MediaServerFailure -> "failed"
+        error.httpStatus in 100..599 -> "http_${error.httpStatus}"
+        else -> MediaServerConnectTrace.transportCategory(error.transportError).lowercase().ifEmpty { "failed" }
+    }
+    /** "My progress does not reach the server": says so when it starts, changes and ends. In between only the
+     * 10th, 100th... failure in a row, as a server that cannot be reached is asked again every few seconds. */
+    @Synchronized private fun note(account: MediaServerAccount, action: String, result: String) {
+        val seen = outcomes.getOrPut(account.id) { Outcome() }
+        val before = seen.failed
+        seen.failed = if (result == "ok" || result == "history_off") 0 else before + 1
+        val worth = result != seen.last || seen.failed in setOf(10, 100, 1000)
+        seen.last = result
+        if (!worth || seen.lines >= 40) return
+        seen.lines++
+        runCatching { log("media_server_report provider=${account.provider} action=$action result=$result failed=${maxOf(before, seen.failed)}") }
     }
     private fun body(slot: Slot, state: MediaServerPlaybackState, action: String, previous: MediaServerPlaybackState?): JSONObject {
         val result = JSONObject().put("ItemId", slot.context.itemId).put("MediaSourceId", slot.context.mediaSourceId)

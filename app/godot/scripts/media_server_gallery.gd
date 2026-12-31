@@ -124,7 +124,7 @@ func version_node(base: Dictionary) -> Dictionary:
 	return _current_progress(base.merged(choices[0], true))
 
 func card_progress(node: Dictionary) -> Dictionary:
-	if browser.server.get("provider") != "emby" or node.get("container", false): return node
+	if not browser.keeps_progress() or node.get("container", false): return node
 	return _current_progress(node)
 
 func _current_progress(node: Dictionary) -> Dictionary:

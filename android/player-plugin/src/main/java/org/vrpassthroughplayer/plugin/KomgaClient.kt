@@ -221,6 +221,8 @@ internal class KomgaClient(private val account: MediaServerAccount, private val 
             .put("rtl",raw.optJSONObject("metadata")?.optString("readingDirection").orEmpty())
     }
     fun rawBook(id: String) = json("books/${KomgaUri.id(id)}")
+    fun readingDirection(series: String): String =
+        json("series/${KomgaUri.id(series)}").optJSONObject("metadata")?.optString("readingDirection").orEmpty()
     fun book(raw: JSONObject): JSONObject {
         val id = KomgaUri.id(raw.getString("id"))
         val m = raw.getJSONObject("media")

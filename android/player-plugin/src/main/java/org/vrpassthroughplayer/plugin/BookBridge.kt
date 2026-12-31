@@ -15,7 +15,11 @@ import java.util.concurrent.Executors
  */
 internal class BookBridge(private val context: () -> Context?, private val ready: (Int, String) -> Unit,
     private val page: (Int, Int, String) -> Unit, private val found: (Int, Int, String) -> Unit = { _, _, _ -> },
-    private val remote: (String, CloudCancellation) -> PdfNetworkSource = { _, _ -> error("BOOK_UNAVAILABLE") }) : Closeable {
+    private val remote: (String, CloudCancellation) -> PdfNetworkSource = { _, _ -> error("BOOK_UNAVAILABLE") },
+    /** Under the cache, for this process alone: whatever an earlier run left in it is deleted. */
+    private val folder: String = "book-pages",
+    /** Brings a network book as a file, which stays the caller's, where another process reads the network. */
+    private val fetch: ((String, CloudCancellation) -> File)? = null) : Closeable {
     private class Session(val id: Int, @Volatile var pages: BookSheets? = null, @Volatile var copy: File? = null,
         val cancellation: CloudCancellation = CloudCancellation(), var remotePosition: JSONObject? = null,
         @Volatile var komga: KomgaPlace? = null, var streamed: KomgaWebPub? = null)
@@ -28,7 +32,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
     private var closed = false
     private var prepared = false
 
-    private fun cache() = File(context()?.cacheDir ?: error("BOOK_UNAVAILABLE"), "book-pages").also { directory ->
+    private fun cache() = File(context()?.cacheDir ?: error("BOOK_UNAVAILABLE"), folder).also { directory ->
         check(directory.isDirectory || directory.mkdirs()) { "BOOK_CACHE_FULL" }
         if (!prepared) { directory.listFiles()?.forEach { it.delete() }; prepared = true }
     }
@@ -106,7 +110,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
             } catch (error: Throwable) {
                 dispose(next)
                 JSONObject().put("state", "error").put("session", id).put("error",
-                    if (error is MediaServerFailure) error.code else error.message?.takeIf { it in setOf("BOOK_PROTECTED", "BOOK_CACHE_FULL", "PDF_PAGE_LIMIT") } ?: "BOOK_UNAVAILABLE")
+                    if (error is MediaServerFailure) error.code else error.message?.takeIf { it in setOf("BOOK_PROTECTED", "BOOK_CACHE_FULL", "PDF_PAGE_LIMIT", "BOOK_LOGIN") } ?: "BOOK_UNAVAILABLE")
             }
             if (current(next)) ready(id, result.toString()) else dispose(next)
         }
@@ -218,31 +222,11 @@ internal class BookBridge(private val context: () -> Context?, private val ready
 
     /** Copy a stream-backed book to the local file required by its parser. */
     private fun download(uri: String, owner: Session): File {
+        fetch?.let { return it(uri, owner.cancellation) }
         val network = remote(uri, owner.cancellation)
         network.use { input ->
             if (uri.startsWith("medialib://")) owner.remotePosition = input.identity
-            val size = input.source.size
-            require(size in 1..SOURCE_BYTES) { "BOOK_UNAVAILABLE" }
-            if (cache().usableSpace < size + (64L shl 20)) error("BOOK_CACHE_FULL")
-            val name = uri.substringAfterLast('/').substringAfterLast('.', "book").take(8).filter { it.isLetterOrDigit() }
-            val target = File.createTempFile("source-", ".$name", cache())
-            owner.copy = target
-            input.source.open().use { reader ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(1 shl 16)
-                    var offset = 0L
-                    while (offset < size) {
-                        input.validate()
-                        if (!current(owner)) error("BOOK_UNAVAILABLE")
-                        val read = reader.read(offset, buffer, minOf(buffer.size.toLong(), size - offset).toInt())
-                        if (read <= 0) error("BOOK_UNAVAILABLE")
-                        output.write(buffer, 0, read)
-                        offset += read
-                    }
-                    input.validate()
-                }
-            }
-            return target
+            return copy(uri, input, cache(), { current(owner) }) { owner.copy = it }
         }
     }
 
@@ -298,6 +282,17 @@ internal class BookBridge(private val context: () -> Context?, private val ready
         true
     }
 
+    /** As [render], for a reader in this process: the picture itself, null when it failed. Pictures and [ready] come in
+     *  the order of the page numbers they belong to. */
+    fun draw(id: Int, index: Int, edge: Int, drawn: (Bitmap?) -> Unit): Boolean = synchronized(lock) {
+        val owner = session?.takeIf { !closed && it.id == id } ?: return false
+        worker.execute {
+            val pages = owner.pages?.takeIf { current(owner) && index in 0 until it.pages } ?: return@execute
+            drawn(try { pages.render(index, edge.coerceIn(256, 3072)) } catch (_: Throwable) { null })
+        }
+        true
+    }
+
     /** Read-aloud blocks of a page. Pages are immutable once ready, so this never waits for drawing. */
     fun text(id: Int, index: Int): String? {
         val pages = synchronized(lock) { session?.takeIf { it.id == id }?.pages } ?: return null
@@ -306,7 +301,7 @@ internal class BookBridge(private val context: () -> Context?, private val ready
 
     fun discard(path: String) {
         val file = File(path)
-        if (file.parentFile?.name == "book-pages" && file.name.startsWith("page-")) file.delete()
+        if (file.parentFile?.name == folder && file.name.startsWith("page-")) file.delete()
     }
 
     fun progress(id: Int): KomgaPlace? = synchronized(lock) { session?.takeIf { it.id == id }?.komga }
@@ -325,5 +320,36 @@ internal class BookBridge(private val context: () -> Context?, private val ready
         searches.incrementAndGet(); searcher.shutdown()
     }
 
-    private companion object { const val SOURCE_BYTES = 512L * 1024 * 1024; const val LAYOUTS = 40; const val WINDOW_CHARACTERS = 400_000; const val SEARCH_HITS = 300 }
+    companion object {
+        private const val SOURCE_BYTES = 512L * 1024 * 1024
+        private const val LAYOUTS = 40
+        private const val WINDOW_CHARACTERS = 400_000
+        private const val SEARCH_HITS = 300
+
+        /** A stream-backed book as a new file in [directory]; [started] learns of it before its first byte. */
+        fun copy(uri: String, input: PdfNetworkSource, directory: File, wanted: () -> Boolean, started: (File) -> Unit): File {
+            val size = input.source.size
+            require(size in 1..SOURCE_BYTES) { "BOOK_UNAVAILABLE" }
+            if (directory.usableSpace < size + (64L shl 20)) error("BOOK_CACHE_FULL")
+            val name = uri.substringAfterLast('/').substringAfterLast('.', "book").take(8).filter { it.isLetterOrDigit() }
+            val target = File.createTempFile("source-", ".$name", directory)
+            started(target)
+            input.source.open().use { reader ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(1 shl 16)
+                    var offset = 0L
+                    while (offset < size) {
+                        input.validate()
+                        if (!wanted()) error("BOOK_UNAVAILABLE")
+                        val read = reader.read(offset, buffer, minOf(buffer.size.toLong(), size - offset).toInt())
+                        if (read <= 0) error("BOOK_UNAVAILABLE")
+                        output.write(buffer, 0, read)
+                        offset += read
+                    }
+                    input.validate()
+                }
+            }
+            return target
+        }
+    }
 }

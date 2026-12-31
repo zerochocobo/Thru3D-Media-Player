@@ -1069,4 +1069,12 @@ class DlnaLibraryTest {
             assertEquals(listOf(0, 1000, 2000), offsets) // BrowseMetadata remains a single-item request.
         }
     }
+
+    /** a film from the history whose server no longer answers. */
+    @Test fun aServerThatIsNotThereIsNamed() {
+        val report = PlaybackFailure.from(DlnaLibrary.ServerMissing(), "resolving")
+        assertEquals("dlna_server_missing", report.reason)
+        assertEquals("DLNA server unavailable", report.detail)
+        assertEquals("unknown", PlaybackFailure.from(DlnaClient.EmptyMetadataResponse(), "resolving").reason)
+    }
 }

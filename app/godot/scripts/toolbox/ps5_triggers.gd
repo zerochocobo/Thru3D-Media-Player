@@ -6,15 +6,30 @@ const Methods := preload("res://scripts/platform_methods.gd")
 const STRIDE := 11
 const RELEASE := 8
 # Chiaki button bit positions. Both Touch controllers form one DualSense.
-# A/B on the right and X/Y on the left. Stick Y conversion is done once in JNI.
-const FACE := [[4,8,256,1024],[1,2,512,2048]]
-## Changes handed to the console in this session. Diagnostics count them without naming a key.
+# Stick Y conversion is done once in JNI.
+const SYMBOLS := ["×","○","□","△"] # bits 0..3
+## Which symbols the A, B, X and Y keys are. The left thumb leaves its stick to reach X and Y, so the
+## player picks the two keys the game needs most for the right hand.
+const LAYOUTS := [[0,1,2,3],[0,2,1,3],[2,3,0,1]]
+const SHOULDER_STICK := [[256,1024],[512,2048]]
+## The same keys for a computer, which sees an Xbox gamepad (flags of Limelight.h): A, B, X and Y sit
+## where cross, circle, square and triangle do, so a layout means the same places on both.
+const PC_FACE := 0x1000
+const PC_SHOULDER_STICK := [[0x100,0x40],[0x200,0x80]]
+var pc := false
+var layout := 0
+## Changes handed to the console or computer in this session. Diagnostics count them without naming a key.
 var changes := 0
 var _sent := false
 var _last_pad := Vector4i.ZERO
 var _last_buttons := 0
 var _blocked_buttons := [0,0]
 var _wait_neutral := [true,true]
+
+## The bit for key [index] of a hand: lower key, upper key, grip, stick.
+func key_bit(side: int, index: int) -> int:
+	if index >= 2: return (PC_SHOULDER_STICK if pc else SHOULDER_STICK)[side][index-2]
+	return (PC_FACE if pc else 1) << int(LAYOUTS[layout][index if side == 1 else index+2])
 
 static func stick_axis(value: Vector2) -> Vector2i:
 	if not value.is_finite(): return Vector2i.ZERO
@@ -38,7 +53,7 @@ func _sample_xr(tracker: XRControllerTracker, side: int, sticks: Array) -> int:
 	var actions := ["ax_button","by_button","grip_click","primary_click"]
 	for i in 4:
 		if tracker.get_input(actions[i]) == true:
-			bits |= int(FACE[side][i])
+			bits |= key_bit(side,i)
 	var stick: Variant = tracker.get_input("primary")
 	var point := stick_axis(stick) if stick is Vector2 else Vector2i.ZERO
 	if _wait_neutral[side]:
@@ -53,27 +68,33 @@ var last := [0,0]
 var armed := [false,false]
 ## This hand points at the keys under the picture: a pull that starts there presses a key, not L2 or R2.
 var pointing := [false,false]
+## This hand is playing: its controller is there and nothing else has it.
+var playing := [false,false]
 const RUMBLE_MS := 50
 var _rumble_due := 0
 var next := [0,0]
 var previous := [0,0]
 
 ## The console drives a heavy motor in the left grip and a light one in the right. Two separate
-## controllers do not share a housing, so each hand also gets part of the other motor.
+## controllers do not share a housing, so each hand also gets part of the other motor. A game made
+## for the PS5 plays a separate wave in each grip instead (WAVE is set): each hand gets its own.
+const WAVE := 1<<16
 static func rumble_strength(motors: int, side: int) -> float:
 	var heavy := float(motors >> 8 & 255) / 255.0
 	var light := float(motors & 255) / 255.0
-	var felt := maxf(heavy,light*.6) if side == 0 else maxf(light,heavy*.6)
+	var share := 0.0 if motors & WAVE else .6
+	var felt := maxf(heavy,light*share) if side == 0 else maxf(light,heavy*share)
 	return 0.0 if felt <= 0.0 else .12 + .88*pow(felt,.75)
 
-func _shake(devices: Array, playing: Array, platform: Object, epoch: int, now: int, gain: float) -> void:
+func _shake(devices: Array, platform: Object, epoch: int, now: int, gain: float) -> void:
 	if gain <= 0.0 or now < _rumble_due or not Methods.supports(platform,"ps5_rumble"): return
 	_rumble_due = now + RUMBLE_MS
 	var motors: int = platform.ps5_rumble(epoch)
 	if motors <= 0: return
 	for i in 2:
 		# Overlap the next pulse a little, so a steady rumble has no gaps.
-		if playing[i]: devices[i].trigger_haptic_pulse("haptic",0.0,gain*rumble_strength(motors,i),RUMBLE_MS*.0016,0.0)
+		var felt := rumble_strength(motors,i)
+		if playing[i] and felt > 0.0: devices[i].trigger_haptic_pulse("haptic",0.0,gain*felt,RUMBLE_MS*.0016,0.0)
 
 static func amount(value: float) -> int:
 	if not is_finite(value) or value <= .03: return 0
@@ -115,16 +136,17 @@ func reset(platform: Object, epoch: int) -> void:
 	for i in 2:
 		armed[i] = false
 		pointing[i] = false
+		playing[i] = false
 		last[i] = 0
 		next[i] = 0
 		previous[i] = 0
 
 func update(app: Node, platform: Object, epoch: int, now: int, gain: float) -> void:
+	playing.fill(false)
 	if not Methods.supports(platform,"ps5_triggers"): return
 	var devices := [app.left_controller,app.right_controller]
 	var mask := 0
 	var sticks := [Vector2i.ZERO,Vector2i.ZERO]
-	var playing := [false,false]
 	for i in 2:
 		var hand := "left_hand" if i == 0 else "right_hand"
 		var controller: XRController3D = devices[i]
@@ -144,7 +166,7 @@ func update(app: Node, platform: Object, epoch: int, now: int, gain: float) -> v
 		if pointing[i] and last[i] == 0: armed[i] = false
 		last[i] = level if armed[i] else 0
 	_publish_xr(platform,epoch,mask,Vector4i(sticks[0].x,sticks[0].y,sticks[1].x,sticks[1].y))
-	_shake(devices,playing,platform,epoch,now,gain)
+	_shake(devices,platform,epoch,now,gain)
 	if last[0] == 0 and last[1] == 0 and not _sent: return
 	var effects: Variant = platform.ps5_triggers(epoch,last[0],last[1])
 	_sent = last[0] > 0 or last[1] > 0

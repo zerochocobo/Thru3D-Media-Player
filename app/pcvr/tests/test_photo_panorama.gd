@@ -85,6 +85,13 @@ func synthetic() -> void:
 	check(absf(parallax-2.4*degree)<0.5*degree,"The left eye sees a near thing 2.4 degrees to the right of where the right eye does")
 	check(absf(((far_left.x+far_left.y)-(left.x+left.y))*0.5-1.2*degree)<0.35*degree,"And twice as much at twice the strength")
 	check(absi((left.y-left.x)-(right.y-right.x))<=3,"Its width stays")
+	photo.set_depth_strength(1.0)
+	for axes: Vector2i in [Vector2i.RIGHT,Vector2i.ONE,Vector2i.DOWN]:
+		photo.set_picture_mirror(axes)
+		check(photo.active_mirror()==axes and photo.depth_enabled,"Flipped with its 3D %s"%axes)
+		var flipped := [box(await eye(0)),box(await eye(1))]
+		check(flipped[0].x>0 and flipped[1].x>0 and absf((flipped[0].x+flipped[0].y-flipped[1].x-flipped[1].y)*0.5-parallax)<0.2*degree,"A near thing stays as near when flipped %s: %s"%[axes,flipped])
+	photo.set_picture_mirror(Vector2i.ZERO)
 	check(photo.set_depth(false) and not photo.depth_enabled,"Back to 2D")
 	var flat := box(await eye(0))
 	check(absf((flat.x+flat.y)*0.5-(left.x+left.y+right.x+right.y)*0.25)<0.2*degree,"2D is in the middle")

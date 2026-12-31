@@ -108,8 +108,9 @@ void fragment() {
 		vec2 offset = shown - vec2(0.5);
 		shown = crop_center + vec2(offset.x * crop_aspect.x + offset.y * crop_skew.x,
 			offset.x * crop_skew.y + offset.y * crop_aspect.y) / content_zoom;
-		shown = mix(shown, vec2(1.0) - shown, mirror_axes);
 	}
+	// Before a partial panorama finds its place and the eyes their halves: both belong to the file.
+	shown = mix(shown, vec2(1.0) - shown, mirror_axes);
 	if (photo_depth && !photo_stereo && !stereo_sbs && video_geometry == 0) {
 		vec2 fixed_uv = shown;
 		for (int i = 0; i < 4; i++) {

@@ -382,7 +382,8 @@ func images() -> void:
 	state[0] = image({"geometry": 3, "bar_shortcuts": {"rotate": false}, "can_mirror": false})
 	menu.ui_prefs.photo_toolbar = ["photo.rotate_left", "photo.mirror", "", "", "", ""]
 	menu._reset_navigation(); menu.refresh()
-	for key in ["photo.rotate_left", "photo.mirror"]: check(menu._tips[photo_targets.find_key(key)].ends_with("\nFlat images only"), key + " needs a flat image")
+	for case in [["photo.rotate_left", "Flat images only"], ["photo.mirror", "Unavailable for this image"]]:
+		check(menu._tips[photo_targets.find_key(case[0])].ends_with("\n" + case[1]), case[0] + " says why: " + menu._tips[photo_targets.find_key(case[0])])
 	# States.
 	state[0] = image({"mirror_axes": Vector2i(1, 0), "stereo": true, "swap_eyes": true, "audio_active": true})
 	menu.favorite_provider = func(): return {"enabled": true, "selected": true}
@@ -483,6 +484,23 @@ func pictured() -> void:
 	check(photo.screen_rotation == 0, "and back")
 	menu._activate(photo_targets.find_key("photo.mirror"))
 	check(photo.active_mirror().x != 0 and menu.quick.look("photo.mirror").on, "the button mirrors the picture")
+	# 180, fisheye and 360 pictures: from the bar, from More, and from a key pressed with grip and trigger held.
+	var mirror: int = photo_targets.find_key("photo.mirror")
+	var keys: RefCounted = main.controller_bindings
+	check(keys.place("mirror_photo", keys.bind("right_hand", "primary_click", Bindings.MODIFIERS), "photo").get("ok", false), "a combination can hold the flip")
+	for projection in [1, 2, 3]:
+		photo.set_projection(projection); photo.set_picture_mirror(Vector2i.ZERO)
+		menu.ui_prefs.photo_toolbar = ["photo.mirror", "", "", "", "", ""]
+		menu._reset_navigation(); menu._recent_action = menu.NONE; menu.refresh()
+		check(click(menu, mirror) and photo.active_mirror() == Vector2i.RIGHT and menu.quick.look("photo.mirror").on, "the button flips projection %d" % projection)
+		menu.ui_prefs.photo_toolbar = ["", "", "", "", "", ""]
+		menu._reset_navigation(); menu._recent_action = menu.NONE; menu.refresh()
+		check(click(menu, menu.Transport.MORE) and click(menu, mirror) and photo.active_mirror() == Vector2i.ZERO, "and More flips it back")
+		main.ran.clear()
+		for key in Bindings.MODIFIERS + ["primary_click"]: main._on_controller_button(key, "right_hand")
+		check(main.ran == ["mirror_photo"] and photo.active_mirror() == Vector2i.RIGHT, "the combination flips projection %d: %s %s" % [projection, main.ran, photo.active_mirror()])
+		for key in ["primary_click"] + Bindings.MODIFIERS: main._on_controller_release(key, "right_hand")
+	photo.set_projection(0)
 	main.ran.clear()
 	menu._activate(photo_targets.find_key("photo.turn_180"))
 	for id in ["rotate_right", "mirror_video", "reset_video", "turn_180_video"]: main._on_photo_action("shortcut_" + id)

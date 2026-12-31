@@ -10,8 +10,9 @@ class PcGamepadTest {
     private var fail = -1
     private val pad = PcGamepad { op, buttons, lt, rt, x, y, rx, ry ->
         frames.add(listOf(op,buttons,lt,rt,x,y,rx,ry))
-        if (op == fail) -1 else 0
+        if (connecting) PcGamepad.NOT_YET else if (op == fail) -1 else 0
     }
+    private var connecting = false
     private fun attach() {
         pad.device(11,true)
         pad.request(true)
@@ -102,6 +103,33 @@ class PcGamepadTest {
         pad.request(true)
         assertEquals(PcGamepad.FAILED,pad.poll(100))
         assertFalse(pad.key(11,KeyEvent.KEYCODE_BUTTON_A,true,120))
+    }
+    /** Back in a PS5 stream the gamepad is still chosen, and asked for seconds before the console is there. */
+    @Test fun aGamepadChosenBeforeTheConsoleIsConnectedTakesOverOnceItIs() {
+        connecting = true
+        pad.device(11,true)
+        pad.request(true)
+        for (now in 0L..3000L step 100) assertEquals(PcGamepad.WAITING,pad.poll(now))
+        assertTrue(pad.key(11,KeyEvent.KEYCODE_BUTTON_A,true,3010))
+        connecting = false
+        frames.clear()
+        assertEquals("Not in the middle of a press",PcGamepad.WAITING,pad.poll(3100))
+        assertTrue(pad.key(11,KeyEvent.KEYCODE_BUTTON_A,false,3110))
+        assertEquals(PcGamepad.REMOTE,pad.poll(3200))
+        assertEquals(listOf(1),frames.map { it.first() })
+        assertTrue(pad.key(11,KeyEvent.KEYCODE_BUTTON_A,true,3210))
+        assertEquals(0x1000,frames.last()[1])
+    }
+    @Test fun choosingSomethingElseWhileTheConsoleConnectsSendsNothing() {
+        connecting = true
+        pad.device(11,true)
+        pad.request(true)
+        pad.poll(0)
+        frames.clear()
+        pad.request(false)
+        connecting = false
+        assertEquals(PcGamepad.LOCAL,pad.poll(100))
+        assertTrue(frames.isEmpty())
     }
     @Test fun focusLossAndSessionEndReleaseExactlyOnce() {
         attach()

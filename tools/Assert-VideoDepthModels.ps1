@@ -1,8 +1,8 @@
 param([string]$Workspace = (Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference = 'Stop'
 $assetRoot = Join-Path $Workspace 'android/player-plugin/src/main/assets/depth-mnn'
-foreach ($profile in @(@('thru3d_depth.json','thru3d_manifest.json','thru3d_depth.mnn',384,224,'Thru3D depth r4'),
-        @('thru3d_depth_cpu.json','thru3d_cpu_manifest.json','thru3d_depth_cpu.mnn',320,192,'Thru3D depth r4'),
+foreach ($profile in @(@('thru3d_depth.json','thru3d_manifest.json','thru3d_depth.mnn',384,224,'Thru3D depth b6c'),
+        @('thru3d_depth_cpu.json','thru3d_cpu_manifest.json','thru3d_depth_cpu.mnn',320,192,'Thru3D depth b6c'),
         @('zipdepth_video_compat.json','compat_manifest.json','depth_compat.mnn',384,224,'ZipDepth base'),
         @('zipdepth_video_cpu.json','cpu_manifest.json','depth_cpu.mnn',320,192,'ZipDepth base'))) {
     $pinned = Get-Content (Join-Path $Workspace "models/manifest/$($profile[0])") -Raw | ConvertFrom-Json

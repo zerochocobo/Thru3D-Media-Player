@@ -6,10 +6,10 @@ import java.net.URI
 
 /** XBVR's read-only scene/list and file APIs. No metadata mutation endpoints are used. */
 internal class XbvrClient(private val account: MediaServerAccount, private val http: MediaServerHttp) : MediaLibraryClient {
-    override fun capabilities(): JSONObject = MediaLibraryPresentation.capabilities(
+    override fun capabilities(): JSONObject = MediaLibraryPresentation.landscapePages(MediaLibraryPresentation.capabilities(
         facets = listOf("tags", "performers", "studios"), search = false,
         sorts = listOf("created_at", "title", "date", "rating100"),
-        excludes = listOf("tags", "performers", "studios"), tagMatchAll = true)
+        excludes = listOf("tags", "performers", "studios"), tagMatchAll = true))
     private fun get(path: String, body: JSONObject? = null) = JSONObject(String(http.bytes(account.endpoint(path), 4 * 1024 * 1024, body), Charsets.UTF_8))
     private fun scene(id: String): JSONObject {
         mediaRequire(id.matches(Regex("[0-9]{1,20}")))
@@ -69,10 +69,14 @@ internal class XbvrClient(private val account: MediaServerAccount, private val h
     }
     private fun summary(data: JSONObject): JSONObject {
         val id = data.getLong("id").toString(); val file = video(data) ?: JSONObject()
-        return JSONObject().put("id", id).put("uri", MediaLibraryUri.scene(account.id, id)).put("title", data.optString("title", "Video").take(256))
+        val site = data.words("site")
+        return MediaLibraryPresentation.still(JSONObject(), id, revision(data.words("cover_url")))
+            .put("id", id).put("uri", MediaLibraryUri.scene(account.id, id)).put("title", data.optString("title", "Video").take(256))
+            .put("year", data.words("release_date_text").take(4).toIntOrNull() ?: 0)
+            .put("studio", if (site.isBlank()) JSONObject() else JSONObject().put("id", site).put("name", site))
             .put("basename", file.optString("filename")).put("duration_ms", (file.optDouble("duration", 0.0) * 1000).toLong().coerceAtLeast(0))
             .put("width", file.optInt("video_width")).put("height", file.optInt("video_height")).put("kind", "video")
-            .put("description", data.optString("synopsis").take(2000)).put("rating", (data.optDouble("star_rating", 0.0) * 20).toInt())
+            .put("description", data.words("synopsis").take(2000)).put("rating", (data.optDouble("star_rating", 0.0) * 20).toInt())
     }
     override fun detail(id: String): JSONObject {
         val data = scene(id)
@@ -82,16 +86,43 @@ internal class XbvrClient(private val account: MediaServerAccount, private val h
                 JSONObject().put("id", it.getString("name")).put("name", it.getString("name"))
             }))
         }
+        result.put("studios", JSONArray(listOf(result.getJSONObject("studio")).filter { it.has("id") }))
+            .put("backdrops", JSONArray().put(result.getJSONObject("cover_image")))
+            .put("images", JSONArray(gallery(data).mapIndexed { index, address -> MediaLibraryPresentation.image(id, "Screenshot", index, revision(address)) }))
+            // A person is known here by name, which is no picture address: the portrait is the scene's nth.
+            .put("actors", JSONArray(data.optJSONArray("cast").records().mapIndexed { index, person ->
+                val face = person.words("image_url")
+                JSONObject().put("id", person.words("name")).put("name", person.words("name")).apply {
+                    if (web(face)) put("cover_image", MediaLibraryPresentation.image(id, "Performer", index, revision(face)))
+                    put("has_cover", has("cover_image"))
+                }
+            }))
         val markers = (data.optJSONArray("cuepoints") ?: JSONArray()).objects().take(500).map {
             JSONObject().put("title", it.optString("name").take(150)).put("position_ms", (it.optDouble("time_start", 0.0) * 1000).toLong().coerceAtLeast(0))
         }
         return result.put("markers", JSONArray(markers))
     }
-    override fun cover(id: String): URI {
-        val cover = scene(id).optString("cover_url")
-        mediaRequire(cover.startsWith("http://") || cover.startsWith("https://"), "Cover unavailable")
-        // Fetch through XBVR's image cache, never attach server credentials to a remote image host.
-        return account.endpoint("img/700x/" + cover.replace("://", ":/"))
+    private fun JSONObject.words(key: String): String = if (isNull(key)) "" else optString(key)
+    private fun web(address: String) = address.startsWith("http://") || address.startsWith("https://")
+    private fun revision(address: String) = Integer.toHexString(address.hashCode())
+    /** The scene's stills; XBVR keeps them as a list written into one text field. */
+    private fun gallery(data: JSONObject): List<String> =
+        runCatching { JSONArray(data.words("images").ifBlank { "[]" }).records() }.getOrDefault(emptyList())
+            .filter { it.words("type") == "gallery" }.map { it.words("url") }.filter(::web).distinct().take(40)
+    // Fetch through XBVR's image cache, never attach server credentials to a remote image host.
+    private fun cached(address: String): URI {
+        mediaRequire(web(address), "Cover unavailable")
+        return account.endpoint("img/700x/" + address.replace("://", ":/").replace(" ", "%20"))
+    }
+    override fun cover(id: String): URI = cached(scene(id).words("cover_url"))
+    override fun image(id: String, type: String, index: Int, tag: String, width: Int, original: Boolean): URI {
+        mediaRequire(tag.length <= 256 && width in 64..1024 && index >= 0, "Invalid server request")
+        return when (type) {
+            "Primary", "Thumb" -> { mediaRequire(index == 0, "Cover unavailable"); cover(id) }
+            "Performer" -> cached(scene(id).optJSONArray("cast").records().getOrNull(index)?.words("image_url").orEmpty())
+            "Screenshot" -> cached(gallery(scene(id)).getOrNull(index).orEmpty())
+            else -> throw MediaServerFailure("Cover unavailable")
+        }
     }
     override fun stream(id: String): MediaStreamLink {
         val data = scene(id)

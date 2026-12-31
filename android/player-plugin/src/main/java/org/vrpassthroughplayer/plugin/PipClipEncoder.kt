@@ -15,17 +15,20 @@ import java.util.function.BooleanSupplier
 internal object PipClipNative {
     @JvmStatic external fun open(path: String): Long
     @JvmStatic external fun size(handle: Long): IntArray
+    /** Decodes only this eye; before size(). For streams whose own cropping cannot keep one. */
+    @JvmStatic external fun eye(handle: Long, eye: IntArray)
     @JvmStatic external fun next(handle: Long, target: Bitmap, cancelled: BooleanSupplier): Long
     @JvmStatic external fun close(handle: Long)
     @JvmStatic external fun render(source: Bitmap, images: Array<Bitmap>, mode: IntArray, windows: FloatArray,
         planes: Array<ByteBuffer>, rows: IntArray, strides: IntArray, cancelled: BooleanSupplier): Boolean
-    @JvmStatic external fun mux(video: String, source: String, output: String, mode: String, cancelled: BooleanSupplier): Boolean
+    @JvmStatic external fun mux(video: String, source: String, output: String, mode: String, eye: IntArray?, pip: Boolean, cancelled: BooleanSupplier): Boolean
 }
 
 /** Offline composition on the clip worker; the playback decoder and render thread are untouched. */
 internal object PipClipEncoder {
+    /** With windows the pair is composed and [view]'s eye cut from the result; without, only that eye is decoded. */
     fun encode(source: File, encoded: File, output: String, baseUs: Long, mode: JSONObject,
-               timeline: PipClipTimeline, durationUs: Long, cancelled: BooleanSupplier,
+               timeline: PipClipTimeline, durationUs: Long, cancelled: BooleanSupplier, view: CaptureView? = null,
                progress: (Int) -> Unit): JSONObject {
         check(!cancelled.asBoolean) { "Clip export cancelled" }
         val handle = PipClipNative.open(source.path)
@@ -34,6 +37,9 @@ internal object PipClipEncoder {
         val images = linkedMapOf<Int, Bitmap>()
         var started = false
         try {
+            val composed = timeline.composed
+            check(composed || view?.cut != null)
+            if (!composed) PipClipNative.eye(handle, view!!.cut!!)
             val dimensions = PipClipNative.size(handle)
             val plan = choose(dimensions[0], dimensions[1])
             val format = MediaFormat.createVideoFormat("video/avc", plan.width, plan.height).apply {
@@ -49,9 +55,8 @@ internal object PipClipEncoder {
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); encoder.start()
             val writer = MediaMuxer(encoded.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4); muxer = writer
             val pixels = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888); bitmap = pixels
-            val flags = intArrayOf(mode.getInt("geometry"), if(mode.optBoolean("stereo_sbs"))1 else 0,
-                if(mode.optBoolean("top_bottom"))1 else 0, if(mode.optBoolean("stereo_half"))1 else 0,
-                if(mode.optBoolean("swap_eyes"))1 else 0, mode.getInt("fisheye_fov"))
+            // Without windows the layout is not looked at, and a flat film is as good as any.
+            val flags = if (composed) PipScreenshot.flags(mode) else intArrayOf(1, 0, 0, 0, 0, 180)
             val info = MediaCodec.BufferInfo(); var track = -1; var inputEnd = false; var outputEnd = false
             var count = 0; var lastProgress = System.nanoTime()
             while (!outputEnd) {
@@ -111,8 +116,15 @@ internal object PipClipEncoder {
             encoder.stop(); encoder.release(); codec = null
             check(!cancelled.asBoolean) { "Clip export cancelled" }
             progress(99)
-            check(PipClipNative.mux(encoded.path, source.path, output, mode.toString(), cancelled)) { "Capture save failed" }
-            return JSONObject().put("state", "saved").put("extension", "mkv").put("pip_composed", true)
+            val cut = if (composed) view?.cut else null
+            var whole = composed && view != null && cut == null
+            fun mux(kept: JSONObject, eye: IntArray?) = PipClipNative.mux(encoded.path, source.path, output, kept.toString(), eye, composed, cancelled)
+            if (!mux(if (whole) mode else view?.mode ?: mode, cut)) {
+                check(!cancelled.asBoolean) { "Clip export cancelled" }
+                check(cut != null && mux(mode, null)) { "Capture save failed" }
+                whole = true
+            }
+            return JSONObject().put("state", "saved").put("extension", "mkv").put("pip_composed", composed).put("both_eyes", whole)
                 .put("width", plan.width).put("height", plan.height).put("max_fps", 30).put("video_frames", count)
         } finally {
             runCatching { codec?.stop() }; runCatching { codec?.release() }

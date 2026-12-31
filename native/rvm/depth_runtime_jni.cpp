@@ -50,6 +50,8 @@ constexpr const char* kCpuModelAsset = "depth-mnn/depth_cpu.mnn"; // 320x192, fo
 // The project's own video model (VideoDepthProfiles.kt), with the same picture and map sizes as the two above.
 constexpr const char* kOwnModelAsset = "depth-mnn/thru3d_depth.mnn"; // 384x224, for GPU sessions
 constexpr const char* kOwnCpuModelAsset = "depth-mnn/thru3d_depth_cpu.mnn"; // 320x192, for CPU sessions
+// Its output says how deep a scene is, so a shallower one is not stretched to the whole parallax (DepthStabilizer::set_floor).
+constexpr float kOwnFloor = 0.8f;
 constexpr const char* kPhotoFastModelAsset = "depth-mnn/photo_fast.mnn";
 // 360 panoramas: DA360 Small, a whole 2:1 picture at 1036x518, 8-bit weights (prepare_pano_depth_mnn.py).
 // A download, not in the package (PanoramaModel.kt): one graph for OpenCL headsets and one for Vulkan ones
@@ -199,7 +201,7 @@ struct Depth final {
     bool vit = false; // DA2 photo graph; the fast photo graph is ZipDepth
     int mode = 0;
     int cpu = 0; // threads of a CPU session (cpu_threads); 0: the GPU
-    bool own = false; // Thru3D video model
+    bool own = false; // Thru3D video model, the present one or [next]
 
     Depth(const void* model, size_t bytes, const std::string& cache, bool for_photo = false, bool for_vit = false, int threads = 0)
         : photo(for_photo), vit(for_vit) {
@@ -338,6 +340,12 @@ struct Depth final {
             char detail[PROP_VALUE_MAX] = {};
             const bool disabled = __system_property_get("debug.vrpp.depth.detail_hold", detail) > 0 && detail[0] == '0';
             stabilizer->set_detail_hold(own && !disabled);
+            // A/B: adb shell setprop debug.vrpp.depth.floor 0 stretches every shot of the own model to the whole parallax, as before
+            // 2026-12-31, and with it goes the easing of what is far; debug.vrpp.depth.far 0 takes away the easing alone.
+            char least[PROP_VALUE_MAX] = {};
+            stabilizer->set_floor(!own ? 0.f : __system_property_get("debug.vrpp.depth.floor", least) > 0 ? std::strtof(least, nullptr) : kOwnFloor);
+            char far_ease[PROP_VALUE_MAX] = {};
+            stabilizer->set_far_ease(own && !(__system_property_get("debug.vrpp.depth.far", far_ease) > 0 && far_ease[0] == '0'));
             // A/B: adb shell setprop debug.vrpp.depth.grow 1 | 0 decides in place of the setting (set_depth_steady, test builds).
             char grow[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.depth.grow", grow) > 0) grow_forced = grow[0] == '1' ? 1 : 0;

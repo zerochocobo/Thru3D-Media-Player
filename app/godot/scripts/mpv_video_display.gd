@@ -134,6 +134,7 @@ const BlackBars := preload("res://scripts/video_black_bars.gd")
 var black_bars := BlackBars.new()
 var trim_blocked := false
 var _trim := Vector4.ZERO
+var _upright_base := Vector2(1.9, 1.07) # The unturned picture at 100 %; `_screen_base` follows its turn.
 var _trim_layout := Vector4i.ZERO
 var _trim_overlay: MeshInstance3D
 var video_aspect_preset := "original"
@@ -660,6 +661,8 @@ var _layer_seek_hold := false
 var _layer_surface_size := Vector2(VideoLayer.SURFACE_SIZE, VideoLayer.SURFACE_SIZE)
 ## A held seek stick shows each landed frame still; playback resumes with the release.
 var _scrub_hold := false
+var _stick_hold := false
+var _tune_hold := false
 var _hole_material: ShaderMaterial
 var _alignment_border: ShaderMaterial
 const ScreenEdge := preload("res://scripts/screen_edge_mask.gd")
@@ -2457,11 +2460,25 @@ func scrub_live() -> bool:
 	# disc.uri names every opened file; only a disc reports the title it plays.
 	return disc.playing < 0 and not disc.menu_session and not MediaUri.filename(local_uri).to_lower().ends_with(".iso")
 
+## Whether a loop's end held down with − or + shows every step on its way (bookmark_loop.gd).
+func tune_live() -> bool:
+	return scrub_live()
+
 func set_scrub_hold(held: bool) -> void:
+	_stick_hold = held
+	_sync_scrub_hold()
+
+## The same hold for a loop's end being moved by hand (bookmark_loop.gd): the picture stands on it.
+func set_tune_hold(held: bool, resume: bool = true) -> void:
+	_tune_hold = held
+	_sync_scrub_hold(resume)
+
+func _sync_scrub_hold(resume: bool = true) -> void:
+	var held := _stick_hold or _tune_hold
 	if held == _scrub_hold: return
 	_scrub_hold = held
 	# A request still in flight resumes playback itself when its frame arrives.
-	if not held and requested_play and platform and media.accepts(media.session_id) and not _waiting_first \
+	if not held and resume and requested_play and platform and media.accepts(media.session_id) and not _waiting_first \
 		and not mode_transition.active() and not control.pending and control.in_flight == 0:
 		_set_backend_playing(media.session_id, true)
 
@@ -2768,10 +2785,10 @@ func _bookmark_resolve() -> void:
 	_bookmark_media_id = bookmark_store.resolve(local_uri, str(_bookmark_metadata.get("basename", "")), _bookmark_metadata.get("size", -1))
 	_bookmark_cache_revision = -1
 
+## Each seek starts a session that has not reported yet; the film stays as seekable as it was. Without
+## that the panel's buttons go out after every press, and the next press falls through them.
 func bookmark_seekable() -> bool:
-	var details: Dictionary = media.playback.get("details", {})
-	return media.accepts(media.session_id) and control.duration_ms > 0 and details.get("seekable", "") == "yes" \
-		and details.get("partially_seekable", "no") != "yes" and media.state not in ["failed", "closed"]
+	return frame_step.seekable()
 
 func bookmark_scope() -> String:
 	return str(_bookmark_scope_sequence) + "|" + _bookmark_media_id
@@ -3848,6 +3865,19 @@ func set_video_aspect(key: String, value: Variant) -> bool:
 func _display_aspect(source_aspect: float) -> float:
 	return VideoAspect.display_ratio(source_aspect, video_aspect_preset, video_aspect_factor)
 
+func _screen_dimensions(aspect: float) -> Vector2:
+	_upright_base = super(aspect)
+	return screen_base_at(base_screen_rotation)
+
+## The picture's own size at 100 % once turned. A quarter turn takes the size of a film stored in
+## that shape, so a sideways recording and a true portrait film stand equally tall. In between the
+## size follows the angle smoothly; a wrist tilt never changes it.
+func screen_base_at(degrees: float) -> Vector2:
+	if is_zero_approx(degrees): return _upright_base
+	var side := sin(deg_to_rad(degrees))
+	var turned := super._screen_dimensions(_upright_base.y / _upright_base.x)
+	return _upright_base * lerpf(1.0, turned.y / _upright_base.x, side * side)
+
 ## A cast keeps its own display-only correction.
 func _aspect_lock_applies() -> bool:
 	return video_aspect_locked and cast_token == 0
@@ -4439,6 +4469,7 @@ func _present_pending() -> void:
 	media.effect_revision = int(claimed.effect_revision)
 	media.frame_counter += 1
 	var par := float(claimed.get("pixel_aspect", 1.0))
+	var known_spatial := _spatial_video
 	_spatial_video = _spatial_video or bool(claimed.get("spatial_video", false))
 	# Multi-layer HEVC on a two-view hardware decoder: the layer shows one view until the session is
 	# made again with the layer copy, which the backend now knows this file needs. Once per file.
@@ -4502,6 +4533,12 @@ func _present_pending() -> void:
 		_complete_layout()
 		_remember_mode(false)
 		Log.record("mpv_pair_bound", media.frame_identity())
+	elif _spatial_video and not known_spatial:
+		# The copy tells of the second view once it has drawn one, which can be after the first report: the film was
+		# laid out flat by then and would show both eyes beside each other to the end.
+		Log.record("spatial_video_late", {"frames": media.frame_counter, "stereo_sbs": stereo_sbs})
+		_complete_source_layout()
+		_remember_mode(false)
 	_record_history()
 	if OS.is_debug_build() and _debug_request > 0 and claimed.has("portrait_shot_id"):
 		var shot := int(claimed.portrait_shot_id)
@@ -5548,9 +5585,9 @@ func _sync_subtitle_surface() -> void:
 	_subtitle_material.set_shader_parameter("bitmap_subtitle_rect", rect)
 
 ## Bounds in the placement plane, before bending the horizontal axis.
-func _rotated_bounds(size: Vector2) -> Vector2:
-	if is_zero_approx(screen_rotation): return size
-	var rotation := deg_to_rad(screen_rotation)
+func _rotated_bounds(size: Vector2, degrees: float = screen_rotation) -> Vector2:
+	if is_zero_approx(degrees): return size
+	var rotation := deg_to_rad(degrees)
 	return Vector2(curve_span(size, rotation), curve_span(Vector2(size.y, size.x), rotation))
 
 func screen_measurement() -> Vector2:
@@ -5764,7 +5801,7 @@ func portrait_depth_status() -> String:
 	return I18n.t("Preparing the model") if portrait.enhancement.get("reason", "") == "preparing" else I18n.t("Basic depth")
 
 func screen_preset_scale(id: String) -> float:
-	return ScreenPresets.scale_for(id, _rotated_bounds(_screen_base) if cinema.active(self) else _screen_base)
+	return ScreenPresets.scale_for(id, _rotated_bounds(_screen_base, base_screen_rotation))
 
 func screen_content_height() -> float:
 	# Trimming masks pixels without moving the original frame.
@@ -6415,19 +6452,25 @@ func toggle_pip_slot(slot: int, head: Transform3D) -> void:
 ## Fisheye settings the remapped picture layer can show exactly (the layer applies eyes, alignment,
 ## grading and filters); anything else stays in the eye buffers.
 func _fisheye_layer_config() -> bool:
+	return _fisheye_layer_fits() and (_fisheye_quality() or video_layer.grades(color_grade))
+
+## The same, whatever the colour settings.
+func _fisheye_layer_fits() -> bool:
 	return (geometry == Geometry.Geometry.FISHEYE or _packed_equirect()) and not _fisheye_failed and layer_enabled and video_layer != null \
 		and video_layer.available() and video_layer.supports_surface(self, Geometry.Geometry.HALF_EQUIRECT) \
-		and not alpha_requested and not depth_requested and not chroma.wanted() and _fisheye_packed_layer() and (_fisheye_quality() or video_layer.grades(color_grade)) \
+		and not alpha_requested and not depth_requested and not chroma.wanted() and _fisheye_packed_layer() \
 		and int(media.format.get("source_rotation_degrees", 0)) == 0 and PlatformMethods.supports(platform, "remap_layer_fisheye")
 
 ## Native passthrough on the remapped fisheye layer: the remap cuts the picture out by the source's own
 ## mask into a picture with alpha, so the 8K frame is not drawn into both eye buffers every refresh (Quest 3,
 ## 8K60 fisheye: 62 of 72 fps there, GPU 94%). Over a 3D scene the cut-out stays in the eye buffers to sit
-## in the scene; picture quality mode's draws keep no alpha.
+## in the scene. Picture quality mode never moves it there: see _fisheye_quality.
 func _fisheye_packed_layer() -> bool:
-	if not packed_file: return true
-	if not packed_mask_on(): return true # the mask unused: a plain fisheye picture
-	return not alpha_over_scenery and not _fisheye_quality()
+	return not packed_mask_on() or not alpha_over_scenery # the mask unused: a plain fisheye picture
+
+## The film's own mask is cut out on the picture layer, or can be.
+func _own_mask_on_layer() -> bool:
+	return packed_mask_on() and _fisheye_layer_fits()
 
 ## A VR180 film with its own mask in the frame takes the same draw, without a lens to unroll: from the
 ## decoder's surface the compositor could neither cut it out nor leave the mask's blocks away.
@@ -6479,8 +6522,10 @@ func _fisheye_picture_wanted() -> bool:
 
 ## Picture quality mode on the remapped fisheye picture: the remap sharpens around where the head looks
 ## and grades in its one draw; denoising or super resolution add enhance_layer_texture's passes after it.
+## Those draws keep no alpha, so a film's own mask goes without the mode, saved as on or not: the mode kept
+## such a film in the slower eye buffers and did nothing for it there.
 func _fisheye_quality() -> bool:
-	return _frame_quality() and PlatformMethods.supports(platform, "enhance_layer_fisheye")
+	return not packed_mask_on() and _frame_quality() and PlatformMethods.supports(platform, "enhance_layer_fisheye")
 var _fisheye_quality_drawn := false
 var _fisheye_look := []
 const FISHEYE_WINDOW_DEGREES := 40.0 # the layer copy's starting window; this draw has no cost governor
@@ -6793,7 +6838,7 @@ func layer_block_reason() -> String:
 	if alpha_requested and not _layer_alpha_allowed: return "alpha"
 	if alpha_requested and not video_layer.alpha_blend: return "blend" # runtime without XR_FB_composition_layer_alpha_blend
 	if depth_requested: return "3d"
-	if packed_file: return "packed_quality" if packed_mask_on() and _fisheye_quality() else "packed"
+	if packed_file: return "packed"
 	if not local_uri.is_empty() and local_uri == _layer_blocked_uri:
 		return "hdr" if local_uri == _hdr_blocked_uri else "decoder"
 	if not _quality_wanted() and not video_layer.grades(color_grade): return "color"
@@ -7312,6 +7357,7 @@ func picture_quality_blocker() -> String:
 	if chroma.wanted(): return "chroma"
 	if oversized_source(): return "size"
 	if insta360_recording(): return "source"
+	if packed_mask_on(): return "packed"
 	if alpha_requested and _layer_alpha() and alpha_copy_packed: return "alpha_memory"
 	if alpha_requested and not _eye_quality_possible():
 		# A plugin without the eye buffers' draw carries the mode under Alpha only on the layer: say what keeps it off there.
@@ -7508,9 +7554,10 @@ var _picture_upscaled := false # super resolution enlarged that picture
 var _frame_picture_look := []
 
 ## Gamma and saturation wait for the mode wherever it could run on a layer; elsewhere the shader applies them as before.
+## A film's own mask on the picture layer goes without them too: they would take it to the eye buffers.
 ## Monochrome film follows the mode on and off.
 func _sync_picture_lock() -> void:
-	var locked := picture_quality_available() and not picture_quality and not _without_layers()
+	var locked := (picture_quality_available() and not picture_quality and not _without_layers()) or _own_mask_on_layer()
 	var mono := _mono_values()
 	if locked == color_grade.curves_locked and mono == color_grade.mono: return
 	color_grade.curves_locked = locked

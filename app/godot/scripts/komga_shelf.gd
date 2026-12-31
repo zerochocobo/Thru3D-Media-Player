@@ -152,7 +152,7 @@ func info(item: Dictionary) -> Dictionary:
 
 func tile(card: MeshInstance3D, target: int, item: Dictionary, size: Vector2) -> void:
 	stars.star_button(stars.STAR_ROW+target-menu.ROW_BASE,item,Vector2(card.position.x,card.position.y)+size*0.5-Vector2(0.047,0.045),menu._list)
-	var lines: Array = browser.wrapped_lines(str(item.title),size.x - 0.028,17)
+	var lines: Array = browser.wrapped_lines(str(item.title),size.x - 0.028,17,2)
 	if lines.size() > 2: lines[1] = menu._fit_title(str(lines[1]) + "…","",size.x - 0.028,17)
 	var bottom := -size.y / 2
 	var title: Label3D = menu._label("\n".join(lines.slice(0,2)),Vector3(0,bottom + 0.060,0.007),17,card)
@@ -212,14 +212,14 @@ func draw_info() -> void:
 	if not str(item.get("series_id","")).is_empty():
 		menu._button(browser.ACTION+89,I18n.t("Open series"),Vector2(0.64,0.62 if browser.focused() else 0.46),Vector2(0.26,0.07),not browser.busy)
 	browser.gallery._picture(item, Vector2(-0.26,0.0), Vector2(0.40,0.60))
-	var lines: Array = browser.wrapped_lines(str(item.title),0.78,24)
+	var lines: Array = browser.wrapped_lines(str(item.title),0.78,24,3)
 	var title: Label3D = menu._label("\n".join(lines.slice(0,3)), Vector3(0.01,0.30,0.007),24)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var data := info(item)
 	var meta: Label3D = menu._label(menu._fit_title(data.subtitle,"",0.78,17),Vector3(0.01,0.18,0.007),17)
 	meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	meta.modulate = menu.MUTED
-	var summary: Array = browser.wrapped_lines(str(item.get("summary","")).strip_edges(),0.78,17)
+	var summary: Array = browser.wrapped_lines(str(item.get("summary","")).strip_edges(),0.78,17,7)
 	var prose: Label3D = menu._label("\n".join(summary.slice(0,7)),Vector3(0.01,0.12,0.007),17)
 	prose.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	prose.vertical_alignment = VERTICAL_ALIGNMENT_TOP

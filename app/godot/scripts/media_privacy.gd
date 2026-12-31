@@ -26,6 +26,11 @@ static func is_local(uri: String) -> bool:
 	if preload("res://scripts/media_uri.gd").filename(uri).to_lower().ends_with(".strm"): return false
 	return uri.begins_with("file://") or uri.begins_with("usb://") or uri.begins_with("content://media/") or uri.begins_with("content://com.android.externalstorage.documents/")
 
+## A film that must not be named outside the player: from 115's hidden folder, or kept in locked favourites.
+static func discreet(uri: String, metadata: Dictionary = {}) -> bool:
+	return uri.begins_with("cloud://hidden115-") or (vault != null and vault.get("protected") == true \
+		and (metadata.get("from_favorites", false) or vault.has_record(uri)))
+
 static func record_allowed(uri: String) -> bool:
 	if uri.begins_with("cloud://hidden115-") or preload("res://scripts/pdf_pages.gd").container_page(uri): return false
 	return mode == ALL or (mode == LOCAL and is_local(uri))

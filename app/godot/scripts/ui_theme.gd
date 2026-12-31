@@ -286,6 +286,23 @@ static func ink_on(ink: Color, fill: Color, ratio: float) -> Color:
 	if _contrast(end, fill) <= _contrast(ink, fill): return ink
 	return Color(Custom.fit(Color(ink, 1.0), [fill], Color(end, 1.0), ratio), ink.a)
 
+## A hover under the eyes. They light every control they pass, so it stands off the control's own
+## surface ([rest], over the panel) by this at most: seen, without a flash at every glance. Fills
+## already that quiet stay as they are. A [frame] (a ring around a swatch, a border) is too thin for
+## that and goes half the way instead.
+const EYE_HOVER_CONTRAST := 1.5
+const EYE_FRAME := 0.5
+static func eye_hover(rest: Color, fill: Color, frame := false) -> Color:
+	var under := color("panel").lerp(Color(rest, 1.0), rest.a)
+	if frame: return Color(under.lerp(fill, EYE_FRAME), fill.a)
+	if _contrast(under, fill) <= EYE_HOVER_CONTRAST: return fill
+	var near := 0.0; var far := 1.0
+	for step in 10:
+		var middle := (near + far) * 0.5
+		if _contrast(under, under.lerp(fill, middle)) <= EYE_HOVER_CONTRAST: near = middle
+		else: far = middle
+	return Color(under.lerp(fill, near), fill.a)
+
 static func _contrast(first: Color, second: Color) -> float:
 	var a := first.srgb_to_linear(); var b := second.srgb_to_linear()
 	var left := a.r * 0.2126 + a.g * 0.7152 + a.b * 0.0722

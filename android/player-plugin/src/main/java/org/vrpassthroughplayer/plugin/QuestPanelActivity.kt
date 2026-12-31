@@ -9,13 +9,11 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PointF
 import android.graphics.Rect
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -26,7 +24,10 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.util.LruCache
 import android.util.Size
@@ -45,11 +46,8 @@ import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.GridView
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ListView
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -58,10 +56,10 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
-/** Thru3D as a Quest system window: a plain Android screen with the video list and a small player.
+/** Thru3D as a Quest system window: a plain Android screen with the video list, a small player and the book brought along.
  *  No engine and no scene run here. */
 class QuestPanelActivity : Activity() {
     private val loader = Executors.newFixedThreadPool(3) { Thread(it, "WindowLoader").apply { priority = Thread.MIN_PRIORITY } }
@@ -69,11 +67,12 @@ class QuestPanelActivity : Activity() {
     private val network = Executors.newCachedThreadPool { Thread(it, "WindowNetwork") } // a slow server holds up nothing else
     private val remote by lazy { WindowRemote(applicationContext) }
     private var videos = listOf<WindowVideo>()
+    private var books = listOf<WindowBookFile>()
     private var folders = listOf<WindowFolder>()
     private var shown = listOf<Entry>()
-    /** A film, or a folder of a network source ([place], see WindowListing). */
-    private class Entry(val title: String, val video: WindowVideo?, val place: JSONObject? = null, val cover: JSONObject? = null) {
-        val key: Any get() = video?.takeIf { !it.remote }?.uri ?: cover?.toString() ?: title
+    /** A film, a book, or a folder of a network source ([place], see WindowListing). */
+    private class Entry(val title: String, val video: WindowVideo?, val place: JSONObject? = null, val cover: JSONObject? = null, val book: WindowBookFile? = null) {
+        val key: Any get() = video?.takeIf { !it.remote }?.uri ?: book?.uri ?: cover?.toString() ?: title
     }
     private class Level(val title: String, val place: JSONObject) {
         var entries = listOf<Entry>()
@@ -83,19 +82,32 @@ class QuestPanelActivity : Activity() {
         var top = 0
     }
     private val trail = ArrayList<Level>() // the folders open in a network source; empty for the headset's own videos
-    private var folder: String? = null // null: every video
+    private var folder: String? = null // null: everything; else a path, FILMS or BOOKS
     private var asked = false
     private var leaving = false
 
+    private lateinit var style: WindowStyle
     private lateinit var library: View
+    private lateinit var rail: WindowRail
     private lateinit var title: TextView
     private lateinit var up: View
     private lateinit var busy: View
-    private lateinit var folderList: ListView
+    private lateinit var folderField: TextView
+    private lateinit var bookField: TextView
+    private lateinit var folderRows: LinearLayout
+    private lateinit var folderPanel: View
+    private lateinit var libraryPopups: WindowPopups
     private lateinit var grid: GridView
     private lateinit var notice: View
+    private lateinit var noticeIcon: ImageView
     private lateinit var noticeText: TextView
     private lateinit var noticeAction: TextView
+
+    private lateinit var reader: WindowReader
+    private lateinit var tips: WindowTips
+    private var arrivingBook: WindowBook? = null
+    private var lastBook: WindowBook? = null // the one closed here, to go on with it
+    private val read = LinkedHashMap<String, WindowBook>() // the books closed here, by their address
 
     private lateinit var root: FrameLayout
     private lateinit var stage: View
@@ -105,17 +117,23 @@ class QuestPanelActivity : Activity() {
     private lateinit var frame: PictureFrame
     private lateinit var picture: View
     private lateinit var failure: TextView
-    private lateinit var playButton: ImageButton
+    private lateinit var titleSheet: View
+    private lateinit var switchSheet: View
+    private lateinit var popups: WindowPopups
+    private lateinit var playButton: WindowStyle.Key
     private lateinit var seek: SeekBar
     private lateinit var elapsed: TextView
     private lateinit var total: TextView
-    private lateinit var layouts: LinearLayout
+    private lateinit var modeButton: WindowStyle.Key
+    private lateinit var modePanel: LinearLayout // as WindowLayout
+    private lateinit var depthButton: WindowStyle.Named
     private lateinit var captions: WindowCaptionView
-    private lateinit var subtitleButton: ImageButton
+    private lateinit var subtitleButton: WindowStyle.Key
     private lateinit var subtitleRows: LinearLayout
     private lateinit var subtitleList: View
     private lateinit var opening: View
     private lateinit var strengthButton: TextView
+    private lateinit var strengthValue: TextView
     private lateinit var strengthPanel: View
     private lateinit var strengthBar: SeekBar
 
@@ -125,6 +143,7 @@ class QuestPanelActivity : Activity() {
     private var layout = WindowLayout.FLAT
     private var layoutChosen = false
     private var converting = false // 2D to 3D
+    private var unconverted = WindowLayout.FLAT // what the film returns to without it
     private var convertChosen = false // here, by the user: the immersive app then does the same
     private var depth: WindowDepth? = null
     private var pictureSurface: Surface? = null
@@ -172,43 +191,62 @@ class QuestPanelActivity : Activity() {
             .build()
     }
     private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = setPlaying(false)
+        override fun onReceive(context: Context, intent: Intent) { setPlaying(false); reader.quiet() }
     }
     /** The immersive app was opened without this window's button. One of them shows the film, not both. */
     private val taken = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (leaving) return // its button left the film already
             val film = if (video != null) showing()?.copy(playing = false) else last
+            val left = WindowLeft(film?.let(::withPassed), book()?.copy(reading = false)?.back(), readBefore())
             leaving = true
             closeVideo()
-            finishAndRemoveTask()
-            setResult(RESULT_OK, film?.let(::withPassed)?.json(), null)
+            finish() // see openImmersive
+            setResult(RESULT_OK, if (left.empty) null else left.json(), null)
         }
     }
 
     private fun t(english: String, simplified: String) = UiLanguage.tr(this, english, simplified)
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = style.dp(value)
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.statusBarColor = PANEL
-        window.navigationBarColor = PANEL
-        library = buildLibrary()
-        stage = buildPlayer().apply { visibility = View.GONE }
+        if (state == null) receive(intent)
         root = FrameLayout(this).apply {
-            setBackgroundColor(PANEL)
-            addView(library)
-            if (WindowSpace.ready) stage.background = null else addView(stage) // else it comes with the picture, over it
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> post { report() } }
         }
+        build()
         setContentView(root)
         // From Android 16 (Space Pro) the system no longer calls onBackPressed: Back would close the window at once.
         if (Build.VERSION.SDK_INT >= 36) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { @Suppress("DEPRECATION") onBackPressed() }
         listen(screenOff, Intent.ACTION_SCREEN_OFF)
         listen(taken, CLOSE)
         Log.i(TAG, "window ready task=$taskId stereo=${WindowStereo.supported}")
-        if (state == null) receive(intent)
     }
+
+    /** All pages, in the colours the immersive app has now. */
+    private fun build() {
+        if (::reader.isInitialized) reader.release()
+        style = WindowStyle(this, colors())
+        window.statusBarColor = style.colors.panel
+        window.navigationBarColor = style.colors.panel
+        library = buildLibrary()
+        stage = buildPlayer().apply { visibility = View.GONE }
+        reader = WindowReader(this, style, remote, object : WindowReader.Host {
+            override fun closeBook() = this@QuestPanelActivity.closeBook()
+            override fun openImmersive() = this@QuestPanelActivity.openImmersive()
+            override fun bookChanged() = report()
+        }).apply { switch.tag = SWITCH }
+        if (::tips.isInitialized) tips.hide()
+        tips = WindowTips(root, style) { report() }
+        root.removeAllViews()
+        root.background = style.sheet(0)
+        root.addView(library)
+        root.addView(reader)
+        if (WindowSpace.ready) stage.background = null else root.addView(stage) // else it comes with the picture, over it
+    }
+    private fun colors() = WindowColors.parse(prefs.getString(RULE, null)) ?: WindowColors.PEARL
+
 
     private fun listen(receiver: BroadcastReceiver, action: String) {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, IntentFilter(action), RECEIVER_NOT_EXPORTED)
@@ -220,6 +258,13 @@ class QuestPanelActivity : Activity() {
         setIntent(intent)
         val held = held
         receive(intent)
+        // The film or book on screen keeps its colours, unless another one takes its place now.
+        if (colors() != style.colors && (video == null && !reader.isOpen || arriving != null || arrivingBook != null)) {
+            closeVideo()
+            closeBook()
+            build()
+            showLibrary(keepPlace = true)
+        }
         if (visible) { if (held) begin() else openArriving() }
     }
 
@@ -229,11 +274,14 @@ class QuestPanelActivity : Activity() {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         held = intent.getBooleanExtra(HOLD, false)
         val sent = intent.getStringExtra(FILM)
-        if (WindowSubtitleRule.parse(sent) != null) prefs.edit().putString(RULE, sent).apply()
+        // The settings stay here; which book was read does not.
+        if (sent != null && WindowSubtitleRule.parse(sent) != null) prefs.edit().putString(RULE, JSONObject(sent).apply { remove("book") }.toString()).apply()
         arriving = WindowFilm.parse(sent)
+        arrivingBook = WindowBook.parse(sent)
     }
 
     private fun openArriving() {
+        arrivingBook?.let { arrivingBook = null; openBook(it) }
         val film = arriving ?: return
         arriving = null
         remember = film.remember
@@ -268,20 +316,22 @@ class QuestPanelActivity : Activity() {
     override fun onStop() {
         visible = false
         setPlaying(false)
+        reader.quiet()
         note()
         super.onStop()
     }
 
-    /** This window can be closed without its button: the immersive app then only learns where the film stopped. */
+    /** This window can be closed without its button: the immersive app then only learns where the film and the book stopped. */
     private fun note() {
-        if (leaving || !remember) return
-        leave((if (video != null) showing() else last)?.copy(playing = false, open = false))
+        if (leaving) return
+        leave((if (video != null) showing() else last)?.copy(playing = false, open = false)?.takeIf { remember }, book()?.copy(open = false)?.takeIf { it.remember })
     }
 
     override fun onDestroy() {
         unregisterReceiver(screenOff)
         unregisterReceiver(taken)
         closeVideo()
+        reader.release()
         loader.shutdownNow()
         reports.execute { remote.close() }
         reports.shutdown()
@@ -292,10 +342,10 @@ class QuestPanelActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (popupOpen()) closePopups() else if (video != null) closeVideo() else if (trail.size > 1) goUp() else if (trail.isNotEmpty() || folder != null) select(null) else super.onBackPressed()
+        if (popups.current != null) popups.close() else if (libraryPopups.current != null) libraryPopups.close() else if (video != null) closeVideo() else if (reader.isOpen) { if (!reader.back()) closeBook() } else if (trail.size > 1) goUp() else if (trail.isNotEmpty() || folder != null) select(null) else super.onBackPressed()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent) = filmKey(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent) = filmKey(event) || reader.isOpen && reader.key(event) || super.dispatchKeyEvent(event)
 
     private fun filmKey(event: KeyEvent): Boolean {
         if (video == null) return false
@@ -316,20 +366,25 @@ class QuestPanelActivity : Activity() {
     private fun openImmersive() {
         if (leaving) return
         leaving = true
-        leave(if (video != null) showing() else last)
+        leave(if (video != null) showing() else last, book())
+        reader.quiet()
         try {
             if (!PicoWindow.back(this)) startActivity(Intent(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .setClassName(packageName, "com.godot.game.GodotAppLauncher").addCategory("com.oculus.intent.category.VR"))
             closeVideo()
-            finishAndRemoveTask()
+            // The headset removes this window's task by itself, and with it every service of the app that is declared
+            // stopWithTask: none that the immersive app starts may be. The manifest keeps the window out of the recent apps.
+            finish()
         } catch (error: RuntimeException) {
             leaving = false
             Log.e(TAG, "Could not open the immersive app", error)
         }
     }
 
-    private fun leave(film: WindowFilm?) {
-        runCatching { film?.let(::withPassed)?.leave(filesDir, SystemClock.elapsedRealtime()) }.onFailure { Log.w(TAG, "film not handed over", it) }
+    private fun leave(film: WindowFilm?, book: WindowBook?) {
+        val left = WindowLeft(film?.let(::withPassed), book?.back(), readBefore())
+        if (left.empty) return
+        runCatching { left.leave(filesDir, SystemClock.elapsedRealtime()) }.onFailure { Log.w(TAG, "film or book not handed over", it) }
     }
 
     private fun withPassed(film: WindowFilm) = film.copy(passed = passed.values.filter { it.uri != film.uri })
@@ -347,34 +402,69 @@ class QuestPanelActivity : Activity() {
             depth = if (convertChosen) converting else null, strength = strengthChosen)
     }
 
+    // ---- Book ----------------------------------------------------------------------------------
+
+    private fun openBook(book: WindowBook) {
+        closeVideo()
+        lastBook = null
+        reader.open(book)
+        library.visibility = View.INVISIBLE
+        report()
+    }
+    private fun openListed(file: WindowBookFile) {
+        val at = read[file.uri]?.at ?: WindowBook.place(filesDir, file.uri)
+        openBook(WindowBook.listed(prefs.getString(RULE, null), file.uri, file.name, at) ?: return)
+    }
+    private fun closeBook() {
+        val closed = book()?.copy(open = false, reading = false) ?: return
+        lastBook = closed
+        if (!reader.isOpen) return
+        read.remove(closed.uri)
+        read[closed.uri] = closed
+        keepType(closed)
+        reader.close()
+        library.visibility = View.VISIBLE
+        showLibrary(keepPlace = true)
+        if (!asked && !readable()) library.post { if (visible && !isFinishing) refresh() }
+    }
+    private fun book() = reader.book() ?: lastBook
+    /** Where the others stopped, the last one last; only those the history may know. */
+    private fun readBefore() = JSONArray(read.values.filter { it.remember && it.uri != book()?.uri }.map { JSONObject().put("uri", it.uri).put("name", it.name).put("at", it.at) })
+    /** The size and the speed chosen here are those of the books opened later, too; the immersive app takes them over as well. */
+    private fun keepType(book: WindowBook) = changeRule { rule ->
+        rule.optJSONObject("books")?.put("size", book.size)?.optJSONObject("speech")?.let { speech -> book.speech?.let { speech.put("speed", it.speed) } }
+    }
+
     // ---- Library -------------------------------------------------------------------------------
 
     private fun buildLibrary(): View {
-        title = text(20f, TEXT, bold = true)
-        val header = row().apply {
-            setPadding(dp(20), dp(12), dp(12), dp(8))
-            up = iconButton(R.drawable.window_back, t("Back", "返回")) { goUp() }.apply { visibility = View.GONE }
-            addView(up)
-            addView(title, LinearLayout.LayoutParams(0, dp(44), 1f))
-            addView(iconButton(R.drawable.window_expand, t("Immersive mode", "沉浸模式")) { openImmersive() }.also { it.tag = SWITCH })
+        rail = WindowRail(this, style, Source.entries.map { WindowRail.Source(t(it.short, it.shortSimplified), t(it.english, it.simplified), it.icon, it.solid) }) { index ->
+            Source.entries[index].let { if (it == Source.LOCAL) select(null) else openSource(it) }
         }
-        folderList = ListView(this).apply {
-            divider = null
-            selector = StateListDrawable()
-            isVerticalScrollBarEnabled = false
-            setPadding(dp(12), 0, dp(4), dp(12))
-            clipToPadding = false
-            adapter = folderAdapter
+        val switch = style.capsule(R.drawable.window_immersive, t("Immersive mode", "沉浸模式"), style.face(style.colors.tile, style.colors.hover, 24)) { openImmersive() }.apply { tag = SWITCH }
+        up = style.key(R.drawable.window_back, t("Back", "返回"), 48) { goUp() }.apply { visibility = View.GONE; (layoutParams as LinearLayout.LayoutParams).apply { marginStart = dp(-12); marginEnd = dp(4) } }
+        title = style.text(20f, bold = true).apply { isSingleLine = true; ellipsize = TextUtils.TruncateAt.START }
+        folderField = style.capsule(R.drawable.window_folder, t("All", "全部")) { listFolders() }.apply { style.icon(this, R.drawable.window_folder, end = R.drawable.window_chevron); style.tip(this, null); maxWidth = dp(280) }
+        bookField = style.capsule(R.drawable.window_book, t("Continue reading", "继续阅读")) { lastBook?.let { openBook(it.copy(open = true)) } }.apply { visibility = View.GONE }
+        val heading = style.row().apply {
+            setPadding(dp(MARGIN), 0, dp(MARGIN), 0)
+            addView(up)
+            addView(title, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(16) })
+            addView(bookField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginEnd = dp(10) })
+            addView(folderField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)))
         }
         grid = GridView(this).apply {
-            columnWidth = dp(224)
+            columnWidth = dp(208)
             numColumns = GridView.AUTO_FIT
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            horizontalSpacing = dp(12)
-            verticalSpacing = dp(12)
+            horizontalSpacing = dp(16)
+            verticalSpacing = dp(16)
             selector = StateListDrawable()
-            setPadding(dp(8), 0, dp(20), dp(16))
+            setPadding(dp(MARGIN), dp(8), dp(MARGIN), dp(MARGIN))
             clipToPadding = false
+            scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+            scrollBarSize = dp(5)
+            if (Build.VERSION.SDK_INT >= 29) { verticalScrollbarThumbDrawable = style.shape(style.colors.track, 3); verticalScrollbarTrackDrawable = null }
             adapter = videoAdapter
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScrollStateChanged(view: AbsListView, state: Int) {}
@@ -384,47 +474,79 @@ class QuestPanelActivity : Activity() {
                 }
             })
         }
-        noticeText = text(18f, MUTED).apply { gravity = Gravity.CENTER }
-        noticeAction = text(18f, PRIMARY_INK, bold = true).apply {
-            text = t("Retry", "重试")
-            gravity = Gravity.CENTER
-            background = surface(ACCENT, ACCENT, 10)
-            setPadding(dp(28), dp(10), dp(28), dp(10))
-            setOnClickListener { trail.lastOrNull()?.let(::load) ?: askAccess() }
+        noticeIcon = ImageView(this).apply {
+            background = style.shape(style.colors.tile, 48)
+            imageTintList = ColorStateList.valueOf(style.colors.muted)
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         }
+        noticeText = style.text(18f).apply { gravity = Gravity.CENTER; maxLines = 3 }
+        noticeAction = style.primary(t("Retry", "重试")) { trail.lastOrNull()?.let(::load) ?: if (folder == BOOKS) askAllFiles() else askAccess() }
         notice = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             visibility = View.GONE
-            addView(noticeText)
-            addView(noticeAction, wrap().apply { topMargin = dp(16) })
+            setPadding(dp(MARGIN), 0, dp(MARGIN), dp(40))
+            addView(noticeIcon, LinearLayout.LayoutParams(dp(88), dp(88)))
+            addView(noticeText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+            addView(noticeAction, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { topMargin = dp(20) })
         }
-        busy = spinner()
+        busy = style.spinner()
         val content = FrameLayout(this).apply { addView(grid); addView(notice); addView(busy) }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(header)
-            addView(row().apply {
-                addView(folderList, LinearLayout.LayoutParams(dp(220), ViewGroup.LayoutParams.MATCH_PARENT))
-                addView(content, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        folderRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val page = Page(this) { width, _ ->
+            rail.narrow(width < dp(700))
+            style.narrow(switch, t("Immersive mode", "沉浸模式"), width < dp(880))
+        }
+        libraryPopups = WindowPopups(this, style, above = false, closes = true) { style.opened(folderField, libraryPopups.current != null); report() }
+        folderPanel = libraryPopups.add(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(folderRows) })
+        folderPanel.layoutParams.width = dp(320)
+        libraryPopups.room = { Rect(dp(MARGIN), style.below(folderField, libraryPopups) + dp(8), libraryPopups.width - dp(MARGIN), libraryPopups.height - dp(WindowStyle.EDGE)) }
+        return page.apply {
+            addView(LinearLayout(this@QuestPanelActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(WindowRail.TOP + WindowRail.TALL), 0, 0)
+                addView(heading, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+                addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            })
+            addView(switch, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(WindowRail.TOP + (WindowRail.REST - 48) / 2), dp(MARGIN), 0) })
+            addView(rail, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(WindowRail.TOP) })
+            addView(libraryPopups)
         }
     }
 
+    /** Fits its parts to the window's size before they are measured. */
+    private class Page(context: Context, private val fit: (Int, Int) -> Unit) : FrameLayout(context) {
+        override fun onMeasure(width: Int, height: Int) {
+            fit(MeasureSpec.getSize(width), MeasureSpec.getSize(height))
+            super.onMeasure(width, height)
+        }
+    }
+
+    private fun listFolders() {
+        folderRows.removeAllViews()
+        fun add(name: String, count: String, path: String?) = folderRows.addView(style.choice(name, path == folder, count) { libraryPopups.close(); select(path) }.apply { if (path?.startsWith('/') == true) style.tip(this, path) })
+        add(t("All", "全部"), "${local(null).size}", null)
+        if (bookish()) for (kind in listOf(FILMS, BOOKS)) add(kindName(kind), if (kind == BOOKS && !allFiles()) "" else "${local(kind).size}", kind)
+        for (item in folders) add(item.name, "${item.count}", item.path)
+        libraryPopups.toggle(folderPanel, folderField)
+        style.reveal(folderPanel, folderRows)
+    }
+
     private val permission get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE
-    private fun readable() = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
+    private fun readable() = manager || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ||
         (Build.VERSION.SDK_INT >= 34 && checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)
 
     private fun refresh() {
         if (!readable()) {
-            showVideos(emptyList())
-            // A film brought here needs no access, and neither do the network sources: ask once the local list is in front.
-            if (!asked && player == null && trail.isEmpty()) askAccess()
+            showFiles(emptyList(), emptyList())
+            // A film or book brought here needs no access, and neither do the network sources: ask once the local list is in front.
+            if (!asked && player == null && !reader.isOpen && trail.isEmpty()) askAccess()
             return
         }
         loader.execute {
             val found = runCatching { WindowVideos.load(this) }.onFailure { Log.w(TAG, "video list failed", it) }.getOrNull() ?: return@execute
-            runOnUiThread { if (!isDestroyed) showVideos(found) }
+            val texts = if (!allFiles()) emptyList() else runCatching { WindowVideos.books(this) }.onFailure { Log.w(TAG, "book list failed", it) }.getOrDefault(emptyList())
+            runOnUiThread { if (!isDestroyed) showFiles(found, texts) }
         }
     }
 
@@ -443,14 +565,25 @@ class QuestPanelActivity : Activity() {
         refresh()
     }
 
-    private fun showVideos(found: List<WindowVideo>) {
-        videos = found
-        folders = WindowVideos.folders(found)
-        if (folder != null && folders.none { it.path == folder }) folder = null
+    private fun showFiles(films: List<WindowVideo>, texts: List<WindowBookFile>) {
+        videos = films
+        books = texts
+        folders = WindowVideos.folders(films.map { it.folder } + texts.map { it.folder })
+        if (folder?.startsWith('/') == true && folders.none { it.path == folder }) folder = null
         if (trail.isEmpty()) showLibrary(keepPlace = true)
     }
 
-    /** The headset's own videos, all or those of one folder. */
+    /** The headset's own files, newest first: everything, one kind, or those of one folder. */
+    private fun local(from: String?): List<Entry> {
+        val films = if (from == BOOKS) emptyList() else videos.filter { from == null || from == FILMS || it.folder == from }.map { it.modified to Entry(it.name, it) }
+        val texts = if (from == FILMS) emptyList() else books.filter { if (from == null || from == BOOKS) !it.aside else it.folder == from }.map { it.modified to Entry(it.title, null, book = it) }
+        return (films + texts).sortedByDescending { it.first }.map { it.second }
+    }
+    /** Books have their own line in the list of folders: when there are some, or the system hides them from this app. */
+    private fun bookish() = books.isNotEmpty() || !allFiles()
+    private fun kindName(kind: String) = if (kind == BOOKS) t("Books", "书籍") else t("Videos", "视频")
+
+    /** The headset's own files, see [local]. */
     private fun select(path: String?) {
         trail.clear()
         folder = path
@@ -496,6 +629,7 @@ class QuestPanelActivity : Activity() {
     }
     private fun entry(row: JSONObject): Entry {
         val name = row.getString("title")
+        if (row.optBoolean("book")) return WindowBookFile(row.getString("uri"), row.getString("name")).let { Entry(it.title, null, book = it) }
         val video = if (row.has("place")) null else WindowVideo(Uri.parse(row.getString("uri")), "", row.getString("name"), "", row.optLong("duration"), name, row.optLong("position_ms"))
         return Entry(name, video, row.optJSONObject("place"), row.optJSONObject("cover"))
     }
@@ -503,59 +637,54 @@ class QuestPanelActivity : Activity() {
     /** What [trail] and [folder] stand at. */
     private fun showLibrary(keepPlace: Boolean = false) {
         val level = trail.lastOrNull()
-        shown = level?.entries ?: videos.filter { folder == null || it.folder == folder }.map { Entry(it.name, it) }
-        title.text = level?.title ?: folders.firstOrNull { it.path == folder }?.name ?: t("Local files", "本地文件")
+        shown = level?.entries ?: local(folder)
+        val source = source()
+        rail.current = source.ordinal
+        title.text = path()
         up.visibility = if (trail.size > 1) View.VISIBLE else View.GONE
-        folderAdapter.notifyDataSetChanged()
+        folderField.visibility = if (level == null && (folders.size > 1 || folder != null || bookish())) View.VISIBLE else View.GONE
+        bookField.visibility = if (lastBook != null) View.VISIBLE else View.GONE
+        style.tip(bookField, lastBook?.name)
+        folderField.text = folders.firstOrNull { it.path == folder }?.name ?: folder?.let(::kindName) ?: t("All", "全部")
+        if (!keepPlace) libraryPopups.close()
         videoAdapter.notifyDataSetChanged()
         if (!keepPlace) grid.setSelection(level?.top ?: 0)
         busy.visibility = if (level != null && level.loading && shown.isEmpty()) View.VISIBLE else View.GONE
-        val access = level != null || readable()
+        val locked = level == null && folder == BOOKS && !allFiles()
+        val access = level != null || readable() && !locked
+        val broken = !level?.error.isNullOrEmpty()
         notice.visibility = if (shown.isEmpty() && level?.loading != true) View.VISIBLE else View.GONE
         noticeText.text = when {
+            locked -> t("All files access needed", "需要“全部文件”访问权限")
             !access -> t("Video access needed", "需要视频访问权限")
             level?.error == "login" -> t("Sign in again in immersive mode", "请在沉浸模式中重新登录")
-            !level?.error.isNullOrEmpty() -> t("Server unavailable", "服务器不可用")
+            broken -> t("Server unavailable", "服务器不可用")
             trail.size == 1 -> t("Add it in immersive mode first", "请先在沉浸模式中添加")
             else -> t("No media found", "没有找到媒体文件")
         }
-        noticeAction.visibility = if (!access || level != null && (level.error.isNotEmpty() || trail.size == 1)) View.VISIBLE else View.GONE
+        noticeIcon.setImageResource(if (broken) R.drawable.window_alert else if (trail.size > 1) R.drawable.window_folder else if (level == null && folder == BOOKS) R.drawable.window_book else source.icon)
+        noticeAction.text = if (access) t("Retry", "重试") else t("Allow", "允许")
+        noticeAction.visibility = if (!access || level != null && (broken || trail.size == 1)) View.VISIBLE else View.GONE
         report()
     }
 
-    private enum class Source(val id: String, val english: String, val simplified: String) {
-        SMB("smb", "SMB", "SMB"), DLNA("dlna", "DLNA", "DLNA"), CLOUD("cloud", "Cloud drives", "网盘"), SERVER("server", "Media servers", "媒体服务器")
+    private fun source() = trail.firstOrNull()?.place?.optString("source")?.let { id -> Source.entries.firstOrNull { it.id == id } } ?: Source.LOCAL
+    /** Where the list is: the way there in a quieter colour. */
+    private fun path(): CharSequence {
+        val names = trail.map { it.title }.ifEmpty { listOf(t("Local files", "本地文件")) }
+        val before = names.dropLast(1).joinToString("") { "$it  ›  " }
+        return SpannableString(before + names.last()).apply { setSpan(ForegroundColorSpan(style.colors.muted), 0, before.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
     }
 
-    /** The headset's videos and the network sources, then the headset's folders while its videos are open. */
-    private val folderAdapter = object : BaseAdapter() {
-        private fun own() = if (trail.isEmpty()) folders.size else 0
-        override fun getCount() = 1 + own() + Source.entries.size
-        override fun getItem(position: Int) = position
-        override fun getItemId(position: Int) = position.toLong()
-        override fun getView(position: Int, old: View?, parent: ViewGroup): View {
-            val view = old as? TextView ?: text(18f, TEXT).apply {
-                compoundDrawablePadding = dp(10)
-                layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
-            }
-            val item = folders.getOrNull(position - 1 - Source.entries.size)?.takeIf { own() > 0 }
-            val source = Source.entries.getOrNull(position - 1)
-            val current = if (source != null) trail.firstOrNull()?.place?.optString("source") == source.id else trail.isEmpty() && item?.path == folder
-            view.setPadding(dp(12), 0, dp(12), 0)
-            view.text = if (source != null) t(source.english, source.simplified) else item?.name ?: t("Local files", "本地文件")
-            view.background = surface(if (current) SELECTED else Color.TRANSPARENT, if (current) SELECTED else TILE, 10)
-            view.setCompoundDrawablesRelative(getDrawable(if (source != null) R.drawable.window_network else if (item == null) R.drawable.window_video else R.drawable.window_folder)?.apply {
-                setBounds(0, 0, dp(22), dp(22))
-                setTint(if (current) ACCENT else MUTED)
-            }, null, null, null)
-            view.tooltipText = item?.path
-            // On the item itself: only a clickable view lights up under the pointer.
-            view.setOnClickListener { if (source != null) openSource(source) else select(item?.path) }
-            return view
-        }
+    private enum class Source(val id: String, val short: String, val shortSimplified: String, val english: String, val simplified: String, val icon: Int, val solid: Int) {
+        LOCAL("", "Local", "本地", "Local files", "本地文件", R.drawable.window_device, R.drawable.window_device_solid),
+        SMB("smb", "SMB", "SMB", "SMB", "SMB", R.drawable.window_server, R.drawable.window_server_solid),
+        DLNA("dlna", "DLNA", "DLNA", "DLNA", "DLNA", R.drawable.window_nearby, R.drawable.window_nearby_solid),
+        CLOUD("cloud", "Cloud", "网盘", "Cloud drives", "网盘", R.drawable.window_cloud, R.drawable.window_cloud_solid),
+        SERVER("server", "Servers", "服务器", "Media servers", "媒体服务器", R.drawable.window_library, R.drawable.window_library_solid)
     }
 
-    private class Card(val picture: ImageView, val length: TextView, val name: TextView) { var key: Any? = null }
+    private class Card(val picture: ImageView, val length: TextView, val name: TextView, val seen: WindowStyle.Line) { var key: Any? = null }
 
     private val videoAdapter = object : BaseAdapter() {
         override fun getCount() = shown.size
@@ -566,63 +695,79 @@ class QuestPanelActivity : Activity() {
             val card = view.tag as Card
             val item = shown[position]
             val film = item.video
+            val book = item.book
             card.name.text = item.title
-            view.tooltipText = item.title
-            view.setOnClickListener { if (film != null) openListed(film) else item.place?.let { enter(Level(item.title, it)) } }
-            card.length.text = WindowVideos.clock((film?.durationMs ?: 0) / 1000.0)
-            card.length.visibility = if ((film?.durationMs ?: 0) > 0) View.VISIBLE else View.GONE
+            // Under a picture the name starts at its edge, under a bare icon it stands below it.
+            card.name.gravity = if (film == null && book == null && item.cover == null) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            view.setOnClickListener { if (film != null) openListed(film) else if (book != null) openListed(book) else item.place?.let { enter(Level(item.title, it)) } }
+            card.length.text = book?.name?.substringAfterLast('.')?.uppercase(Locale.ROOT) ?: WindowVideos.clock((film?.durationMs ?: 0) / 1000.0)
+            card.length.visibility = if (book != null || (film?.durationMs ?: 0) > 0) View.VISIBLE else View.GONE
+            card.seen.share = if (film == null) 0f else passed[film.address]?.let { it.positionMs.toFloat() / it.durationMs } ?: if (film.durationMs > 0) film.positionMs.toFloat() / film.durationMs else 0f
             if (card.key != item.key) {
                 card.key = item.key
                 val ready = thumbnails[item.key]
-                show(card, ready, film == null)
-                if (ready == null && (item.cover != null || film?.remote == false)) (if (film?.remote == false) loader else network).execute {
+                show(card, ready, item)
+                val art = book != null && book.path.isNotEmpty() && LocalLibraryArt.bookHasArt(book.name)
+                if (ready == null && (item.cover != null || film?.remote == false || art)) (if (film?.remote == false || art) loader else network).execute {
                     if (card.key != item.key) return@execute // scrolled away before its turn
                     val made = runCatching {
-                        if (item.cover != null) remote.cover(item.cover) else WindowStereo.oneEye(film!!.name, contentResolver.loadThumbnail(film.uri, Size(480, 270), null))
+                        if (art) LocalLibraryArt.book(File(book!!.path))?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        else if (item.cover != null) remote.cover(item.cover) else WindowStereo.oneEye(film!!.name, contentResolver.loadThumbnail(film.uri, Size(480, 270), null))
                     }.getOrNull() ?: return@execute
                     thumbnails.put(item.key, made)
-                    runOnUiThread { if (card.key == item.key) show(card, made, film == null) }
+                    runOnUiThread { if (card.key == item.key) show(card, made, item) }
                 }
             }
             return view
         }
     }
 
-    private fun show(card: Card, thumbnail: Bitmap?, container: Boolean) {
+    private fun show(card: Card, thumbnail: Bitmap?, item: Entry) {
+        val bare = item.video == null && item.cover == null && item.book == null
+        card.picture.setBackgroundColor(if (bare) Color.TRANSPARENT else style.colors.tile)
         if (thumbnail != null) {
             card.picture.imageTintList = null
-            card.picture.scaleType = ImageView.ScaleType.CENTER_CROP
+            // A book's cover stands upright, whole.
+            card.picture.scaleType = if (item.book != null) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+            (if (item.book != null) dp(6) else 0).let { card.picture.setPadding(it, it, it, it) }
             card.picture.setImageBitmap(thumbnail)
         } else {
-            card.picture.imageTintList = ColorStateList.valueOf(MUTED)
-            card.picture.scaleType = ImageView.ScaleType.CENTER
-            card.picture.setImageResource(if (container) R.drawable.window_folder else R.drawable.window_video)
+            card.picture.imageTintList = ColorStateList.valueOf(if (bare) style.colors.text else style.colors.muted)
+            card.picture.scaleType = ImageView.ScaleType.FIT_CENTER
+            (if (bare) dp(26) else dp(42)).let { card.picture.setPadding(it, it, it, it) }
+            card.picture.setImageResource(if (item.book != null) R.drawable.window_book else if (item.video != null) R.drawable.window_video else if (trail.size == 1) source().icon else R.drawable.window_folder)
         }
     }
 
     private fun buildCard(): View {
-        val picture = ImageView(this).apply { setBackgroundColor(DISABLED) }
-        val length = text(14f, Color.WHITE).apply {
-            background = GradientDrawable().apply { setColor(0xB0000000.toInt()); cornerRadius = dp(5).toFloat() }
-            setPadding(dp(6), dp(1), dp(6), dp(2))
+        fun rounded(radius: Int) = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(radius).toFloat())
         }
-        val name = text(16f, TEXT).apply { setPadding(dp(10), dp(8), dp(10), dp(10)) }
+        val picture = ImageView(this)
+        val length = style.text(13f, Color.WHITE).apply {
+            background = style.shape(0xB8000000.toInt(), 8)
+            setPadding(dp(7), dp(1), dp(7), dp(2))
+        }
+        val name = style.text(16f).apply { setPadding(dp(8), 0, dp(8), 0) }
+        val seen = WindowStyle.Line(this, style)
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = surface(TILE, HOVER, 12)
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(12).toFloat())
-            }
+            background = style.face(style.colors.empty, style.colors.hover, 18)
+            outlineProvider = rounded(18)
             clipToOutline = true
+            setPadding(dp(5), dp(5), dp(5), 0)
             addView(object : FrameLayout(this@QuestPanelActivity) {
                 override fun onMeasure(width: Int, height: Int) =
                     super.onMeasure(width, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(width) * 9 / 16, MeasureSpec.EXACTLY))
             }.apply {
+                outlineProvider = rounded(13)
+                clipToOutline = true
                 addView(picture)
-                addView(length, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(6), dp(6)) })
+                addView(length, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(8), dp(9)) })
+                addView(seen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(name)
-            tag = Card(picture, length, name)
+            addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
+            tag = Card(picture, length, name, seen)
         }
     }
 
@@ -650,66 +795,80 @@ class QuestPanelActivity : Activity() {
     }
 
     private fun buildPlayer(): View {
-        filmTitle = text(18f, TEXT, bold = true)
-        header = row().apply {
-            setBackgroundColor(BAR)
+        // Over the picture: sheets of their own, so what is between them stays the film.
+        filmTitle = style.text(17f, bold = true).apply { setPadding(dp(4), 0, dp(20), 0) }
+        titleSheet = style.row().apply {
+            background = style.sheet(28, OVER_FILM)
             isClickable = true
-            setPadding(dp(8), dp(8), dp(12), dp(8))
-            addView(iconButton(R.drawable.window_back, t("Back", "返回")) { closeVideo() })
-            addView(filmTitle, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(8) })
-            addView(iconButton(R.drawable.window_expand, t("Immersive mode", "沉浸模式")) { openImmersive() }.also { it.tag = SWITCH })
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            addView(style.key(R.drawable.window_back, t("Back", "返回"), 48) { closeVideo() })
+            addView(filmTitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
         }
-        failure = text(18f, TEXT).apply { gravity = Gravity.CENTER; visibility = View.GONE }
+        val switch = style.capsule(R.drawable.window_immersive, t("Immersive mode", "沉浸模式"), style.face(Color.TRANSPARENT, style.colors.hover, 24)) { openImmersive() }.apply { tag = SWITCH }
+        switchSheet = style.row().apply {
+            background = style.sheet(28, OVER_FILM)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            addView(switch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+        }
+        header = FrameLayout(this).apply {
+            addView(titleSheet, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START))
+            addView(switchSheet, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END))
+        }
+        failure = style.text(17f).apply {
+            background = style.sheet(28, OVER_FILM)
+            style.icon(this, R.drawable.window_alert, style.colors.danger, 24)
+            setPadding(dp(22), dp(16), dp(26), dp(16))
+            visibility = View.GONE
+        }
+        opening = FrameLayout(this).apply {
+            background = style.shape(WindowColors.faded(style.colors.panel, 0xD9), 40)
+            visibility = View.GONE
+            addView(style.spinner(), FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
+        }
         captions = WindowCaptionView(this).apply { addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> player?.canvas(view.width, view.height) } }
-        subtitleRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(6), dp(6), dp(6)) }
-        subtitleList = ScrollView(this).apply {
-            background = GradientDrawable().apply { setColor(TILE); cornerRadius = dp(12).toFloat() }
-            isClickable = true
-            visibility = View.GONE
-            addView(subtitleRows)
-        }
-        strengthBar = SeekBar(this).apply {
-            min = 5
-            max = 250
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
-            progressBackgroundTintList = ColorStateList.valueOf(MUTED)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(bar: SeekBar) {}
-                override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) { if (user) setStrength(value / 100f) }
-                override fun onStopTrackingTouch(bar: SeekBar) = keepStrength()
-            })
-        }
-        strengthPanel = row().apply {
-            background = GradientDrawable().apply { setColor(TILE); cornerRadius = dp(12).toFloat() }
-            isClickable = true
-            visibility = View.GONE
-            setPadding(dp(18), dp(8), dp(14), dp(8))
-            addView(text(16f, TEXT).apply { text = t("3D strength", "3D强度") })
-            addView(strengthBar, LinearLayout.LayoutParams(0, dp(44), 1f))
-        }
-        opening = spinner().apply { visibility = View.GONE }
         frame = PictureFrame(this).apply {
             cover = captions
             addView(captions, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-            addView(failure, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-            addView(opening)
-            addView(strengthPanel, FrameLayout.LayoutParams(dp(440), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, dp(12), dp(12), dp(CONTROLS + 12)) })
-            addView(subtitleList, FrameLayout.LayoutParams(dp(340), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, dp(HEADER + 12), dp(12), dp(CONTROLS + 12)) })
-            setOnClickListener { if (popupOpen()) closePopups() else if (!pressedBare) setPlaying(!wantsPlay) }
+            addView(failure, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            addView(opening, FrameLayout.LayoutParams(dp(80), dp(80), Gravity.CENTER))
+            setOnClickListener { if (popups.current != null) popups.close() else if (!pressedBare) setPlaying(!wantsPlay) }
         }
-        playButton = iconButton(R.drawable.window_play, t("Play", "播放")) { setPlaying(!wantsPlay) }.apply {
-            background = surface(ACCENT, ACCENT, 26)
-            imageTintList = ColorStateList.valueOf(PRIMARY_INK)
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(4); marginEnd = dp(4) }
+
+        // What belongs to the picture stands left and right of the keys that play it.
+        subtitleButton = style.key(R.drawable.window_subtitles, t("Subtitles", "字幕")) { listSubtitles(); popups.toggle(subtitleList, subtitleButton); style.reveal(subtitleList, subtitleRows) }.apply { visibility = View.GONE }
+        modeButton = style.key(R.drawable.window_mode, t("Video mode", "视频模式")) { popups.toggle(modePanel, modeButton) }
+        depthButton = style.named(R.drawable.window_depth, t("2D to 3D", "2D转3D")) {
+            val on = !converting
+            if (on) unconverted = layout
+            choose(if (on) WindowLayout.FLAT else unconverted, on)
         }
-        elapsed = text(16f, TEXT).apply { gravity = Gravity.CENTER; minWidth = dp(64) }
-        total = text(16f, MUTED).apply { gravity = Gravity.CENTER; minWidth = dp(64) }
-        seek = SeekBar(this).apply {
+        strengthButton = style.text(15f, bold = true).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(64)
+            background = style.face(Color.TRANSPARENT, style.colors.hover, 99)
+            visibility = View.GONE
+            style.label(this, t("3D strength", "3D强度"))
+            setOnClickListener { popups.toggle(strengthPanel, strengthButton) }
+        }
+        playButton = style.key(R.drawable.window_play, t("Play", "播放"), 60) { setPlaying(!wantsPlay) }.apply {
+            background = style.face(style.colors.accent, style.colors.primaryHover, 99)
+            imageTintList = ColorStateList.valueOf(style.colors.primaryInk)
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(60)).apply { marginStart = dp(12); marginEnd = dp(12) }
+        }
+        fun group(vararg views: View) = style.row().apply { views.forEach(::addView) }
+        val keys = FrameLayout(this).apply {
+            fun put(views: View, side: Int) = addView(views, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, side or Gravity.CENTER_VERTICAL))
+            put(group(subtitleButton, modeButton), Gravity.START)
+            put(group(style.key(R.drawable.window_back_10, t("Back 10 seconds", "后退10秒")) { step(-10.0) }, playButton,
+                style.key(R.drawable.window_forward_10, t("Forward 10 seconds", "前进10秒")) { step(10.0) }), Gravity.CENTER_HORIZONTAL)
+            put(group(strengthButton, depthButton), Gravity.END)
+        }
+        strengthButton.layoutParams.height = dp(WindowStyle.KEY)
+        for (view in listOf(modeButton, depthButton)) view.visibility = if (WindowStereo.supported) View.VISIBLE else View.GONE
+        elapsed = style.text(15f).apply { gravity = Gravity.CENTER; minWidth = dp(64); fontFeatureSettings = "tnum" }
+        total = style.text(15f, style.colors.muted).apply { gravity = Gravity.CENTER; minWidth = dp(64); fontFeatureSettings = "tnum" }
+        seek = style.slider().apply {
             max = 0
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
-            progressBackgroundTintList = ColorStateList.valueOf(MUTED)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(bar: SeekBar) { dragging = true }
                 override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) { if (user) elapsed.text = WindowVideos.clock(value / 1000.0) }
@@ -720,71 +879,91 @@ class QuestPanelActivity : Activity() {
                 }
             })
         }
-        subtitleButton = iconButton(R.drawable.window_subtitles, t("Subtitles", "字幕")) { strengthPanel.visibility = View.GONE; showSubtitleList(subtitleList.visibility != View.VISIBLE) }.apply { visibility = View.GONE }
-        layouts = row().apply {
-            background = GradientDrawable().apply { setColor(TILE); cornerRadius = dp(10).toFloat() }
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            visibility = if (WindowStereo.supported) View.VISIBLE else View.GONE
-            for ((index, label) in listOf("2D", t("2D to 3D", "2D转3D"), t("3D SBS", "3D左右"), t("3D TB", "3D上下")).withIndex()) {
-                addView(text(16f, TEXT).apply {
-                    text = label
-                    gravity = Gravity.CENTER
-                    setPadding(dp(12), 0, dp(12), 0)
-                    isClickable = true
-                    setOnClickListener { layoutChosen = true; convertChosen = true; half = null; setLayout(WindowLayout.entries[if (index == 0) 0 else index - 1], index == 1) }
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
-            }
-        }
-        strengthButton = text(16f, TEXT).apply {
-            gravity = Gravity.CENTER
-            minWidth = dp(64)
-            background = surface(Color.TRANSPARENT, HOVER, 10)
-            setPadding(dp(8), 0, dp(8), 0)
-            visibility = View.GONE
-            label(this, t("3D strength", "3D强度"))
-            setOnClickListener {
-                showSubtitleList(false)
-                strengthPanel.visibility = if (strengthPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                report()
-            }
-        }
-        controls = row().apply {
-            setBackgroundColor(BAR)
+        controls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = style.sheet(32, OVER_FILM)
             isClickable = true
-            setPadding(dp(12), dp(8), dp(16), dp(10))
-            addView(iconButton(R.drawable.window_back_10, t("Back 10 seconds", "后退10秒")) { step(-10.0) })
-            addView(playButton)
-            addView(iconButton(R.drawable.window_forward_10, t("Forward 10 seconds", "前进10秒")) { step(10.0) })
-            addView(elapsed)
-            addView(seek, LinearLayout.LayoutParams(0, dp(44), 1f))
-            addView(total)
-            addView(subtitleButton)
-            addView(layouts, wrap().apply { marginStart = dp(8) })
-            addView(strengthButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginStart = dp(4) })
+            addView(keys, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(style.row().apply {
+                addView(elapsed)
+                addView(seek, LinearLayout.LayoutParams(0, dp(36), 1f))
+                addView(total)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)))
         }
-        // Over the picture: it keeps its size and its surface when they come and go.
-        return Stage().apply {
+
+        popups = WindowPopups(this, style, above = true, closes = false) {
+            subtitleButton.opened = popups.current === subtitleList
+            modeButton.opened = popups.current === modePanel
+            style.opened(strengthButton, popups.current === strengthPanel, Color.TRANSPARENT)
+            wakeBars()
+            report()
+        }
+        subtitleRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        subtitleList = popups.add(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(subtitleRows) })
+        subtitleList.layoutParams.width = dp(340)
+        modePanel = popups.add(LinearLayout(this).apply {
+            for ((index, name) in listOf("2D", t("3D SBS", "3D左右"), t("3D TB", "3D上下")).withIndex()) addView(style.tile(modes[index], name) { popups.close(); choose(WindowLayout.entries[index], false) },
+                LinearLayout.LayoutParams(dp(112), dp(88)).apply { if (index > 0) marginStart = dp(6) })
+        })
+        strengthBar = style.slider().apply {
+            min = 5
+            max = 250
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) { if (user) setStrength(value / 100f) }
+                override fun onStopTrackingTouch(bar: SeekBar) = keepStrength()
+            })
+        }
+        strengthValue = style.text(16f, bold = true).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL; minWidth = dp(52) }
+        strengthPanel = popups.add(style.row().apply {
+            addView(style.text(16f).apply { text = t("3D strength", "3D强度"); setPadding(dp(12), 0, dp(4), 0) })
+            addView(strengthBar, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(strengthValue, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(12) })
+        })
+        strengthPanel.layoutParams.width = dp(440)
+        popups.room = { Rect(controls.left, header.bottom + dp(8), controls.right, controls.top - dp(10)) }
+
+        val edge = dp(WindowStyle.EDGE)
+        // It keeps the picture's size and surface when they come and go.
+        return Stage { width, height ->
+            val low = height < dp(480)
+            val wide = width - 2 * edge
+            style.narrow(switch, t("Immersive mode", "沉浸模式"), width < dp(880))
+            filmTitle.maxWidth = wide - dp(if (width < dp(880)) 128 else 280)
+            depthButton.narrow = width < dp(720)
+            controls.layoutParams.width = minOf(wide, dp(960))
+            controls.setPadding(dp(14), dp(if (low) 4 else 10), dp(14), dp(if (low) 2 else 8))
+            playButton.layoutParams.height = dp(if (low) 52 else 60)
+            playButton.layoutParams.width = playButton.layoutParams.height
+        }.apply {
             setBackgroundColor(Color.BLACK)
             isClickable = true
             addView(frame)
-            addView(header, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(HEADER), Gravity.TOP))
-            addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(CONTROLS), Gravity.BOTTOM))
+            addView(header, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(edge, edge, edge, 0) })
+            addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = edge })
+            addView(popups)
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> liftCaptions() }
         }
     }
 
     /** Over a PICO OS 6 picture it is a window of its own: what is done to it does not pass the activity. */
-    private inner class Stage : FrameLayout(this@QuestPanelActivity) {
+    private inner class Stage(private val fit: (Int, Int) -> Unit) : FrameLayout(this@QuestPanelActivity) {
+        private val tips = WindowTips(this, style) { report() }
+        override fun onMeasure(width: Int, height: Int) {
+            fit(MeasureSpec.getSize(width), MeasureSpec.getSize(height))
+            super.onMeasure(width, height)
+        }
         private val back by lazy { android.window.OnBackInvokedCallback { @Suppress("DEPRECATION") onBackPressed() } }
         private var backs: android.window.OnBackInvokedDispatcher? = null
         override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-            if (WindowSpace.ready) noticeRay(event)
+            if (WindowSpace.ready) { noticeRay(event); tips.pointed(event) }
             return super.dispatchGenericMotionEvent(event)
         }
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (WindowSpace.ready) {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) pressedBare = !barsShown
                 noticePress()
+                tips.touched(event)
             }
             return super.dispatchTouchEvent(event)
         }
@@ -807,10 +986,12 @@ class QuestPanelActivity : Activity() {
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         noticeRay(event)
+        tips.pointed(event)
         return super.dispatchGenericMotionEvent(event)
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         noticePress()
+        tips.touched(event)
         return super.dispatchTouchEvent(event)
     }
 
@@ -829,7 +1010,7 @@ class QuestPanelActivity : Activity() {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_SCROLL -> {
                 var came = event.actionMasked == MotionEvent.ACTION_SCROLL
                 val ray = rays.getOrPut(event.deviceId) { came = true; Ray(PointF(event.x, event.y)) }
-                ray.onBar = barsShown && listOf(header, controls).any { bar -> Rect().let { bar.getGlobalVisibleRect(it) && it.contains(event.x.toInt(), event.y.toInt()) } }
+                ray.onBar = barsShown && listOf(titleSheet, switchSheet, controls).any { bar -> Rect().let { bar.getGlobalVisibleRect(it) && it.contains(event.x.toInt(), event.y.toInt()) } }
                 if (!came && !ray.onBar && kotlin.math.hypot(event.x - ray.at.x, event.y - ray.at.y) <= dp(TREMBLE)) return
                 ray.at.set(event.x, event.y)
                 wakeBars()
@@ -837,7 +1018,7 @@ class QuestPanelActivity : Activity() {
         }
     }
 
-    private fun barsNeeded() = !wantsPlay || status.optString("state") != "playing" || rays.values.any { it.onBar } || dragging || popupOpen()
+    private fun barsNeeded() = !wantsPlay || status.optString("state") != "playing" || rays.values.any { it.onBar } || dragging || popups.current != null
     private fun wakeBars() {
         showBars(true)
         stage.removeCallbacks(hideBars)
@@ -852,12 +1033,12 @@ class QuestPanelActivity : Activity() {
             // Hidden ones must not take a press.
             bar.animate().alpha(if (show) 1f else 0f).setDuration(FADE_MS).withEndAction { if (!barsShown) bar.visibility = View.INVISIBLE; report() }
         }
-        liftCaptions()
+        liftCaptions(FADE_MS)
     }
-    /** Lines at the bottom of the picture stay readable above the bar. */
-    private fun liftCaptions() {
+    /** Lines at the bottom of the picture stay readable above the bar, and move with it. */
+    private fun liftCaptions(fade: Long = 0) {
         val hidden = if (barsShown) frame.top + captions.bottom - controls.top else 0
-        captions.translationY = -hidden.coerceAtLeast(0).toFloat()
+        captions.animate().translationY(-hidden.coerceAtLeast(0).toFloat()).setDuration(fade)
     }
 
     private fun openListed(film: WindowVideo) {
@@ -906,6 +1087,7 @@ class QuestPanelActivity : Activity() {
 
     private fun openVideo(item: WindowVideo, from: WindowFilm? = null) {
         closeVideo()
+        closeBook()
         last = from
         video = item
         status = JSONObject()
@@ -916,6 +1098,7 @@ class QuestPanelActivity : Activity() {
         joined = null
         sequential = from?.sequential
         convertChosen = false
+        unconverted = WindowLayout.FLAT
         strengthChosen = null
         reopened = false
         progress = if (item.address.startsWith("medialib://") && remember) WindowProgress(item.address, SystemClock.elapsedRealtimeNanos().toString()) else null
@@ -957,7 +1140,7 @@ class QuestPanelActivity : Activity() {
             else WindowSubtitleFiles(applicationContext, null, carried, { remote.subtitles(item.address, lease) }, { remote.release(listOf(it)) })
         files = beside
         val pairing = WindowPairing(applicationContext, item.address, item.name, sequential, handedOver?.swapped == true)
-        val film = WindowPlayer(applicationContext, start, sound, pairing, beside, { if (files === beside) update(item, it) }) { if (video === item) captions.caption = it }
+        val film = WindowPlayer(applicationContext, start, sound, surround(), pairing, beside, { if (files === beside) update(item, it) }) { if (video === item) captions.caption = it }
         player = film
         if (!item.remote) film.source(item.path) else network.execute {
             val answer = remote.open(item.address)
@@ -1071,7 +1254,7 @@ class QuestPanelActivity : Activity() {
         video = null
         files = null
         captions.caption = WindowCaption()
-        closePopups()
+        popups.close()
         syncOpening()
         stage.removeCallbacks(hideBars)
         rays.clear()
@@ -1091,7 +1274,7 @@ class QuestPanelActivity : Activity() {
         if (film != null) wakeBars()
         film?.play(wantsPlay)
         playButton.setImageResource(if (wantsPlay) R.drawable.window_pause else R.drawable.window_play)
-        label(playButton, if (wantsPlay) t("Pause", "暂停") else t("Play", "播放"))
+        style.label(playButton, if (wantsPlay) t("Pause", "暂停") else t("Play", "播放"))
         if (wantsPlay) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
@@ -1122,45 +1305,57 @@ class QuestPanelActivity : Activity() {
         film?.oneEye(if (joined == true && (layout == WindowLayout.FLAT || !WindowStereo.supported)) WindowLayout.SIDE_BY_SIDE
             else if (WindowStereo.supported) WindowLayout.FLAT else value)
         if (rewire) connect(film)
-        for (index in 0 until layouts.childCount) (layouts.getChildAt(index) as TextView).apply {
-            val current = index == if (converting) 1 else this@QuestPanelActivity.layout.ordinal.let { if (it == 0) 0 else it + 1 }
-            background = surface(if (current) SELECTED else Color.TRANSPARENT, if (current) SELECTED else HOVER, 8)
-            setTextColor(if (current) ACCENT else TEXT)
-            isSelected = current
-        }
-        strengthButton.visibility = if (converting) View.VISIBLE else View.GONE
-        if (!converting) strengthPanel.visibility = View.GONE
+        syncModes()
         syncStrength()
         fitPicture()
     }
+
+    private val modes = listOf(R.drawable.window_flat, R.drawable.window_side_by_side, R.drawable.window_top_bottom)
+    private fun syncModes() {
+        modeButton.setImageResource(if (layout == WindowLayout.FLAT) R.drawable.window_mode else modes[layout.ordinal])
+        depthButton.on = converting
+        strengthButton.visibility = if (converting) View.VISIBLE else View.GONE
+        if (!converting && popups.current === strengthPanel) popups.close()
+        for (index in 0 until modePanel.childCount) style.choose(modePanel.getChildAt(index) as LinearLayout, index == layout.ordinal && !converting)
+    }
+    /** The viewer's own choice. */
+    private fun choose(value: WindowLayout, convert: Boolean) {
+        layoutChosen = true
+        convertChosen = true
+        half = null
+        setLayout(value, convert)
+    }
+
+    /** The film that came from the immersive app keeps the choice made for it there. */
+    private fun surround() = (WindowSound.parse(prefs.getString(RULE, null)) ?: WindowSound()).let { it.copy(around = handedOver?.around ?: it.around) }
 
     private fun depthView() = WindowDepthView.parse(prefs.getString(RULE, null)) ?: WindowDepthView()
     private fun syncStrength() {
         val percent = ((strengthChosen ?: depthView().strength) * 100).roundToInt()
         strengthBar.progress = percent
         strengthButton.text = "$percent%"
+        strengthValue.text = "$percent%"
     }
     private fun setStrength(value: Float) {
         strengthChosen = value
         strengthButton.text = "${(value * 100).roundToInt()}%"
+        strengthValue.text = strengthButton.text
         depth?.strength(value)
     }
     /** For the films opened here later, too; the immersive app takes it over with this one. */
     private fun keepStrength() {
         val chosen = strengthChosen ?: return
+        changeRule { it.optJSONObject("depth_view")?.put("strength", chosen.toDouble()) }
+    }
+    private fun changeRule(change: (JSONObject) -> Unit) {
         val rule = runCatching { JSONObject(prefs.getString(RULE, null).orEmpty()) }.getOrNull() ?: return
-        rule.optJSONObject("depth_view")?.put("strength", chosen.toDouble()) ?: return
+        change(rule)
         prefs.edit().putString(RULE, rule.toString()).apply()
     }
 
-    private fun popupOpen() = subtitleList.visibility == View.VISIBLE || strengthPanel.visibility == View.VISIBLE
-    private fun closePopups() {
-        strengthPanel.visibility = View.GONE
-        showSubtitleList(false)
-    }
-
-    /** Subtitle files are no media: without this access the system does not even list them. */
-    private fun allFiles() = LocalStoragePermissions.allFiles(Build.VERSION.SDK_INT, Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager(), true, readable())
+    /** Subtitle files and books are no media: without this access the system does not even list them. */
+    private fun allFiles() = LocalStoragePermissions.allFiles(Build.VERSION.SDK_INT, manager, true, readable())
+    private val manager get() = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
 
     private fun findSubtitles(item: WindowVideo, next: JSONObject) {
         val found = WindowSubtitles.read(next, files?.sources.orEmpty())
@@ -1185,30 +1380,22 @@ class QuestPanelActivity : Activity() {
 
     private fun syncSubtitles() {
         subtitleButton.visibility = if (subtitles.isEmpty() && subtitleAccess) View.GONE else View.VISIBLE
-        subtitleButton.imageTintList = ColorStateList.valueOf(if (subtitle > 0) ACCENT else TEXT)
-        if (subtitleList.visibility == View.VISIBLE) showSubtitleList(true)
+        subtitleButton.on = subtitle > 0
+        if (popups.current === subtitleList) { if (subtitleButton.visibility == View.VISIBLE) listSubtitles() else popups.close() }
     }
 
-    private fun showSubtitleList(open: Boolean) {
-        subtitleList.visibility = if (open) View.VISIBLE else View.GONE
+    private fun listSubtitles() {
         subtitleRows.removeAllViews()
-        if (!open) return
-        fun add(name: String, current: Boolean, action: () -> Unit) = subtitleRows.addView(text(18f, if (current) ACCENT else TEXT).apply {
-            text = name
-            tooltipText = name
-            setPadding(dp(14), 0, dp(14), 0)
-            background = surface(if (current) SELECTED else Color.TRANSPARENT, if (current) SELECTED else HOVER, 10)
-            isSelected = current
-            setOnClickListener { showSubtitleList(false); action() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        fun add(name: String, chosen: Boolean, action: () -> Unit) = subtitleRows.addView(style.choice(name, chosen) { popups.close(); action() })
         add(t("Off", "关"), subtitle == 0) { subtitleChosen = true; showSubtitle(0) }
         val locale = Locale.forLanguageTag(language())
         for ((index, track) in subtitles.withIndex())
             add(WindowSubtitles.label(track, index + 1, t("Subtitles", "字幕"), locale), track.id == subtitle) { subtitleChosen = true; showSubtitle(track.id) }
-        if (!subtitleAccess) add(t("Allow access to all files", "允许访问全部文件"), false) {
-            LocalStoragePermissions.openSettings(Build.VERSION.SDK_INT) { action ->
-                startActivity(Intent(action).apply { if (action != Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION) data = Uri.fromParts("package", packageName, null) })
-            }
+        if (!subtitleAccess) add(t("Allow access to all files", "允许访问全部文件"), false, ::askAllFiles)
+    }
+    private fun askAllFiles() {
+        LocalStoragePermissions.openSettings(Build.VERSION.SDK_INT) { action ->
+            startActivity(Intent(action).apply { if (action != Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION) data = Uri.fromParts("package", packageName, null) })
         }
     }
 
@@ -1284,84 +1471,44 @@ class QuestPanelActivity : Activity() {
         report()
     }
 
-    // ---- Shared drawing ------------------------------------------------------------------------
-
-    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    private fun wrap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-
-    private fun spinner() = ProgressBar(this).apply {
-        indeterminateTintList = ColorStateList.valueOf(ACCENT)
-        layoutParams = FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER)
-    }
-
-    private fun text(size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
-        textSize = size
-        setTextColor(color)
-        gravity = Gravity.CENTER_VERTICAL
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-    }
-
-    private fun surface(color: Int, hover: Int, radius: Int): RippleDrawable {
-        fun shape(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = dp(radius).toFloat() }
-        return RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_hovered), shape(hover))
-            addState(intArrayOf(android.R.attr.state_focused), shape(hover))
-            addState(intArrayOf(), shape(color))
-        }, shape(Color.WHITE))
-    }
-
-    private fun iconButton(icon: Int, name: String, action: () -> Unit) = ImageButton(this).apply {
-        setImageResource(icon)
-        imageTintList = ColorStateList.valueOf(TEXT)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        setPadding(dp(10), dp(10), dp(10), dp(10))
-        background = surface(Color.TRANSPARENT, HOVER, 10)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-        label(this, name)
-        setOnClickListener { action() }
-    }
-
-    private fun label(view: View, name: String) {
-        view.contentDescription = name
-        view.tooltipText = name
-    }
+    // ---- For the device tests ----------------------------------------------------------------
 
     private fun centre(view: View): JSONArray = Rect().let { area ->
         if (view.isShown && view.getGlobalVisibleRect(area)) JSONArray(listOf(area.centerX(), area.centerY())) else JSONArray()
     }
 
     /** For tools/Test-QuestHybridDevice.py: what is on screen and where its switch is. */
-    private val writing = AtomicBoolean()
+    private val latest = AtomicReference<String?>()
     private fun report() {
         if (!BuildConfig.DEBUG) return
-        val button = (if (video != null) stage else library).findViewWithTag<View>(SWITCH) ?: return
+        val button = (if (video != null) stage else if (reader.isOpen) reader else library).findViewWithTag<View>(SWITCH) ?: return
         val area = Rect()
         if (!button.getGlobalVisibleRect(area)) return
-        val text = JSONObject().put("page", if (video != null) "player" else "library").put("task", taskId).put("videos", videos.size)
+        val text = JSONObject().put("tip", tips.text).put("up", centre(up)).put("title_cut", (title.layout?.getEllipsisCount(0) ?: 0) > 0).put("page", if (video != null) "player" else if (reader.isOpen) "book" else "library").put("book", reader.report()).put("book_field", centre(bookField)).put("task", taskId).put("videos", videos.size).put("books", books.size)
             .put("viewport", JSONArray(listOf(window.decorView.width, window.decorView.height)))
             .put("hit_bounds", JSONArray(listOf(area.left, area.top, area.right, area.bottom)))
             .put("switch", JSONArray(listOf(area.centerX(), area.centerY())))
             .put("layout", layout.name).put("stereo_supported", WindowStereo.supported).put("playback", status)
-            .put("converting", converting).put("bars", barsShown).put("rays", JSONArray(rays.values.map { it.onBar })).put("play_mode", playMode()).put("film", video?.name).put("depth", depth?.report()).put("layout_buttons", JSONArray((0 until layouts.childCount).map { centre(layouts.getChildAt(it)) }))
+            .put("converting", converting).put("bars", barsShown).put("rays", JSONArray(rays.values.map { it.onBar })).put("play_mode", playMode()).put("film", video?.name).put("depth", depth?.report()).put("mode_button", centre(modeButton)).put("depth_button", centre(depthButton))
+            .put("layout_buttons", JSONArray((0 until modePanel.childCount).map { centre(modePanel.getChildAt(it)) }))
             .put("subtitle", subtitle).put("caption", captions.caption.text).put("caption_picture", captions.caption.picture != null)
             .put("subtitle_labels", JSONArray(subtitles.mapIndexed { index, track -> WindowSubtitles.label(track, index + 1, "#", Locale.ENGLISH) }))
-            .put("sources", JSONArray((0 until folderList.childCount).map { JSONArray().put((folderList.getChildAt(it) as TextView).text).put(centre(folderList.getChildAt(it))) }))
+            .put("sources", JSONArray(rail.names().map { (name, view) -> JSONArray().put(name).put(centre(view)) }))
+            .put("folder_field", centre(folderField)).put("folder_rows", JSONArray((0 until folderRows.childCount).map { centre(folderRows.getChildAt(it)) }))
             .put("title", title.text).put("depth_of_trail", trail.size).put("loading", trail.lastOrNull()?.loading == true).put("notice", if (notice.isShown) noticeText.text else "")
             .put("entries", JSONArray(shown.take(40).map { it.title })).put("cards", JSONArray((0 until grid.childCount).map { centre(grid.getChildAt(it)) })).put("first_card", grid.firstVisiblePosition).put("entry_count", shown.size)
             .put("strength", strengthButton.text).put("strength_button", centre(strengthButton)).put("strength_bar", Rect().let { if (strengthBar.isShown && strengthBar.getGlobalVisibleRect(it)) JSONArray(listOf(it.left, it.top, it.right, it.bottom)) else JSONArray() })
             .put("subtitle_button", centre(subtitleButton)).put("subtitle_rows", JSONArray((0 until subtitleRows.childCount).map { centre(subtitleRows.getChildAt(it)) })).toString()
-        if (isDestroyed || !writing.compareAndSet(false, true)) return
+        if (isDestroyed || latest.getAndSet(text) != null) return // the one on its way takes this along
         loader.execute {
-            runCatching {
+            runCatching { synchronized(latest) {
+                val text = latest.getAndSet(null) ?: return@execute
                 val file = File(filesDir, REPORT)
                 file.parentFile?.mkdirs()
                 val part = File(file.path + ".tmp")
                 part.writeText(text)
                 part.renameTo(file)
-            }
-            writing.set(false)
+            } }
         }
     }
 
@@ -1373,22 +1520,13 @@ class QuestPanelActivity : Activity() {
         private const val BARS_MS = 3000L
         private const val FADE_MS = 180L
         private const val TREMBLE = 24 // dp, a ray held still
-        private const val HEADER = 60
-        private const val CONTROLS = 70
         private const val TAG = "Thru3DWindow"
         private const val SWITCH = "immersive"
         private const val RULE = "subtitle_rule" // the immersive app's settings, all of them
         private const val REPORT = "store_capture/window.json"
-        // ui_theme.gd ORIGINAL (Obsidian black).
-        private const val PANEL = 0xFF111318.toInt()
-        private const val BAR = 0xE6111318.toInt()
-        private const val TILE = 0xFF1B1F26.toInt()
-        private const val ACCENT = 0xFF8AEDC4.toInt()
-        private const val MUTED = 0xFF8F9EB0.toInt()
-        private const val TEXT = 0xFFEDF2FA.toInt()
-        private const val PRIMARY_INK = 0xFF0B1A16.toInt()
-        private const val SELECTED = 0xFF294F45.toInt()
-        private const val HOVER = 0xFF3B6E61.toInt()
-        private const val DISABLED = 0xFF16181D.toInt()
+        private const val FILMS = "films" // in place of a folder's path
+        private const val BOOKS = "books"
+        private const val MARGIN = 24 // the library page, left and right
+        private const val OVER_FILM = 0xF2 // so much of the sheets over a film is their own colour
     }
 }

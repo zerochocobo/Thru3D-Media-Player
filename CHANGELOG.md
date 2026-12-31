@@ -4,6 +4,67 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.16 — 2026-12-31
+
+### Standalone headsets
+
+- Read comics in a vertical strip or wrap the pages around you. Both layouts support read-aloud and translation.
+- Move a book by dragging the white dot below the pages with gaze, hand tracking, head pointing or a mouse.
+- Updated Thru3D’s video depth model to reduce parallax in distant scenes while preserving the 3D strength of close-ups.
+- Use both VR controllers as one Xbox gamepad when streaming from a PC, or switch to an external gamepad. Each session starts in mouse mode.
+- PS5 and PC streaming now offer a VR controller vibration toggle. Choose a separate right-hand button layout for each in Controller map. Fixed a false picture quality warning when PS5 video takes longer to start.
+- When streaming from PS5, you can use the right VR controller to emulate the DualSense controller’s six-axis motion sensors. Off by default.
+- Switch between Thru3D and ZipDepth in 2D-to-3D settings while streaming from a PC or PS5.
+- Connecting to a PS5 in rest mode now wakes it and starts streaming automatically. The console list shows whether each one is powered on, in rest mode or not reachable.
+- Fixed an issue where the selected external gamepad stopped responding after reconnecting to a PS5.
+- Choose both eyes, the left eye or the right eye separately for screenshots and recordings. If the views cannot be separated, the player saves the full image and lets you know.
+- Save your current view of a 180°, 360° or fisheye video as a flat 16:9 screenshot. This leaves recording settings unchanged.
+- Screenshots, recordings and loop clips use the film title and playback time in their filenames by default. You can set your own naming rules.
+- **Quest / PICO** · Window mode now uses the Modern layout and theme colors, with a seek bar that stays usable in smaller windows. It supports 5.1 and 7.1 surround sound and keeps the film’s audio settings when you switch.
+- **Quest / PICO** · Switch between immersive and window modes while reading or listening to a supported TXT, EPUB, MOBI or AZW3 book. Your place, text size and reading speed carry over. PDFs and comics are not yet supported in window mode.
+- **Quest / PICO** · Fixed cases where closing a window quit the app or stopped cast reception. The AirPlay receiver window appears again.
+- Flip immersive photos horizontally or vertically. The player remembers each photo’s settings and swaps eyes when mirroring a 3D photo to preserve depth.
+- Fixed reversed eye views after flipping over-under 3D photos and videos.
+- Fixed the AI portrait passthrough button becoming unavailable in spatial photo view.
+- Landscape videos rotated 90° now fit the screen like portrait videos.
+- Fine-tune A and B directly in the loop list. Tap for 0.1-second steps or hold for 0.5-second steps. The video follows each change and saves the points on release.
+- Reduced jumps when releasing the seek bar on the watch or playback controls. The watch now shows where to drag for finer adjustments.
+- With eye tracking, button highlights are steadier and softer, and no longer flicker repeatedly as your gaze moves across them.
+- Jellyfin now resumes from the more recent local or server position and adds Continue Watching to the home screen. Episodes play in order within a season, falling back to list order when numbers are missing.
+- Favorite actors in Emby and Jellyfin and browse their films under Favorites → Performers.
+- Stash and XBVR now use wider artwork and more readable text on home, grid and detail pages. Long text wraps more naturally in the library.
+- Resize models with a slider in the model viewer. Bring a model to your hand with one tap and tap again to return it to its original position.
+- The player remembers your casting preference across restarts. When idle, the AirPlay receiver pauses as you take off the headset and resumes when you put it back on.
+- Improved playback on slow cloud drives. If an SMB server reaches its connection limit, the player releases idle connections and retries. Offline DLNA servers are now identified clearly.
+- Fixed a crash when adjusting the seat tilt.
+- **Quest** · Fixed an issue where some spatial video recordings opened as two flat images side by side on first playback.
+- Fixed a conflict between picture quality mode and passthrough for videos with built-in alpha masks. The player explains why picture quality, gamma and saturation controls are unavailable during native passthrough.
+
+### Windows PCVR beta
+
+- Read comics in a vertical strip or wrap the pages around you. Both layouts support read-aloud and translation.
+- Move a book by dragging the white dot below the pages with the mouse.
+- Updated Thru3D’s video depth model to reduce parallax in distant scenes while preserving the 3D strength of close-ups.
+- Use both VR controllers as one Xbox gamepad when streaming from another PC, with a vibration toggle and a choice of right-hand button layouts. Each session starts in mouse mode.
+- Switch between Thru3D and ZipDepth in 2D-to-3D settings while streaming from a PC.
+- Screenshots, recordings and loop clips use the film title and playback time in their filenames by default. You can set your own naming rules.
+- New captures go to user_data/Captures. Existing files stay where they are.
+- Choose both eyes, the left eye or the right eye separately for screenshots and recordings. If the views cannot be separated, the player saves the full image and lets you know.
+- Save your current view of a 180°, 360° or fisheye video as a flat 16:9 screenshot. This leaves recording settings unchanged.
+- Flip immersive photos horizontally or vertically. The player remembers each photo’s settings and swaps eyes when mirroring a 3D photo to preserve depth.
+- Fixed the AI portrait passthrough button becoming unavailable in spatial photo view.
+- Landscape videos rotated 90° now fit the screen like portrait videos.
+- Fine-tune A and B directly in the loop list. Tap for 0.1-second steps or hold for 0.5-second steps. The video follows each change and saves the points on release.
+- Reduced jumps when releasing the seek bar on the watch or playback controls. The watch now shows where to drag for finer adjustments.
+- Jellyfin now resumes from the more recent local or server position and adds Continue Watching to the home screen. Episodes play in order within a season, falling back to list order when numbers are missing.
+- Favorite actors in Emby and Jellyfin and browse their films under Favorites → Performers.
+- Stash and XBVR now use wider artwork and more readable text on home, grid and detail pages. Long text wraps more naturally in the library.
+- Restored previews and full-video transcription and translation on mounted drives such as CloudDrive2. Save new subtitles beside a video without overwriting files.
+- Films on a DLNA server that is offline now say so.
+- The player remembers your casting preference across restarts.
+- Resize models with a slider in the model viewer. Bring a model to your hand with one tap and tap again to return it to its original position.
+- Fixed a crash when adjusting the seat tilt.
+
 ## 0.20.15 — 2026-12-30
 
 ### Standalone headsets

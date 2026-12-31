@@ -33,6 +33,11 @@ const FINE_MS_PER_METRE := 200000.0     # 2 s per centimetre
 const SEEK_DEADBAND_MS := 1200
 ## Finger travel along the arc ignored after touching it, so pressing in never nudges the time.
 const GRAB_SLOP := 0.004
+## Leaving the disc is not scrubbing. Once the finger has risen this far within the window, and
+## more than it slid along the arc, the time goes back to where it was when the rise began and
+## stays there: a sideways drift of 5 mm on the way out was worth 97 s of a two-hour film.
+const LIFT_WINDOW := 0.12
+const LIFT_RISE := 0.003
 ## Skip keys: a tap jumps 10 s; held, they repeat and switch to 30 s steps.
 const SKIP_SECONDS := 10
 const SKIP_FAST_SECONDS := 30
@@ -87,6 +92,8 @@ var hover := ""
 var pressed := ""
 var scrub := {}
 var level := Level.COARSE
+## True while the dragging finger is on its way out: the time and the level hold.
+var lifting := false
 ## True while the right hand holds the disc in place.
 var locked := false
 ## 0..1 while the wrist approaches the eyes; drives the face's build-up glow.
@@ -117,6 +124,8 @@ var _facing := 0.0
 var _flip_time := 0.0
 var _wrist_filter := PoseFilter.new()
 var _tip_filter := PoseFilter.new()
+## The last LIFT_WINDOW of the drag: [age, depth, arc travel so far, value], oldest first.
+var _trail: Array[Array] = []
 var _face_rotation := Quaternion.IDENTITY
 
 ## One-euro style smoothing: steady when still, responsive when moving.
@@ -314,7 +323,7 @@ func _update_expanded(delta: float, actions: Array[Dictionary]) -> void:
 		var planar := Vector2(tip_local.x, tip_local.y)
 		var depth := tip_local.z
 		if not scrub.is_empty():
-			_drag(planar, depth, actions)
+			_drag(planar, depth, delta, actions)
 		else:
 			hover = _target(planar) if depth < ARM_DEPTH * 2.0 and depth > -0.04 else ""
 			if not pressed.is_empty():
@@ -363,7 +372,7 @@ func _press(target: String, planar: Vector2, actions: Array[Dictionary]) -> void
 		"progress":
 			var start := float(media.get("position_ms", 0))
 			scrub = {"start": start, "value": start, "angle": atan2(planar.x, planar.y), "slop": 0.0, "engaged": false}
-			level = Level.COARSE
+			level = Level.COARSE; lifting = false; _trail.clear()
 			actions.append({"op": "scrub_begin"})
 		"rewind", "forward":
 			_repeats = 0; _repeat_time = 0.0
@@ -399,14 +408,34 @@ func _skip(target: String, seconds: int, actions: Array[Dictionary]) -> void:
 	_skip_age = 0.0
 	actions.append({"op": "seek", "position_ms": goal, "skip": seconds * signi(step)})
 
-func _drag(planar: Vector2, depth: float, actions: Array[Dictionary]) -> void:
+func _drag(planar: Vector2, depth: float, delta: float, actions: Array[Dictionary]) -> void:
+	var angle := atan2(planar.x, planar.y)
+	var travel := wrapf(angle - float(scrub.angle), -PI, PI) * PROGRESS_RING
+	scrub.angle = angle
+	var slid: float = travel + (float(_trail[-1][2]) if not _trail.is_empty() else 0.0)
+	_note_lift(depth, slid, delta)
 	if depth > SCRUB_RELEASE_DEPTH:
 		_finish_drag(actions); return
-	var angle := atan2(planar.x, planar.y)
-	var step := wrapf(angle - float(scrub.angle), -PI, PI)
-	scrub.angle = angle
-	level = _level_for(planar.length() - PROGRESS_RING)
-	var travel := step * PROGRESS_RING
+	# A finger that settles again goes on from the held time.
+	if not lifting:
+		level = _level_for(planar.length() - PROGRESS_RING)
+		_slide(travel)
+	_trail.append([0.0, depth, slid, float(scrub.value)])
+
+func _note_lift(depth: float, slid: float, delta: float) -> void:
+	for sample in _trail: sample[0] += delta
+	while _trail.size() > 1 and float(_trail[0][0]) > LIFT_WINDOW: _trail.remove_at(0)
+	if _trail.is_empty(): return
+	# The last of the lowest samples is where the finger began to leave.
+	var low := _trail[0]
+	for sample in _trail:
+		if float(sample[1]) <= float(low[1]): low = sample
+	var rise := depth - float(low[1])
+	var rising := rise > LIFT_RISE and rise > absf(slid - float(low[2]))
+	if rising and not lifting: scrub.value = low[3]
+	lifting = rising
+
+func _slide(travel: float) -> void:
 	if not scrub.engaged:
 		scrub.slop = float(scrub.slop) + travel
 		if absf(float(scrub.slop)) < GRAB_SLOP: return
@@ -429,4 +458,4 @@ func _finish_drag(actions: Array[Dictionary]) -> void:
 	if absf(float(scrub.value) - float(scrub.start)) >= SEEK_DEADBAND_MS:
 		actions.append({"op": "seek", "position_ms": int(scrub.value)})
 	actions.append({"op": "scrub_end"})
-	scrub = {}; pressed = ""; _armed = false; level = Level.COARSE
+	scrub = {}; pressed = ""; _armed = false; level = Level.COARSE; lifting = false

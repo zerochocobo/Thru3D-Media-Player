@@ -44,6 +44,17 @@ int main(int argc,char** argv) {
         planes_test();
         if(argc!=5)return 2;
         if(std::string(argv[1])=="compose") {video_window(argv[2],argv[3]);return 0;}
+        if(std::string(argv[1])=="eye") { // the right eye of a side by side film, decoded alone, and a silent clip of it
+            quest::pipclip::Decoder decoder(argv[2]);decoder.eye={1,false,false};
+            const auto rect=quest::capture::eye_rect(decoder.eye,320,160);std::ofstream raw(argv[3],std::ios::binary);
+            std::vector<uint8_t> pixels(size_t(rect.width)*rect.height*4);
+            for(;;) {
+                if(decoder.next(pixels.data(),rect.width,rect.height,rect.width*4,[]{return false;})==-1)break;
+                raw.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());
+            }
+            quest::pipclip::mux(argv[2],argv[2],argv[4],"{\"version\":1,\"geometry\":1}",[]{return false;},{1,false,true},false);
+            std::cout<<"one eye decoded and cut without sound\n";return 0;
+        }
         if(std::string(argv[1])=="mux") {
             quest::pipclip::mux(argv[2],argv[3],argv[4],"{\"version\":1,\"geometry\":1,\"stereo_sbs\":true,\"fisheye_fov\":180}",[]{return false;});
             std::cout<<"mux passed\n";return 0;

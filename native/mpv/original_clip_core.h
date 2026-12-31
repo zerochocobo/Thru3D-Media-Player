@@ -14,6 +14,7 @@ extern "C" {
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+#include "eye_cut.h"
 #include "json_quote.h"
 
 namespace quest::capture {
@@ -146,7 +147,7 @@ inline Packet packet() { return {av_packet_alloc(), [](AVPacket* p) { av_packet_
 inline std::string clip(const std::string& path, int output_fd, int64_t start, int64_t end,
                         int selected_audio, const std::string& audio_path, const std::string& ca,
                         const std::string& mode, Control& control,
-                        const std::string& proxy = {}, const std::string& audio_proxy = {}) {
+                        const std::string& proxy = {}, const std::string& audio_proxy = {}, const EyeCut& cut = {}) {
     const char* stage = "input";
     try {
         if (start < 0 || end <= start) throw std::runtime_error("Recording is empty");
@@ -166,6 +167,20 @@ inline std::string clip(const std::string& path, int output_fd, int64_t start, i
         if (audio >= static_cast<int>(audio_source->ctx->nb_streams) || (audio >= 0 &&
             audio_source->ctx->streams[audio]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO))
             throw std::runtime_error("Audio track unavailable for export");
+        std::unique_ptr<EyeFilter> eye;
+        if (cut) {
+            stage = "eye";
+            check(av_seek_frame(input.ctx, video, av_rescale_q(start + input.origin(), AV_TIME_BASE_Q,
+                input.ctx->streams[video]->time_base), AVSEEK_FLAG_BACKWARD));
+            auto key = packet(); if (!key) throw std::bad_alloc();
+            int code = 0;
+            while ((code = av_read_frame(input.ctx, key.get())) >= 0 && (key->stream_index != video || !(key->flags & AV_PKT_FLAG_KEY))) {
+                if (Control::interrupt(&control)) throw std::runtime_error("Clip export cancelled");
+                av_packet_unref(key.get());
+            }
+            check(code);
+            eye = std::make_unique<EyeFilter>(cut, *input.ctx->streams[video], *key);
+        }
         const auto* mp4 = av_guess_format("mp4", nullptr, nullptr);
         bool use_mp4 = mp4 && avformat_query_codec(mp4, input.ctx->streams[video]->codecpar->codec_id, FF_COMPLIANCE_NORMAL) == 1;
         if (audio >= 0) use_mp4 = use_mp4 && avformat_query_codec(mp4, audio_source->ctx->streams[audio]->codecpar->codec_id, FF_COMPLIANCE_NORMAL) == 1;
@@ -184,6 +199,7 @@ inline std::string clip(const std::string& path, int output_fd, int64_t start, i
             return target->index;
         };
         const int out_video = add_stream(input.ctx->streams[video]);
+        if (eye) eye->describe(*output.ctx->streams[out_video]);
         const int out_audio = audio < 0 ? -1 : add_stream(audio_source->ctx->streams[audio]);
         av_dict_set(&output.ctx->metadata, "thru3d_mode", mode.c_str(), 0);
         output.attach(output_fd);
@@ -260,6 +276,7 @@ inline std::string clip(const std::string& path, int output_fd, int64_t start, i
                 ++video_packets; last_video = std::max(last_video, timestamp(source, item, false));
                 control.progress.store(int(std::clamp<int64_t>((last_video - first) * 98 / (end - first), 0, 98)));
             }
+            if (is_video && eye) eye->apply(item);
             const auto offset = av_rescale_q(first + source.origin(), AV_TIME_BASE_Q, source_base);
             if (item->pts != AV_NOPTS_VALUE) item->pts -= offset;
             if (item->dts != AV_NOPTS_VALUE) item->dts -= offset;

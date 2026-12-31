@@ -62,6 +62,8 @@ const REASONS := {
 	"sender_local_address": "The video's segment addresses point to the sending device itself, which this headset cannot reach. Turn off the sender's proxy or cast a direct link.",
 	"host_not_found": "The media server could not be found.",
 	"connection_failed": "Could not connect to the media server.",
+	"smb_full": "The SMB server accepts no more connections. Close the connections from other devices, or restart the server, then try again.",
+	"dlna_server_missing": "This DLNA server was not found. Make sure it is turned on and on the same network as the headset, then try again.",
 	"http_error": "The media server returned an error.",
 	"server_busy": "The media server is busy or not ready yet. Try again later.",
 	"source_cut": "The media server closed the connection without sending the video. Try again later, or check the server.",
@@ -107,7 +109,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
 const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "usb_absent", "source_missing",
-	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "not_a_disc", "media_incomplete", "media_blank", "archive_file", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed",
+	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "not_a_disc", "media_incomplete", "media_blank", "archive_file", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed", "smb_full", "dlna_server_missing",
 	"download_limited", "cloud_refused", "cloud_no_address", "cloud_answer_unusable", "http_error", "server_busy", "source_cut", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
@@ -221,7 +223,7 @@ static func clean(report: Dictionary) -> Dictionary:
 				elif field in ["cache_seconds", "cache_bytes_per_second"] and (value is int or value is float): kept[field] = value
 				continue
 			if value is bool or value is int or value is float: kept[str(field)] = value
-			elif value is String: kept[str(field)] = safe_detail(value).left(80 if field == "provider_message" else 64)
+			elif value is String: kept[str(field)] = safe_detail(value).left(80 if field in ["provider_message", "answer_words"] else 64)
 		if key != "read_wait" or not kept.is_empty(): result[key] = kept
 	return result
 

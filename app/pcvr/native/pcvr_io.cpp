@@ -48,6 +48,7 @@ using std::wstring;
 #include "pcvr_fill.h"
 #include "pcvr_page.h"
 #include "pcvr_focus.h"
+#include "pcvr_identity.h"
 
 void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("bitmap_file","path"),&PcvrStorage::bitmap_file);
@@ -88,7 +89,9 @@ void PcvrStorage::_bind_methods() {
     ClassDB::bind_method(D_METHOD("decode_photo","bytes"),&PcvrStorage::decode_photo);
     ClassDB::bind_method(D_METHOD("panorama","path","dimensions","area","preview"), &PcvrStorage::panorama);
     ClassDB::bind_method(D_METHOD("file_stamp", "path"), &PcvrStorage::file_stamp);
+    ClassDB::bind_method(D_METHOD("read_identity", "path"), &PcvrStorage::read_identity);
     ClassDB::bind_method(D_METHOD("save_subtitle", "path", "stamp", "language", "data"), &PcvrStorage::save_subtitle);
+    ClassDB::bind_method(D_METHOD("add_subtitle", "path", "stamp", "suffix", "data"), &PcvrStorage::add_subtitle);
     ClassDB::bind_method(D_METHOD("move_file", "path", "expected", "directory", "name"), &PcvrStorage::move_file);
     ClassDB::bind_method(D_METHOD("rename_file", "path", "expected", "name"), &PcvrStorage::rename_file);
     ClassDB::bind_method(D_METHOD("delete_share_file", "path", "expected"), &PcvrStorage::delete_share_file);
@@ -333,6 +336,31 @@ String PcvrStorage::file_stamp(String path) {
     return stamp;
 }
 
+// For what is only read: file_stamp(), or what stands in for it on a mounted drive. Without a stamp it says why.
+Dictionary PcvrStorage::read_identity(String path) {
+    Dictionary told;
+    String strict = file_stamp(path);
+    if (!strict.is_empty()) {
+        told["stamp"] = strict;
+        return told;
+    }
+    HANDLE h = CreateFileW(wide(path.replace("/", "\\")).c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        told["why"] = "open";
+        told["code"] = int64_t(GetLastError());
+        return told;
+    }
+    const auto known = pcvr_readable(h);
+    CloseHandle(h);
+    told["code"] = int64_t(known.code);
+    if (known.mounted) {
+        told["stamp"] = String::utf8(known.stamp);
+        told["mounted"] = true;
+    } else told["why"] = *known.why ? known.why : "protected"; // a file of this program
+    return told;
+}
+
 static bool same_path(const wstring &a, const wstring &b);
 static wstring expanded_path(String path);
 
@@ -371,6 +399,71 @@ String PcvrStorage::save_subtitle(String path, String stamp, String language, Pa
     }
     CloseHandle(movie);
     return result;
+}
+
+// A new file beside a film of a mounted drive, and nothing else: a name that is taken is left alone, and what was
+// written is never replaced, renamed or taken back. No handle here may delete. [suffix] is a language, or a date,
+// a dot and a language.
+Dictionary PcvrStorage::add_subtitle(String path, String stamp, String suffix, PackedByteArray data) {
+    auto said = [](const char *error, DWORD code = 0) {
+        Dictionary told;
+        told["error"] = error;
+        told["code"] = int64_t(code);
+        return told;
+    };
+    auto tail = wide(suffix);
+    size_t lang = 0;
+    if (tail.size() > 16 && tail[8] == L'-' && tail[15] == L'.') {
+        lang = 16;
+        for (size_t i = 0; i < 15; i++)
+            if (i != 8 && (tail[i] < L'0' || tail[i] > L'9')) return said("export_source");
+    }
+    if (tail.size() == lang || tail.size() - lang > 20 || !data.size() || data.size() > 8388608 ||
+            tail.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", lang) != wstring::npos)
+        return said("export_source");
+    auto film = wide(path.replace("/", "\\"));
+    const size_t dot = film.find_last_of(L'.');
+    if (film.size() < 5 || film[1] != L':' || film[2] != L'\\' || film.find(L':', 2) != wstring::npos ||
+            film.find(L"\\..\\") != wstring::npos || dot == wstring::npos || dot < film.find_last_of(L'\\') ||
+            GetDriveTypeW(film.substr(0, 3).c_str()) == DRIVE_REMOTE)
+        return said("export_source");
+    HANDLE movie = CreateFileW(film.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (movie == INVALID_HANDLE_VALUE) return said("export_changed", GetLastError());
+    struct Close { HANDLE h; ~Close() { CloseHandle(h); } } close{movie};
+    const auto known = pcvr_readable(movie);
+    if (!known.mounted || stamp != String::utf8(known.stamp)) return said("export_changed", known.code);
+
+    const auto target = film.substr(0, dot + 1) + tail + L".srt";
+    if (GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES) return said("export_exists");
+    HANDLE out = CreateFileW(target.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD code = GetLastError();
+    if (out == INVALID_HANDLE_VALUE) {
+        if (code == ERROR_FILE_EXISTS || code == ERROR_ALREADY_EXISTS) return said("export_exists", code);
+        if (code == ERROR_ACCESS_DENIED || code == ERROR_WRITE_PROTECT) return said("export_denied", code);
+        return said(code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL ? "export_space" : "export_folder", code);
+    }
+    // The drive is another program's. One that opened a file it already had must not lose it.
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(out, &size) || size.QuadPart) {
+        CloseHandle(out);
+        return said("export_exists");
+    }
+    DWORD written = 0;
+    const bool whole = WriteFile(out, data.ptr(), DWORD(data.size()), &written, nullptr) && written == DWORD(data.size());
+    code = whole ? 0 : GetLastError();
+    FlushFileBuffers(out); // not every such drive can; reading it again tells
+    CloseHandle(out);
+    if (!whole) return said(code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL ? "export_space" : "export_check", code);
+    HANDLE again = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (again == INVALID_HANDLE_VALUE) return said("export_check", GetLastError());
+    std::vector<uint8_t> back(size_t(data.size()) + 1);
+    DWORD total = 0, got = 0;
+    while (total < back.size() && ReadFile(again, back.data() + total, DWORD(back.size() - total), &got, nullptr) && got) total += got;
+    CloseHandle(again);
+    return said(total == DWORD(data.size()) && !memcmp(back.data(), data.ptr(), total) ? "" : "export_check");
 }
 
 // Bind the rename to the exact selected file. A different object inserted at

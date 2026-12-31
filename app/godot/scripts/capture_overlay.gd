@@ -4,6 +4,8 @@ signal stop_requested
 signal cancel_requested
 const STOP := 1
 const CANCEL := 2
+const NOTICE_MARGIN := Vector2(0.032, 0.022)
+const NOTICE_BREAKS := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 var _key := ""
 var _time: Label3D
 var _progress: MeshInstance3D
@@ -59,11 +61,11 @@ func sync(state: Dictionary) -> void:
 		if not message.is_empty():
 			# Keep the full notice inside a comfortable view, above the fixed recording controls.
 			var label := _label(message, Vector3(-0.08, 0.06, 0.004), 16)
-			label.outline_size = 6
 			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			label.width = 640
+			_notice_plate(label)
 		apply_scene_overlay()
 	if is_instance_valid(_time): _time.text = clock_text(int(state.get("duration_ms", 0))) if recording else saving_text(state)
 	if is_instance_valid(_progress):
@@ -72,6 +74,15 @@ func sync(state: Dictionary) -> void:
 		_progress.mesh.size.x = maxf(0.001, 0.28 * fraction)
 		_progress.position.x = -0.14 + 0.14 * fraction
 		_progress.material_override.set_shader_parameter("surface_size", _progress.mesh.size)
+
+## The film behind can be any colour: the words stand on the panel's own, as every floating caption does.
+## Only a ground, never a pointer target. Label3D builds its mesh later, so the font is measured here.
+func _notice_plate(label: Label3D) -> void:
+	var words := label.font.get_multiline_string_size(label.text, label.horizontal_alignment, label.width, label.font_size, -1, NOTICE_BREAKS) * label.pixel_size
+	var size := words + NOTICE_MARGIN
+	var plate := _quad(size, Vector3(label.position.x + words.x * 0.5, label.position.y + words.y * 0.5, 0.002), Color(PANEL, 1.0), 11)
+	add_child(plate)
+	_decorations.append(plate)
 
 func _redraw_theme() -> void:
 	_key = ""

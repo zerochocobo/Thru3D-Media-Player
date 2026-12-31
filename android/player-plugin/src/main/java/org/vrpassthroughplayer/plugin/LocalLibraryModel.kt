@@ -202,7 +202,7 @@ internal data class LocalLibraryData(
         .put("items", JSONArray(items.map { it.json() }))
     companion object {
         /** 2: pictures, music, books and models are listed too (2026-12-04). */
-        const val VERSION = 3 // CBZ and CBR. Keep the previous index usable during the upgrade scan.
+        const val VERSION = 4 // 3: CBZ and CBR. 4: saved clips are no episodes. The previous index stays usable during the upgrade scan.
         val EMPTY = LocalLibraryData(0, emptyList(), emptyMap(), emptyList(), emptyList())
         fun from(o: JSONObject): LocalLibraryData? {
             val version = o.optInt("version")

@@ -235,6 +235,11 @@ func run() -> void:
 	check(sleeping_layer.hidden and sleeping_layer.destroys == 1 and not window.frame.visible, "Headset sleep acknowledges the stopped producer and releases its XR layer")
 	session._resume_display()
 	check(session._presenting and window.global_transform.is_equal_approx(placed), "Headset wake resumes the same spatial placement")
+	check(session.shows(OpenXRInterface.SESSION_STATE_FOCUSED) and session.shows(OpenXRInterface.SESSION_STATE_VISIBLE) \
+		and not session.shows(OpenXRInterface.SESSION_STATE_SYNCHRONIZED) and not session.shows(OpenXRInterface.SESSION_STATE_IDLE),
+		"A session the launch scene brought in front already shows a mirror; one behind does not")
+	var source := FileAccess.get_file_as_string("res://scripts/airplay_window.gd")
+	check("_presenting = shows(xr.get_session_state())" in source, "Binding asks for the session's state instead of waiting for a signal that is over")
 	var waiting_layer := LayerFixture.new(); session.layer = waiting_layer; bridge.ready = false
 	check(not session._clear() and waiting_layer.destroys == 0 and session.epoch == 7, "A delayed producer stop cannot destroy a live swapchain")
 	bridge.ready = true

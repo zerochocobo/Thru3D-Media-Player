@@ -39,6 +39,9 @@ def inputs():
              'native/mpv/patches/stereo-peak-manifest.json',
              'native/mpv/patches/0018-mpv-room-sound.patch',
              'native/mpv/patches/room-sound-manifest.json',
+             'native/mpv/patches/ffmpeg-atmos-manifest.json',
+             'native/mpv/patches/0020-mpv-system-atmos.patch',
+             'native/mpv/patches/system-atmos-manifest.json',
              'native/mpv/patches/dovi-rpu-manifest.json',
              'tools/environment/mpv-linux/host-tools.lock.txt']
     files += ['third_party/edge264-mvc/manifest.json', 'third_party/bluray/source-lock.json',

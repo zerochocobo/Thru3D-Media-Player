@@ -90,7 +90,7 @@ int main(int count, char** args) {
     std::cout << std::unitbuf;
     const std::string five = "fl-fr-fc-lfe-bl-br", seven = "fl-fr-fc-lfe-bl-br-sl-sr", two = "fl-fr";
     for (const char* plain : {"", "mono", "stereo", "3.1", "5.1.2", "ambisonic 1", "unknown6"}) assert(!HeadphoneSurround::available(plain));
-    for (const char* surround : {"4.0", "quad", "5.1", "5.1(side)", "6.1", "7.1"}) assert(HeadphoneSurround::available(surround));
+    for (const char* surround : {"4.0", "quad", "5.1", "5.1(side)", "6.1", "7.1", "7.1(top)", "fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr"}) assert(HeadphoneSurround::available(surround));
 
     Player player; auto& filter = player.filter; auto& calls = player.calls;
     player.play(five, 1000); assert(calls.empty() && !player.rooms); // Off: the player is never told anything.
@@ -136,6 +136,16 @@ int main(int count, char** args) {
     player.play(two, 200); calls.clear();
     filter.request(attic, folder, 8); player.play(two, 5000); assert(filter.active() && filter.error.empty() && calls.size() == 1 && calls[0][1] == "add");
     assert(calls[0][2].find("[film]pan=FL+FR|FL=FL|FR=FR[straight]") != std::string::npos && calls[0][2].find("pan=4c|c0=FL|c1=FL|c2=FR|c3=FR[each]") != std::string::npos);
+    // What is above goes into the echo of the speaker below it, in the file the same track without it has.
+    const auto file = [](const std::string& graph) { const auto at = graph.find("scene2_"); return graph.substr(at, graph.find(".wav", at) - at); };
+    player.play(seven, 300); const auto flat = calls.back()[2]; player.play(seven + "-tfl-tfr-tbl-tbr", 300); const auto tall = calls.back()[2];
+    assert(filter.active() && filter.error.empty() && tall != flat && file(tall) == file(flat));
+    assert(tall.find("c0=FL+1.0000*TFL|c1=FL+1.0000*TFL") != std::string::npos && tall.find("=BL+1.0000*TBL") != std::string::npos && tall.find("=FC|") != std::string::npos && tall.find("|TBR=TBR") != std::string::npos);
+    player.play("fl-fr-fc-lfe-sl-sr-tsl-tsr", 300); assert(filter.active() && player.rooms && calls.back()[2].find("=SL+1.0000*TSL") != std::string::npos);
+    using Shares = std::vector<std::pair<std::string, double>>;
+    assert(SceneRoom::beneath("TBL", {"FL", "FR", "SL", "SR"}) == (Shares{{"SL", 1}}) && SceneRoom::beneath("TSR", {"FL", "FR", "BL", "BR"}) == (Shares{{"BR", 1}}));
+    assert(SceneRoom::beneath("TFR", {"FL", "FR"}) == (Shares{{"FR", 1}}) && SceneRoom::beneath("TC", {"FL", "FR", "SL", "SR"}).size() == 2 && SceneRoom::beneath("TFC", {"FL", "FR", "FC"}) == (Shares{{"FC", 1}}));
+    player.play(two, 300); calls.clear();
     calls.clear(); filter.request(attic, folder, 9); player.play(two, 500); assert(calls.empty());
     filter.request(beach, folder, 10); player.play(two, 300); assert(calls[0][1] == "remove" && calls[1][1] == "add" && filter.active());
     calls.clear(); filter.request("no scene", folder, 11); player.play(five, 300); assert(filter.active() && !player.echo); // Plays as the ring.

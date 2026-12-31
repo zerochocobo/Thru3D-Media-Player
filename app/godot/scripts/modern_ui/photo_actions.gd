@@ -28,7 +28,7 @@ func look(key: String) -> Dictionary:
 		"photo.rotate_right": return _item("photo_rotate_right", rotate, "", false, UNFIT if flat else "Flat images only")
 		"photo.mirror":
 			var axes: Vector2i = state.get("mirror_axes", Vector2i.ZERO)
-			return _switch("mirror_photo", image and state.get("can_mirror", false), axes.x != 0, UNFIT if flat else "Flat images only")
+			return _switch("mirror_photo", image and state.get("can_mirror", false), axes.x != 0, UNFIT)
 		"photo.eyes": return _switch("", image and state.get("stereo", false), state.get("swap_eyes", false), "For 3D images only")
 		"photo.reset_view": return _item("reset_photo", image, "", false, UNFIT)
 		"photo.turn_180": return _item("turn_180_photo", image and int(state.get("geometry", 0)) == PROJECTION_360, "", false, "For 360° images only")

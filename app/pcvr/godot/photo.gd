@@ -32,9 +32,12 @@ func _apply_geometry() -> void:
 	if _pc_pano: _pc_pano.apply(self)
 
 func _pc_can_convert() -> bool:
+	return not spatial_requested and _pc_convertible()
+
+func _pc_convertible() -> bool:
 	return _texture!=null and _display_request!=0 and geometry==Geometry.Geometry.FLAT and not stereo_sbs \
 		and not _metadata.get("magazine_unregistered",false) and not _metadata.get("native_stereo",false) \
-		and not animation.available() and not spatial_requested and _pc_depth.Inference.available()
+		and not animation.available() and _pc_depth.Inference.available()
 
 func snapshot() -> Dictionary:
 	var info := super.snapshot()
@@ -248,6 +251,7 @@ func _pc_keep_motion(at: int) -> void:
 
 func _process(delta: float) -> void:
 	super._process(delta)
+	_pc_page_tick()
 	_pc_end_wait()
 	_pc_film_depth.sync(material,_pc_solid())
 	if _pc_in_space():
@@ -380,12 +384,89 @@ func _pc_release(final := false) -> void:
 	_pc_cut_cancel()
 	if final: _pc_matte.worker.stop()
 
+## A page for the vertical strip and the wrap-around layout. One is read at a time, and only the newest wish waits:
+## sliding far asks for many that are gone again before their turn.
+const PAGE_AREA := 128*1024*1024
+var _pc_page := {} # being read: {"uri","across","lying","done"}, and the thread that decodes it
+var _pc_page_next := {}
+
+func load_comic_page(uri: String,across: int,lying: bool,done: Callable) -> void:
+	_pc_page_next = {"uri":uri,"across":across,"lying":lying,"done":done}
+	if _pc_page.is_empty(): _pc_start_page()
+
+func _pc_start_page() -> void:
+	_pc_page = _pc_page_next
+	_pc_page_next = {}
+	if _pc_page.is_empty(): return
+	if not _pc_remote(_pc_page.uri):
+		_pc_decode_page(MediaUri.decode_path(_pc_page.uri.trim_prefix("file://")),PackedByteArray())
+		return
+	var owner := _page_owner()
+	if owner and owner.fetch_photo(_pc_page.uri,_pc_page_received.bind(_pc_page))>0: return
+	_pc_page_done(null,Vector2.ZERO)
+
+func _pc_page_received(reply: Dictionary,job: Dictionary) -> void:
+	if not is_same(job,_pc_page): return
+	var bytes: PackedByteArray = reply.get("bytes",PackedByteArray())
+	if bytes.is_empty(): _pc_page_done(null,Vector2.ZERO)
+	else: _pc_decode_page(_pc_path(job.uri,reply),bytes)
+
+func _pc_decode_page(path: String,bytes: PackedByteArray) -> void:
+	_pc_page.thread = Thread.new()
+	if _pc_page.thread.start(_pc_read_page.bind(path,bytes,_pc_page.across,_pc_page.lying))!=OK:
+		_pc_page.erase("thread")
+		_pc_page_done(null,Vector2.ZERO)
+
+func _pc_page_done(image: Image,own: Vector2) -> void:
+	var done: Callable = _pc_page.done
+	_pc_page = {}
+	if done.is_valid(): done.call_deferred(image,own)
+	_pc_start_page()
+
+func _pc_page_tick() -> void:
+	if not _pc_page.has("thread") or _pc_page.thread.is_alive(): return
+	var made: Array = _pc_page.thread.wait_to_finish()
+	_pc_page_done(made[0],made[1])
+
+## [picture, its own size]. A sheet from a scanner is made smaller on the way; a long page keeps its width.
+static func _pc_read_page(path: String,bytes: PackedByteArray,across: int,lying: bool) -> Array:
+	const Codec := preload("res://pcvr/photo_codec.gd")
+	var nothing := [null,Vector2.ZERO]
+	var still := Codec.still(path,bytes)
+	var header: Dictionary = still.get("header",{})
+	var image: Image = still.get("image")
+	if not image:
+		bytes = Codec.read(path,bytes)
+		header = Info.inspect_header(bytes.slice(0,1048576))
+		if header.is_empty(): image = preload("res://pcvr/panorama.gd").extended(path,bytes)
+		else:
+			var size := Vector2i(int(header.width),int(header.height))
+			var side := size.x if lying!=(int(header.get("orientation",1))>=5) else size.y
+			if size.x*size.y>12*1024*1024 and side>across*1.1 or size.x*size.y>PAGE_AREA:
+				image = Codec.fit(path,bytes,mini(Codec.MAX_EDGE,ceili(maxi(size.x,size.y)*minf(1.0,float(across)/side))))
+			if not image:
+				if size.x*size.y>PAGE_AREA: return nothing
+				image = Image.new()
+				var code := image.load_jpg_from_buffer(bytes) if header.codec=="jpg" else image.load_png_from_buffer(bytes) if header.codec=="png" \
+					else image.load_webp_from_buffer(bytes)
+				if code!=OK: return nothing
+			Info.orient(image,int(header.get("orientation",1)))
+	if not image or image.is_empty(): return nothing
+	var own := Vector2(float(header.get("pc_width",header.get("width",image.get_width()))),float(header.get("pc_height",header.get("height",image.get_height()))))
+	if (own.x<own.y)!=(image.get_width()<image.get_height()): own = Vector2(own.y,own.x)
+	var wide := image.get_width() if lying else image.get_height()
+	if wide>across*1.1:
+		image.resize(maxi(1,roundi(image.get_width()*float(across)/wide)),maxi(1,roundi(image.get_height()*float(across)/wide)),Image.INTERPOLATE_LANCZOS)
+	return [image,own]
+
 func close_image(notify: bool = true, next_online_uri: String = "") -> void:
+	_pc_page_next = {}
 	_pc_release()
 	super.close_image(notify,next_online_uri)
 
 func _exit_tree() -> void:
 	_pc_release(true)
+	if _pc_page.has("thread"): _pc_page.thread.wait_to_finish()
 	full.shutdown()
 	super._exit_tree()
 
@@ -501,7 +582,7 @@ var _pc_cut := {}
 var _pc_cut_idle := 0
 
 func can_portrait() -> bool:
-	return _selected_for_conversion() and _pc_depth.Inference.available() and (_native_portrait_source() or _pc_can_convert())
+	return _selected_photo() and _pc_depth.Inference.available() and (_native_portrait_source() or _pc_convertible())
 
 func _request_portrait_mask() -> bool:
 	if not portrait_requested: return true

@@ -34,6 +34,7 @@ private object PcKeys : WrappedSecret("thru3d_pc_v1",PC_KEYS_FILE,256 * 1024)
 
 internal class PcConnection(private val context: () -> Context?) {
     val gamepad = PcGamepad()
+    private val vrPad = PcVrPad()
     val keyboard = PcKeyboard()
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -54,6 +55,8 @@ internal class PcConnection(private val context: () -> Context?) {
     private var streamTrace: PcTrail.Attempt? = null
     @Volatile private var ps5 = false
     private var nativeOpen = false
+    private var wokenIp = "" // io thread only
+    private var wokenAt = 0L
     private var closed = false
     private var loaded = false
 
@@ -74,13 +77,14 @@ internal class PcConnection(private val context: () -> Context?) {
         result.toString()
     }
 
-    private fun card(ip: String, port: Int, name: String, paired: Boolean) {
+    private fun card(ip: String, port: Int, name: String, paired: Boolean, power: Ps5Wake.Power? = null) {
         if (!PcEndpoint.valid(ip,port)) return
         val id = "$ip:$port"
         synchronized(lock) {
             if (cards.size >= 64 && !cards.containsKey(id)) return
             if (!paired && cards[id]?.optBoolean("paired") == true) return
             cards[id] = JSONObject().put("ip",ip).put("port",port).put("name", name.take(48)).put("paired",paired)
+                .apply { if (power != null) put("power",power.name.lowercase()) }
         }
     }
 
@@ -170,30 +174,42 @@ internal class PcConnection(private val context: () -> Context?) {
             if (ps5 && playing) {
                 Ps5Native.xr(0,0,0,0,0)
                 Ps5Native.triggers(0,0)
+                Ps5Native.motion(floatArrayOf())
             }
             gamepad.reset()
+            vrPad.release()
             release()
         }
     }
 
+    /** Buttons are the console's on a PS5 and the flags of Limelight.h on a computer. */
     @Synchronized fun xrController(epoch: Int, buttons: Int, lx: Int, ly: Int, rx: Int, ry: Int) {
-        if (!playing || !ps5 || generation.get() != epoch) return
-        Ps5Native.xr(buttons,lx,ly,rx,ry)
+        if (!playing || generation.get() != epoch) return
+        if (ps5) Ps5Native.xr(buttons,lx,ly,rx,ry) else vrPad.sticks(buttons,lx,ly,rx,ry)
     }
 
     @Synchronized fun triggerEffects(epoch: Int, left: Int, right: Int): ByteArray {
-        if (!playing || !ps5 || generation.get() != epoch) return byteArrayOf()
-        return Ps5Native.triggers(left, right) ?: byteArrayOf()
+        if (!playing || generation.get() != epoch) return byteArrayOf()
+        if (ps5) return Ps5Native.triggers(left, right) ?: byteArrayOf()
+        vrPad.triggers(left, right)
+        return byteArrayOf()
     }
 
-    @Synchronized fun rumble(epoch: Int): Int =
-        if (playing && ps5 && generation.get() == epoch) Ps5Native.rumble() else 0
+    /** The right VR controller as the motion sensors of a DualSense, see [Ps5Native.motion]. */
+    @Synchronized fun motion(epoch: Int, numbers: FloatArray): Int =
+        if (!playing || !ps5 || generation.get() != epoch) -1 else Ps5Native.motion(numbers)
+
+    @Synchronized fun rumble(epoch: Int): Int = when {
+        !playing || generation.get() != epoch -> 0
+        ps5 -> Ps5Native.rumble()
+        vrPad.active() -> PcNative.rumble()
+        else -> 0
+    }
 
     @Synchronized fun input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
         if (!playing || generation.get() != epoch) return
         if (ps5 && type != 8) {
             if (type == 5) Ps5Native.refreshVideo()
-            if (type == 14) Ps5Native.hold(x == 1)
             if (type == 13 && (x in 4..7 || x in 12..15)) {
                 val token = generation.get()
                 io.execute {
@@ -206,7 +222,7 @@ internal class PcConnection(private val context: () -> Context?) {
             return
         }
         // Guard the transport too, including the interval before the next status poll.
-        if ((type == 0 || type == 1 || type == 2 || type == 6) && gamepad.forwarding()) return
+        if ((type == 0 || type == 1 || type == 2 || type == 6) && (gamepad.forwarding() || vrPad.active())) return
         when (type) {
             9 -> { keyboard.route(x == 1); return }
             // Deliberate physical mouse events are independent of simulated XR pointers.
@@ -235,8 +251,25 @@ internal class PcConnection(private val context: () -> Context?) {
             5,6 -> Unit
             7 -> { release(); return }
             8 -> {
-                if (x == 1) release()
+                if (x == 1) { release(); vrPad.choose(false) }
                 gamepad.request(x == 1)
+                return
+            }
+            13 -> {
+                if (!vrPad.active() || !PcVrPad.rowKey(x)) return
+                val token = generation.get()
+                io.execute {
+                    if (token == generation.get()) {
+                        vrPad.rowKey(x,true)
+                        try { Thread.sleep(120) } finally { vrPad.rowKey(x,false) }
+                    }
+                }
+                return
+            }
+            // The VR controllers as the gamepad. The computer has one, so the other is unplugged first.
+            14 -> {
+                if (x == 1) { release(); gamepad.request(false) }
+                vrPad.choose(x == 1)
                 return
             }
             else -> return
@@ -269,25 +302,53 @@ internal class PcConnection(private val context: () -> Context?) {
             val login = request.optString("login")
             require(login.isEmpty() || login.matches(Regex("[0-9]{4}")))
             val rate = request.optInt("bitrate_mbps",15).coerceIn(5,50)
-            if (!Ps5Native.start(ip,keys,profile,rate*1000,request.optBoolean("hevc",true),login))
-                throw PcProblem("stream")
+            val wake = Ps5Wake(java.net.InetAddress.getByName(ip),keys,stale = ::stale)
+            val power = wake.power()
+            val asked = android.os.SystemClock.elapsedRealtime()
+            Log.i("Thru3D-PC","PS5 is ${power.name.lowercase()}")
+            if (power == Ps5Wake.Power.RESTING && !stale()) {
+                publish(epoch,"waking")
+                wokenIp = ip
+                wokenAt = asked
+                val awake = wake.wake(45_000)
+                Log.i("Thru3D-PC","PS5 awake=$awake after ${android.os.SystemClock.elapsedRealtime()-asked} ms")
+                if (!awake && !stale()) throw PcProblem("asleep")
+            }
+            if (stale()) return
+            val open = { Ps5Native.start(ip,keys,profile,rate*1000,request.optBoolean("hevc",true),login) }
+            // Also when the user left while it was waking and is back before Remote Play is.
+            val fresh = ip == wokenIp && asked-wokenAt < 60_000
+            val opened = if (!fresh) open() else Ps5Wake.persist(45_000,::stale,{
+                val stats = PcNative.stats()
+                if (stats[3] != 0) stats[3] else if (stats[0] > 0) 1 else 0
+            },open,Ps5Native::stop)
+            if (stale()) return
+            if (fresh) Log.i("Thru3D-PC","PS5 opened=$opened after ${android.os.SystemClock.elapsedRealtime()-asked} ms")
+            if (!opened) throw PcProblem("stream")
             synchronized(this) {
                 if (!stale()) {
                     playing = true
-                    publish(epoch,"playing",JSONObject().put("name","PS5").put("running",1))
+                    // Without an answer the console is off, elsewhere, or not allowed to wake by network.
+                    publish(epoch,"playing",JSONObject().put("name","PS5").put("running",1)
+                        .put("silent",power == Ps5Wake.Power.SILENT))
                 }
             }
             return
         }
         synchronized(lock) { cards.clear() }
         for (address in saved.keys()) card(address,9302,"PS5",true)
-        if (op == "scan") {
-            publish(epoch,"scanning")
-            runCatching {
-                Ps5Hosts.discover(::stale) { if (!stale()) card(it,9302,"PS5",saved.has(it)) }
-            }
-        }
-        publish(epoch,"list")
+        val search = op == "scan"
+        publish(epoch,if (search) "scanning" else "list")
+        var listed = !search
+        Ps5Wake.watch(300_000,3000,::stale,
+            known = { synchronized(lock) { cards.values.map { it.getString("ip") } } },
+            // Only a search shows consoles that are not paired.
+            discover = { found -> if (search) runCatching { Ps5Hosts.discover(::stale,found) } },
+            looked = { if (!listed) { listed = true; publish(epoch,"list") } },
+            power = { address -> runCatching {
+                Ps5Wake(java.net.InetAddress.getByName(address),ByteArray(0),stale = ::stale).power()
+            }.getOrDefault(Ps5Wake.Power.SILENT) },
+            tell = { address,power -> if (!stale()) card(address,9302,"PS5",saved.has(address),power) })
     }
 
     private fun halt() {
@@ -310,6 +371,7 @@ internal class PcConnection(private val context: () -> Context?) {
         if (operation == "scan" && playing) return -1
         keyboard.route(false)
         gamepad.request(false)
+        vrPad.choose(false)
         release()
         playing = false
         streamTrace = null

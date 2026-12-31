@@ -64,6 +64,9 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             4 * 1024 * 1024, body, method = method, form = form, errorDetail = errorDetail), Charsets.UTF_8)
         return if (raw.isBlank()) JSONObject() else JSONObject(raw)
     }
+    /** Servers whose dates and episode numbers the app goes by: the newer progress wins, a home row lists what
+     * can be resumed, and a season plays on by number. fnOS keeps to the headset's own record. */
+    private val keepsProgress get() = account.provider == "emby" || account.provider == "jellyfin"
     override fun capabilities(): JSONObject = MediaLibraryPresentation.capabilities(
         facets = listOf("genres", "tags", "performers", "studios"), navigation = listOf("genres", "tags", "folders"),
         sorts = listOf("created_at", "title", "date", "duration", "rating100") +
@@ -71,7 +74,9 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         filters = listOf("watched", "min_rating"), favoriteScope = "server", tree = true,
         excludes = if (account.provider == "emby") listOf("tags") else emptyList(), unclassified = listOf("genres", "tags"))
         .put("home_layout", "libraries").put("artwork", true).put("photos", true)
-        .put("home_resume", account.provider == "emby")
+        .put("home_resume", keepsProgress)
+        // fnOS names every person the same way and is not known to keep a star on one.
+        .put("favorite_people", keepsProgress)
         // Home rows of each library's newest items; fnOS answers Items/Latest the same way (checked 2026-12-03).
         .put("home_latest", account.provider in setOf("emby", "jellyfin", "fnos"))
     fun login(username: String, password: String, step: (String) -> Unit = {}): MediaServerAccount {
@@ -133,7 +138,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     /** Resume and DatePlayed serve different purposes. Keep the ordinary query for finished titles.
      * This runs as an independent, cancellable request after the libraries have been displayed. */
     fun homeResume(): JSONObject {
-        mediaRequire(account.provider == "emby", "Server query unsupported")
+        mediaRequire(keepsProgress, "Server query unsupported")
+        // Jellyfin keeps this address for older clients and always answers by last played, newest first.
         val args = linkedMapOf<String, Any>("MediaTypes" to "Video", "Recursive" to true, "SortBy" to "DatePlayed",
             "StartIndex" to 0, "Limit" to 18, "EnableUserData" to true, "Fields" to "PrimaryImageAspectRatio",
             "EnableImageTypes" to "Primary,Backdrop,Thumb", "ImageTypeLimit" to 1)
@@ -146,7 +152,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return JSONObject().put("resume", JSONArray(rows))
     }
 
-    private fun embyProgress(row: JSONObject, state: JSONObject) {
+    private fun serverProgress(row: JSONObject, state: JSONObject) {
         // Blank dates and the DateTime.MinValue sentinel don't establish which device watched last.
         val played = state.text("LastPlayedDate").takeIf { it.isNotBlank() && !it.startsWith("0001-") }
             ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
@@ -173,10 +179,10 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
                 "ImageTypeLimit" to 128)
             val watched = get("Users/${user()}/Items", args).getJSONArray("Items").summaries { item ->
                 val state = item.optJSONObject("UserData") ?: JSONObject()
-                val dated = if (account.provider == "emby") state.text("LastPlayedDate").let { it.isNotBlank() && !it.startsWith("0001-") }
+                val dated = if (keepsProgress) state.text("LastPlayedDate").let { it.isNotBlank() && !it.startsWith("0001-") }
                     else state.optString("LastPlayedDate").isNotBlank()
                 state.optLong("PlaybackPositionTicks") > 0 || state.optInt("PlayCount") > 0 || state.optBoolean("Played") ||
-                    dated || (account.provider == "emby" && state.optDouble("PlayedPercentage", 0.0) > 0)
+                    dated || (keepsProgress && state.optDouble("PlayedPercentage", 0.0) > 0)
             }.filter { !it.optBoolean("container") }
             home.put("recent_opened", JSONArray(watched))
                 .put("resume", JSONArray(watched.filter { it.optLong("position_ms") > 0 &&
@@ -244,7 +250,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .put("watched", progress?.optBoolean("Played") == true)
             .put("duration_ms", raw.optLong("RunTimeTicks").coerceAtLeast(0) / 10000)
             .put("position_ms", (progress?.optLong("PlaybackPositionTicks") ?: 0L).coerceAtLeast(0) / 10000)
-            .apply { if (account.provider == "emby") embyProgress(this, progress ?: JSONObject()) }
+            .apply { if (keepsProgress) serverProgress(this, progress ?: JSONObject()) }
     }
 
     /** Playback needs all playable numbers, including short seasons and episodes outside the picker's group.
@@ -381,7 +387,8 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
     }
     override fun browse(request: JSONObject): JSONObject {
         val page = request.optInt("page", 1).coerceIn(1, 100000)
-        if (account.provider == "emby" && request.optString("mode") == "episode_queue") return episodeQueue(request, page)
+        if (keepsProgress && request.optString("mode") == "episode_queue") return episodeQueue(request, page)
+        if (request.optString("mode") == "people") return favoritePeople(request, page)
         if (account.provider == "fnos" && request.optString("mode") == "folders" && request.optString("parent_type") in setOf("Series", "Season")) {
             return fnosChildren(request, page)
         }
@@ -831,6 +838,38 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val (total, open) = pageTotal(result.optInt("TotalRecordCount", nodes.size), (page - 1) * 48, nodes.size)
         return JSONObject().put("entries", JSONArray(nodes)).put("total", total).put("page", page).apply { if (open) put("total_open", true) }
     }
+    /** The people starred on the server, by name. A Jellyfin may ignore where a page of people starts, so there
+     * the list is read whole and handed over as one page. */
+    private fun favoritePeople(request: JSONObject, page: Int): JSONObject {
+        mediaRequire(keepsProgress, "Server query unsupported")
+        val args = linkedMapOf<String, Any>("UserId" to user(), "Recursive" to true, "Filters" to "IsFavorite",
+            "SortBy" to "SortName", "SortOrder" to "Ascending", "Fields" to "PrimaryImageAspectRatio", "ImageTypeLimit" to 1)
+        val q = request.optString("q").take(200)
+        if (q.isNotBlank()) args["SearchTerm"] = q
+        if (account.provider == "jellyfin") {
+            val all = get("Persons", args).getJSONArray("Items").records().sortedBy { it.text("Name").lowercase(java.util.Locale.ROOT) }
+            return JSONArray(if (page == 1) all else emptyList<JSONObject>()).mediaPage(all.size, page, "Id", ::personNode)
+        }
+        var start = (page - 1) * 48
+        // After a star was taken off, the next page starts after what is still listed.
+        if (page > 1 && request.has("start_index")) start = request.optInt("start_index").coerceIn(0, start)
+        args["StartIndex"] = start; args["Limit"] = 48
+        val result = get("Persons", args)
+        val items = result.getJSONArray("Items")
+        val (total, open) = pageTotal(result.optInt("TotalRecordCount"), start, items.length())
+        return items.mediaPage(total, page, "Id", ::personNode).apply { if (open) put("total_open", true) }
+    }
+    /** One person as a film's own list of people gives them, with the star that list leaves out. */
+    fun person(request: JSONObject): JSONObject = JSONObject().put("person", personNode(item(mediaId(request.getString("scene_id")))))
+    private fun personNode(data: JSONObject): JSONObject {
+        val id = mediaId(data.opt("Id")?.toString().orEmpty()); val name = data.text("Name").take(256)
+        val portrait = data.optJSONObject("ImageTags")?.text("Primary").orEmpty()
+        return JSONObject().put("id", id).put("kind", "person").put("name", name).put("title", name)
+            .put("favorite", data.optJSONObject("UserData")?.optBoolean("IsFavorite") ?: false).apply {
+                if (portrait.isNotBlank()) put("cover_image", imageNode(id, "Primary", 0, portrait))
+                put("has_cover", has("cover_image"))
+            }
+    }
     override fun favorite(request: JSONObject): JSONObject {
         val id = mediaId(request.getString("scene_id")); val selected = request.getBoolean("favorite")
         val data = get("Users/${user()}/FavoriteItems/${pathId(id)}", method = if (selected) "POST" else "DELETE")
@@ -879,21 +918,21 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             .put("watched", userData.optBoolean("Played")).put("position_ms", userData.optLong("PlaybackPositionTicks").coerceAtLeast(0) / 10000)
             .put("genres", facets(data, "GenreItems", "Genres", true)).put("tags", facets(data, "TagItems", "Tags", true))
             .put("performers", facets(data, "People", "", false)).put("studios", facets(data, "Studios", "", false))
-        if (account.provider == "emby" && !container && !photo) embyProgress(result, userData)
+        if (keepsProgress && !container && !photo) serverProgress(result, userData)
         val tags = data.optJSONObject("ImageTags") ?: JSONObject()
         for ((input, output) in mapOf("ParentId" to "parent_id", "SeasonId" to "season_id", "SeriesId" to "series_id")) {
             appIdOrNull(data.text(input))?.let { result.put(output, it) }
         }
         if (data.text("SeriesName").isNotBlank()) result.put("series_title", data.text("SeriesName").take(256))
-        if (account.provider == "emby" && data.text("Type") in setOf("Season", "Episode")) {
+        if (keepsProgress && data.text("Type") in setOf("Season", "Episode")) {
             val season = data.optInt(if (data.text("Type") == "Season") "IndexNumber" else "ParentIndexNumber", -1)
             if (season in 0..99999) result.put("season_number", season)
         }
-        if (account.provider == "emby" && data.optString("Type") == "Episode" && data.optInt("ParentIndexNumber", -1) != 0) {
+        if (keepsProgress && data.optString("Type") == "Episode" && data.optInt("ParentIndexNumber", -1) != 0) {
             val number = data.optInt("IndexNumber")
             if (number in 1..99999) result.put("episode_number", number)
             if (unavailableEpisode(data)) result.put("unavailable", true)
-        } else if (account.provider == "emby" && data.optString("Type") == "Episode") {
+        } else if (keepsProgress && data.optString("Type") == "Episode") {
             // A special is numbered for the eye only: the episode picker, the playing order and the
             // comment and subtitle searches would take episode_number for one of an ordinary season.
             data.optInt("IndexNumber").takeIf { it in 1..99999 }?.let { result.put("special_number", it) }

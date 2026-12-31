@@ -28,6 +28,103 @@ func _initialize() -> void: run.call_deferred()
 
 func toward(point: Vector3) -> Array: return [EYE, (point - EYE).normalized()]
 
+## An open book has no panel: the dot is under its pages and carries it, for every pointer with no grip.
+func books(app: App) -> void:
+	app._late.need("book")
+	var book: Node3D = app.book
+	var dot: Node3D = app.eye_move_handle
+	app.recent_menu.visible = false; app.hand_pointers["right_hand"].down = false
+	book.active = true; book.visible = true; book.count = 10; book.page = 2; book._arrive = 0.4
+	book.head_provider = func(): return app.head
+	var ground := {"y": -5.0}
+	book.floor_provider = func(): return ground.y
+	app.aim = [EYE, Vector3.RIGHT]
+	book.recenter()
+	app._update_eye_move_handle()
+	check(not dot.visible, "A book still on its way has no dot")
+	book._arrive = 1.0; book.recenter()
+	for single in [false, true]:
+		book.single = single; book._layout()
+		for size in book.SIZES.size():
+			for reach in book.REACHES.size():
+				book.size_step = size; book.reach_step = reach; book._layout(); book._place()
+				app._update_eye_move_handle()
+				check(dot.visible and dot.menu == book and is_zero_approx(dot.local.x), "Its dot is under the middle of what is read (single %s, size %d, reach %d)" % [single, size, reach])
+				var edge: Vector3 = book.model.to_global(Vector3(0, -book.model.page_size.y * 0.5 - 0.012, 0)); edge.x = dot.global_position.x
+				var apart := rad_to_deg((edge - EYE).angle_to(dot.global_position - EYE))
+				check(apart > Handle.KEEP_DEGREES and apart < 4.0, "clear of a pinch on the page, and near it (%.2f degrees, size %d, reach %d)" % [apart, size, reach])
+				check(book.model.hit(EYE, (dot.global_position - EYE).normalized()).is_empty(), "off the pages")
+	book.single = false; book.size_step = book.DEFAULT_SIZE; book.reach_step = book.DEFAULT_REACH; book._layout(); book._place()
+	# Low over the floor, it comes nearer rather than below the boards.
+	var free: Vector3 = book.to_global(book.move_dot_point())
+	ground.y = free.y + 0.05
+	var lifted: Vector3 = book.to_global(book.move_dot_point())
+	check(is_equal_approx(lifted.y, ground.y + book.DOT_FLOOR) and rad_to_deg((lifted - EYE).angle_to(free - EYE)) < 0.05, "Over a floor the dot stays above it, seen at the same place")
+	ground.y = -5.0
+	app._update_eye_move_handle()
+	# A page takes its pinch as before; the ring has the view to itself.
+	app.aim = toward(book.model.to_global(Vector3(0.2, -0.27, 0)))
+	app._update_eye_move_handle()
+	check(not dot.hovered("right_hand") and not app._eye_handle_press("right_hand"), "The last line of a page is not the dot's")
+	book.bar.open(); app._update_eye_move_handle()
+	check(not dot.visible, "With the ring open there is no dot")
+	book.bar.dismiss(); app._update_eye_move_handle()
+	# Pinched by a hand, the eyes or the mouse, it carries the book.
+	var turned: int = book.page
+	for source in ["eyes", "hand", "mouse"]:
+		app.gaze_pinch._gaze_reported = source == "eyes"
+		app.gaze_pinch._driving = {"left_hand": true, "right_hand": true} if source == "eyes" else {}
+		app.hand_pointers["right_hand"].source = "hand" if source == "hand" else "none"
+		app.mouse_pointer.owning = source == "mouse"
+		book.recenter(); app.aim = [EYE, Vector3.RIGHT]; app._update_eye_move_handle()
+		check(dot.visible and dot.menu == book, "The dot is there: " + source)
+		app.aim = toward(dot.global_position); app._update_eye_move_handle()
+		check(app._gaze_lands("right_hand", app.aim), "The eyes land on it")
+		var before: Transform3D = book.global_transform
+		app._book_trigger = {"left_hand": true}
+		if source == "mouse":
+			app._external_press = true
+			check(app._eye_handle_press("right_hand"), "The mouse takes it")
+			app._external_press = false
+		else:
+			app.hand_pointers["right_hand"].down = true; app.hand_pointers["right_hand"].ray = app.aim
+			app._dispatch_hand_input({"right_hand": {"pressed": true, "down": true, "source": "hand", "tracked": true}})
+		check(app.interface_move.capture.get("eye_handle", false) and app.interface_move.capture.targets[0].node == book, "It holds the book: " + source)
+		check(app._book_trigger.is_empty() and not book.bar.visible, "and neither turns a page nor calls the ring")
+		var swung: Vector3 = (app.aim[1] as Vector3).rotated(Vector3.UP, deg_to_rad(-25)).rotated(Vector3.RIGHT, deg_to_rad(8))
+		for step in 10:
+			app.aim = [EYE, (app.aim[1] as Vector3).slerp(swung, (step + 1) / 10.0).normalized()]
+			app.hand_pointers["right_hand"].ray = app.aim
+			app._update_interface_move(); app._update_eye_move_handle(); app._book_tick(0.011)
+		check(book.global_position.x > before.origin.x + 0.8 and dot.held, "The book follows: %s (%s -> %s)" % [source, before.origin, book.global_position])
+		check(dot.global_position.distance_to(book.to_global(dot.local)) < 0.001 and rad_to_deg((dot.global_position - EYE).angle_to(app.aim[1])) < 1.0, "its dot under the ray")
+		check(absf(book.global_basis.x.normalized().y) < 0.001 and book.page == turned and book._turn.is_empty(), "upright, on the same page")
+		check(is_equal_approx(book.global_position.distance_to(EYE), before.origin.distance_to(EYE)), "as far away as it was")
+		app.hand_pointers["right_hand"].down = false
+		if source == "mouse": app._on_pointer_release("trigger_click", "right_hand")
+		app._update_eye_move_handle()
+		check(app.interface_move.capture.is_empty() and book._carried is Transform3D, "Let go, it stays there: " + source)
+		var kept: Transform3D = book.global_transform
+		book._place()
+		check(book.global_transform.is_equal_approx(kept), "also when it is placed again")
+	app.mouse_pointer.owning = false; app.hand_pointers["right_hand"].source = "none"
+	app.gaze_pinch._gaze_reported = true; app.gaze_pinch._driving = {"left_hand": true, "right_hand": true}
+	# Put away by something else while held.
+	app.aim = [EYE, Vector3.RIGHT]; app._update_eye_move_handle()
+	app.aim = toward(dot.global_position); app._update_eye_move_handle()
+	app.hand_pointers["right_hand"].down = true; app.hand_pointers["right_hand"].ray = app.aim
+	app._dispatch_hand_input({"right_hand": {"pressed": true, "down": true, "source": "hand", "tracked": true}})
+	book.active = false; book.visible = false
+	app._update_eye_move_handle()
+	check(app.interface_move.capture.is_empty() and not dot.visible, "A book put away takes its dot along")
+	app.hand_pointers["right_hand"].down = false
+	# A controller carries it by its grip and sees none.
+	book.active = true; book.visible = true
+	app.gaze_pinch._driving = {}; app.gaze_pinch._gaze_reported = false; app._update_eye_move_handle()
+	check(not dot.visible, "A controller sees no dot under a book")
+	app.gaze_pinch._driving = {"left_hand": true, "right_hand": true}; app.gaze_pinch._gaze_reported = true
+	book.active = false; book.visible = false; book._carried = null; app._book_trigger.clear()
+
 func run() -> void:
 	# The handle by itself.
 	var menu: Node3D = Menu.new()
@@ -186,6 +283,8 @@ func run() -> void:
 		check(app._book_waving(), "With hands that point themselves the wave is as before")
 		app.gaze_pinch._gaze_reported = true
 		app.book.active = false; library.visible = true
+	await books(app)
+	library.visible = true; app.head = Transform3D(Basis.IDENTITY, EYE); app.aim = [EYE, Vector3.RIGHT]
 	# A picture-in-picture window: the dot is under its bar, and only while the bar shows.
 	library.visible = false
 	app.video.pip.set_count(1, app.head)

@@ -155,6 +155,7 @@ const PlaybackMenuDepth := preload("res://scripts/playback_menu_depth.gd")
 const ScreenAdjustmentGrid := preload("res://scripts/screen_adjustment_grid.gd")
 const SeekPolicy := preload("res://scripts/seek_policy.gd")
 const SeekStep := preload("res://scripts/seek_step.gd")
+const CaptureView := preload("res://scripts/capture_view.gd")
 const SpeedHold := preload("res://scripts/speed_hold.gd")
 const TrackLanguage := preload("res://scripts/track_language.gd")
 const SoundField := preload("res://scripts/sound_field.gd")
@@ -164,6 +165,9 @@ const SoundEarsPage := preload("res://scripts/sound_ears_page.gd")
 var ears_page := SoundEarsPage.new(self)
 const DanmakuForm := preload("res://scripts/danmaku_form.gd")
 var danmaku_form := DanmakuForm.new(self)
+const CaptureName := preload("res://scripts/capture_name.gd")
+const CaptureNamePage := preload("res://scripts/capture_name_page.gd")
+var name_page := CaptureNamePage.new(self)
 const VideoAuto3D := preload("res://scripts/video_auto_3d.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
@@ -216,7 +220,7 @@ const SETTING_PAGES := {
 	"privacy": [GENERAL_TAB, "Privacy settings"], "storage": [GENERAL_TAB, "Storage and cache"],
 	"report": [GENERAL_TAB, "Report a problem"],
 	"interface": [DISPLAY_TAB, "Interface and control bar"], "rendering": [DISPLAY_TAB, "Rendering and performance"],
-	"matching": [VIDEO_TAB, "Automatic mode matching"],
+	"names": [VIDEO_TAB, "Naming rule for screenshots and recordings"], "matching": [VIDEO_TAB, "Automatic mode matching"],
 	"output": [VIDEO_TAB, "Picture quality and performance"], "depth": [VIDEO_TAB, "2D to 3D"],
 	"alpha": [VIDEO_TAB, "Video passthrough (Alpha)"], "subtitles": [VIDEO_TAB, "Audio and subtitles"],
 	"placement": [VIDEO_TAB, "Subtitle position"], "listening": [VIDEO_TAB, "Live captions"],
@@ -684,6 +688,7 @@ func dismiss() -> void:
 	network_settings.leave()
 	system_text_input.cancel()
 	if settings_page == DanmakuForm.PAGE: danmaku_form.shut()
+	name_page.hush()
 	_stop_audio_preview()
 	var cancel_audio := audio_import_mode
 	var cancel_subtitle := subtitle_picker_mode
@@ -923,7 +928,7 @@ func _on_choice_changed(key: String, value: Variant) -> void:
 	if voice_manager.sample.choose(key, value): return
 	if controls_page.choose(key, value): return
 	if network_settings.choose(key, value): return
-	if ears_page.choose(key, value): return
+	if ears_page.choose(key, value) or name_page.choose(key, value): return
 	if translation_settings.choose(key, value): return
 	setting_changed.emit(key, value)
 	if key.begins_with("listening_") and section == Section.TOOLBOX and speech_page(): translation_settings.home.speech_chosen()
@@ -2353,6 +2358,7 @@ func _update_highlights() -> void:
 		if shader != SURFACE and shader != server_browser.gallery.BUTTON_OUTLINE: continue
 		button["media_hovered"] = hovered
 		if material.get_shader_parameter("hovered") != hovered:
+			if hovered: material.set_shader_parameter("hover_strength", UiTheme.EYE_FRAME if _eyes_only(button.target) else 1.0)
 			material.set_shader_parameter("hovered", hovered); changed.append(button.node)
 	if media and focused_artwork.is_empty():
 		for region in _hover_regions:
@@ -3012,6 +3018,12 @@ func _rebuild_rows() -> void:
 					SpeedHold.RATES.map(func(rate): return {"value": rate, "label": SpeedHold.label(rate)}))
 				hold_row.info = "Grip + trigger + stick up by default. Change it in Controls > Controllers"
 				rows.append(hold_row)
+				for capture in CaptureView.TITLES:
+					if settings.get(capture) == null: continue # Nothing to choose where only the file's own picture can be saved.
+					var capture_row := _choice_row(CaptureView.TITLES[capture], capture, CaptureView.normalize(settings[capture], capture), CaptureView.options(capture))
+					if capture == CaptureView.KEY: capture_row.info = CaptureView.INFO
+					rows.append(capture_row)
+				if settings.get(CaptureName.KEY) != null: rows.append(_page_link(CaptureNamePage.PAGE, CaptureName.summary(settings[CaptureName.KEY])))
 				rows.append(_page_link("matching"))
 				rows.append(_page_link("output"))
 				rows.append(_page_link("depth"))
@@ -3080,7 +3092,7 @@ func _rebuild_rows() -> void:
 		rows.assign(web_video.rows())
 	if compact:
 		if section == Section.MEDIA_SERVER:
-			rows.assign(rows.filter(func(row): return row.has("scene") or row.has("container_node") or row.has("library") or row.has("server_account") or row.has("open_libraries")))
+			rows.assign(rows.filter(func(row): return row.has("scene") or row.has("container_node") or row.has("person") or row.has("library") or row.has("server_account") or row.has("open_libraries")))
 		else:
 			rows.assign(rows.filter(func(row): return not row.has("smb_found")))
 	rows.assign(rows.filter(_visible_media_row))
@@ -3588,7 +3600,7 @@ func _activate(target: int) -> void:
 		setting_changed.emit("subtitle_task_command", _subtitle_task_buttons[target].duplicate()); return
 	if _subtitle_home() and translation_settings.home.action(target): return
 	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.action(target): return
-	if danmaku_form.action(target): return
+	if danmaku_form.action(target) or name_page.action(target): return
 	if _audio_preview_rows.has(target):
 		var row: Dictionary = _audio_preview_rows[target]
 		_audio_preview_scope = _audio_preview_scope_key()
@@ -4856,7 +4868,7 @@ func _draw() -> void:
 		hint.modulate = MUTED
 	# Not under the choice of ears, where Restart and Exit would be taken for the test's own.
 	# Nor under the danmaku service's form, whose own buttons stand there.
-	if section == Section.SETTINGS and settings_page != SoundEarsPage.PAGE and not danmaku_form.shown():
+	if section == Section.SETTINGS and settings_page != SoundEarsPage.PAGE and not danmaku_form.shown() and not name_page.shown():
 		var place := _session_action(0)
 		_button(RESTART_APP, I18n.t("Restart app"), place.get_center(), place.size, true, "refresh")
 		_style_action(_buttons.back(), app_actions.titles("restart_app"))
@@ -5046,6 +5058,7 @@ func _draw_rows() -> void:
 	if section == Section.SETTINGS and settings_page == "voices" and not archives.browsing: _draw_voices(); return
 	if ears_page.shown(): ears_page.draw(); return
 	if danmaku_form.shown(): danmaku_form.draw(); return
+	if name_page.shown(): name_page.draw(); return
 	if local_library.listing(): server_browser.prune_home_waits()
 	if speech_page(): _draw_speech(); return
 	if _subtitle_home(): translation_settings.home.draw(); return
@@ -5413,6 +5426,7 @@ func open_settings_page(page: String, key: String = "") -> void:
 	tab = SETTING_PAGES[page][0]; settings_page = page; scroll = 0.0
 	if page == "report": setting_changed.emit("diagnostic_log", "recent")
 	if page == DanmakuForm.PAGE: danmaku_form.open()
+	if page == CaptureNamePage.PAGE: name_page.open()
 	refresh()
 	if key.is_empty(): return
 	var index := rows.find_custom(func(row): return row.get("key") == key)
@@ -5420,7 +5434,7 @@ func open_settings_page(page: String, key: String = "") -> void:
 
 func close_settings_page() -> bool:
 	if settings_page.is_empty(): return false
-	if ears_page.back(): return true
+	if ears_page.back() or name_page.back(): return true
 	var from := _settings_from
 	_leave_settings_page()
 	choices.reset(); _drag.clear(); _fling = 0.0
@@ -5445,6 +5459,7 @@ func _leave_settings_page() -> void:
 	var left := settings_page
 	if left == "report": system_text_input.cancel("diagnostic_note")
 	if left == DanmakuForm.PAGE: danmaku_form.shut()
+	if left == CaptureNamePage.PAGE: name_page.shut()
 	settings_page = ""; _settings_from = {}; _confirm = ""
 	if left == "speech": setting_changed.emit("listening_model", "dismiss") # Looking at a language ends with its page.
 	if left == "voices": setting_changed.emit(NarrationModels.KEY, "dismiss")
@@ -5469,6 +5484,7 @@ func _settings_page_rows(page: String, settings: Dictionary) -> Array:
 		"listening": return _subtitle_group_rows(settings, "listening")
 		"ears": return [{"title": "", "speech": true, "enabled": false}] if settings.get(SoundEars.KEY) != null else [] # Drawn by ears_page.
 		"speech", "voices": return [{"title": "", "speech": true, "enabled": false}] # Drawn by _draw_speech and _draw_voices.
+		"names": return [{"title": "", "speech": true, "enabled": false}] if settings.get(CaptureName.KEY) != null else [] # Drawn by name_page.
 		"danmaku": return _danmaku_rows(settings)
 		"danmaku_service": return [{"title": "", "speech": true, "enabled": false}] # Drawn by danmaku_form.
 		"builds": return _build_rows()
@@ -6068,7 +6084,7 @@ func _reading_jacket(row: Dictionary, parent: Node3D) -> MeshInstance3D:
 	var jacket := _quad(Vector2(0.104,0.15),Vector3(0,0.04,0.005),Color.from_hsv(float(str(row.title).hash()%360)/360.0,0.48,0.43),13)
 	parent.add_child(jacket)
 	jacket.add_child(_quad(Vector2(0.005,0.143),Vector3(-0.043,0,0.001),Color(1,1,1,0.35),14))
-	var lines: Array[String] = server_browser.wrapped_lines(str(row.title).get_basename(),0.078,13)
+	var lines: Array[String] = server_browser.wrapped_lines(str(row.title).get_basename(),0.078,13,3)
 	var name := _label("\n".join(lines.slice(0,3)),Vector3(0.005,0.013,0.002),13,jacket)
 	name.modulate = Color.WHITE; name.render_priority = 15
 	var format := str(row.uri).get_extension().to_upper()

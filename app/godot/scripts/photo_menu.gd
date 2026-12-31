@@ -124,8 +124,20 @@ const PHOTO_GRADE_PRESET := 986071
 const PHOTO_GRADE_PAGE := 986075
 const PHOTO_GRADE_RESET := 986078
 const PHOTO_GRADE_REUSE := 986081
-const LAYOUT_ORDER := [0, 4, 1, 2, 3]
-const LAYOUT_ICONS := ["image", "photo_sides", "photo_wall", "memory", "magazine"]
+const LAYOUT_ROWS := [[0, 4, 5, 6], [1, 2, 3]] # what reads one after another, then what shows many at once
+const LAYOUT_ICONS := ["image", "photo_sides", "photo_wall", "memory", "magazine", "comic_strip", "comic_ring"]
+# Vertical strip and wrap-around (comic_wrap.gd)
+const PHOTO_WRAP_LAYOUT := 986110 # plus the layout, 5 or 6
+const PHOTO_WRAP_ADJUST := 986120
+const PHOTO_WRAP_PRESET := 986121 # four of them
+const PHOTO_WRAP_RECENTER := 986125
+const PHOTO_WRAP_DEFAULTS := 986126
+const PHOTO_WRAP_CANCEL := 986127
+const PHOTO_WRAP_DONE := 986128
+const PHOTO_WRAP_HEIGHT := 986129
+const PHOTO_WRAP_WIDTH := 986130
+const NOT_IN_WRAP := "Not available in this layout. Switch to Single image or Magazine / Comics."
+var _wrap_open := false
 const PHOTO_WALL_ROWS := 490
 var _layout_open := false
 var _wall_rows_open := false
@@ -228,6 +240,7 @@ func _reset_navigation() -> void:
 	_layout_open = false
 	_wall_rows_open = false
 	_magazine_order_open = false
+	_wrap_open = false
 
 func navigate_back() -> bool:
 	if _confirm_detail:
@@ -236,7 +249,8 @@ func navigate_back() -> bool:
 		return true
 	if online.back(): return true
 	if has_pointer_capture() or not choices.opened.is_empty(): return super.navigate_back()
-	if _magazine_order_open: _magazine_order_open = false
+	if _wrap_open: _wrap_open = false
+	elif _magazine_order_open: _magazine_order_open = false
 	elif _wall_rows_open: _wall_rows_open = false
 	elif _layout_open: _layout_open = false
 	elif _gallery_open: _gallery_open = false
@@ -275,6 +289,13 @@ func refresh_values() -> void:
 		else:
 			_refresh_adjustments(); _update_highlights()
 		return
+	if _adjustment == "comic_wrap":
+		var choices_changed: bool = _wrap_shape(latest) != _wrap_shape(_state)
+		_state = latest
+		if not _wrapping(): _finish_adjustment(); _adjustment = ""; _draw()
+		elif choices_changed and not has_pointer_capture(): _draw()
+		else: _refresh_adjustments(); _update_highlights()
+		return
 	if _adjustment == "photo_view":
 		var layout_changed: bool = latest.get("can_mirror", false) != _state.get("can_mirror", false) or latest.get("geometry", 0) != _state.get("geometry", 0) or latest.get("has_image", false) != _state.get("has_image", false) or latest.get("layout", 0) != _state.get("layout", 0) or (int(latest.get("gallery_focus", -1)) < 0) != (int(_state.get("gallery_focus", -1)) < 0) \
 			or latest.get("native_stereo", false) != _state.get("native_stereo", false) or latest.get("loading", false) != _state.get("loading", false) \
@@ -298,6 +319,7 @@ func refresh_values() -> void:
 			detail = layout.get("panorama_model", {}).duplicate()
 			detail.erase("percent")
 			layout["panorama_model"] = detail
+			layout["wrap"] = _wrap_shape(layout) # not the place, which moves all the time
 		# The music clock is not drawn here. Its regular updates must not rebuild
 		# photo buttons and clear the ray hover, pointer dot and tooltip.
 		for key in ["translation_state", "translation_count", "translation_total", "translation_provider", "comic_state", "comic_voiceless", "comic_speech", "comic_ready_audio", "comic_readable", "comic_candidates", "depth_strength", "depth_position", "depth_requested", "depth_enabled", "depth_error", "stereo_strategy", "stereo_ready", "render_strength", "portrait_enabled", "portrait_warmup", "loading_caption", "audio_storage", "audio_position", "audio_duration", "screen_rotation"]:
@@ -443,15 +465,21 @@ func _draw_bar() -> void:
 	_draw_favorite(Vector2(_bar_action_x(FAVORITE), 0.215))
 	if not music_quick: music_quick = preload("res://scripts/music_quick_controls.gd").new(self, func(): action_requested.emit("music_toggle"))
 	_draw_photo_music()
-	var layout := clampi(int(_state.get("layout", 0)), 0, 4)
+	var layout := clampi(int(_state.get("layout", 0)), 0, 6)
 	var layout_caption := I18n.t("Portrait passthrough" if portrait else Photo.Gallery.NAMES[layout])
 	if layout == 2 and not portrait: layout_caption += " · " + I18n.t(["1 row", "2 rows", "3 rows"][clampi(int(_state.get("wall_rows", 1)), 1, 3) - 1])
-	if layout == 4: layout_caption += " · " + I18n.t("Right to left" if _state.get("magazine_rtl", false) else "Left to right")
+	if layout in [4, 6]: layout_caption += " · " + I18n.t("Right to left" if _state.get("magazine_rtl", false) else "Left to right")
 	_draw_layout_choice(layout, layout_caption, has_selection and not portrait)
 	if layout in [2,3] and not portrait and not _depth_open and int(_state.get("gallery_focus", -1)) < 0:
 		_round(PHOTO_SHUFFLE, "photo_batch" if layout == 2 else "dice", Vector2(_bar_action_x(PHOTO_SHUFFLE), 0.215), 0.08, has and not swapping, false, I18n.t("Next group" if layout == 2 else "Shuffle memories"))
 	if portrait or int(_state.get("gallery_focus", -1)) >= 0:
 		_round(PHOTO_RETURN, "up", Vector2(_bar_action_x(PHOTO_RETURN), 0.215), 0.08, true, false, I18n.t("Back"))
+	if _wrapping():
+		for button in _buttons:
+			if button.target in [PHOTO_INSPECT, PHOTO_AUTOPLAY, PHOTO_PORTRAIT, PHOTO_DEPTH, MODE, PHOTO_SPLAT, PHOTO_SPLAT_DETAIL]:
+				_set_button_enabled(button, false)
+				_photo_reason(button, NOT_IN_WRAP)
+			elif button.target == PHOTO_ADJUST: _tips[PHOTO_ADJUST] = I18n.t("Adjust layout")
 	_expand_bar_action_hits()
 	_place_device_status(Vector2(0, -0.175))
 	_draw_photo_options()
@@ -506,13 +534,117 @@ func _draw_layouts() -> void:
 				_buttons.back().base_color = SELECTED
 				_icon("check", Vector3(0.105, 0.040, 0.006), 0.028, ACCENT, _buttons.back().node)
 		return
-	var order: Array = [0, 4] if _state.get("archive_mode", false) else LAYOUT_ORDER
-	for slot in order.size():
-		var i: int = order[slot]
-		_button(PHOTO_LAYOUT_BASE + i, I18n.t(Photo.Gallery.NAMES[i]), Vector2((slot - (order.size() - 1) * 0.5) * 0.29, 0.46), Vector2(0.275, 0.13), true, LAYOUT_ICONS[i])
-		if i == int(_state.get("layout", 0)):
-			_buttons.back().base_color = SELECTED
-			_icon("check", Vector3(0.105, 0.040, 0.006), 0.028, ACCENT, _buttons.back().node)
+	if _wrap_open and _wrapping():
+		_draw_wrap_choices(); return
+	var rows: Array = [LAYOUT_ROWS[0]] if _state.get("archive_mode", false) else LAYOUT_ROWS
+	for line in rows.size():
+		var order: Array = rows[line]
+		for slot in order.size():
+			var i: int = order[slot]
+			_button(PHOTO_LAYOUT_BASE + i if i < 5 else PHOTO_WRAP_LAYOUT + i, I18n.t(Photo.Gallery.NAMES[i]),
+				Vector2((slot - (order.size() - 1) * 0.5) * 0.29, 0.46 + line * 0.145), Vector2(0.275, 0.13), true, LAYOUT_ICONS[i])
+			if i == int(_state.get("layout", 0)): _check_choice()
+
+func _check_choice(at := Vector2(0.105, 0.040)) -> void:
+	_buttons.back().base_color = SELECTED
+	_icon("check", Vector3(at.x, at.y, 0.006), 0.028, ACCENT, _buttons.back().node)
+
+func _wrapping() -> bool: return not str(_state.get("wrap", {}).get("kind", "")).is_empty()
+
+## What a redraw depends on.
+static func _wrap_shape(state: Dictionary) -> Array:
+	var wrap: Dictionary = state.get("wrap", {})
+	return [wrap.get("kind", ""), roundi(float(wrap.get("span", 0))), wrap.get("fit", ""), wrap.get("long", false)]
+
+func _wrap_presets() -> Array: return Photo.Wrap.PRESETS[int(_state.get("layout", 5))]
+func _at_preset(degrees: float) -> bool: return absf(float(_state.wrap.get("span", 0)) - degrees) < 0.5
+
+## How much of the circle, which way the book runs, and the panel with the rest.
+func _draw_wrap_choices() -> void:
+	var ring: bool = _state.wrap.kind == "ring"
+	var presets := _wrap_presets()
+	for index in presets.size():
+		_button(PHOTO_WRAP_PRESET + index, "%d°" % presets[index], Vector2(-0.4375 + index * 0.185, 0.46), Vector2(0.17, 0.13))
+		if _at_preset(presets[index]): _buttons.back().base_color = SELECTED
+	_button(PHOTO_WRAP_ADJUST, I18n.t("Adjust layout"), Vector2(0.3875, 0.46), Vector2(0.275, 0.13), true, "adjust")
+	if not ring: return
+	for direction in 2:
+		_button(PHOTO_MAGAZINE_ORDER + direction, I18n.t("Left to right" if direction == 0 else "Right to left"), Vector2((direction - 0.5) * 0.29, 0.605), Vector2(0.275, 0.13), true, "magazine")
+		if bool(direction) == bool(_state.get("magazine_rtl", false)): _check_choice()
+	if _state.wrap.get("long", false):
+		_button(PHOTO_WRAP_LAYOUT + 5, I18n.t("Long pictures read better as a vertical strip"), Vector2(0, 0.735), Vector2(1.05, 0.10), true, "comic_strip")
+
+## The window of the strip or the ring. Its edges, corners and dot can be dragged as well while this is open.
+func _draw_wrap_page() -> void:
+	const HEIGHT := 0.63
+	const FOOT := 0.066
+	var ring: bool = _state.wrap.kind == "ring"
+	_photo_page("", HEIGHT)
+	var head := PHOTO_PAGE_TOP - 0.055
+	cards.header(I18n.t("Adjust layout"), head, CLOSE, PHOTO_ADJUST_BACK)
+	var hint := _label(I18n.t("You can also drag the edges, the corners and the dot"), Vector3(cards.right - 0.09, head, 0.004), 14)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; hint.modulate = MUTED
+	_fit_label(hint, 0.50)
+	var presets := []
+	for index in _wrap_presets().size():
+		var name := "%d°" % _wrap_presets()[index]
+		presets.append([PHOTO_WRAP_PRESET + index, name, name, _at_preset(_wrap_presets()[index])])
+	var rows := []
+	if ring:
+		rows = [[func(y: float) -> void: _photo_choices("Coverage", presets, 0.33, y), 2],
+			[func(y: float) -> void: _photo_choices("Fit", [[PHOTO_WRAP_HEIGHT, "Height", "Pages are equally high", _state.wrap.fit == "height"],
+				[PHOTO_WRAP_WIDTH, "Width", "Pages are equally wide", _state.wrap.fit == "width"]], 0.27, y), 2]]
+	else: rows = [[func(y: float) -> void: _photo_choices("Coverage", presets, 0.60, y), 1]]
+	var sizes: Vector2 = Photo.Wrap.SIZES[int(_state.layout)]; var far: Vector2 = Photo.Wrap.DISTANCES[int(_state.layout)]
+	var most := 350.0 if ring else 90.0
+	var sliders := [["wrap_before", "Left edge" if ring else "Upper edge", Vector3(5, most, 1)], ["wrap_after", "Right edge" if ring else "Lower edge", Vector3(5, most, 1)],
+		["wrap_turn", "Rotation" if ring else "Tilt", Vector3(-180, 180, 1) if ring else Vector3(-60, 60, 1)],
+		["wrap_size", "Page size" if ring else "Strip width", Vector3(sizes.x, sizes.y, 1)], ["wrap_distance", "Distance", Vector3(far.x, far.y, 0.1)]]
+	if ring: sliders.append(["wrap_gap", "Page gap", Vector3(Photo.Wrap.GAPS.x, Photo.Wrap.GAPS.y, 0.002)])
+	for index in sliders.size():
+		var slider: Array = sliders[index]
+		rows.append([func(y: float) -> void: _adjustment_row(450 + index, slider[0], slider[1], slider[2], y), 1])
+	var top := PHOTO_PAGE_TOP - 0.11; var bottom := PHOTO_PAGE_TOP - HEIGHT + 0.022
+	cards.pitch = cards.fit_pitch(rows, top - bottom - FOOT - cards.GAP, PHOTO_PAGE_ROW)
+	cards.flow(rows, top - cards.pitch * 0.5)
+	cards.close()
+	var foot := [[PHOTO_WRAP_RECENTER, "Recenter"], [PHOTO_WRAP_DEFAULTS, "Restore default layout"], [PHOTO_WRAP_CANCEL, "Cancel"], [PHOTO_WRAP_DONE, "Done"]]
+	var width: float = (cards.right - cards.left + 0.012) / foot.size()
+	for index in foot.size():
+		_button(foot[index][0], I18n.t(foot[index][1]), Vector2(cards.left + (index + 0.5) * width - 0.006, bottom + FOOT * 0.5), Vector2(width - 0.012, FOOT - 0.006))
+		_buttons.back().base_color = SELECTED if foot[index][0] == PHOTO_WRAP_DONE else cards.fill()
+	_refresh_adjustments()
+
+func _open_wrap_page() -> void:
+	_layout_open = false; _wrap_open = false; _mode_open = false; _gallery_open = false; _close_depth_slider()
+	_adjustment = "comic_wrap"
+	action_requested.emit("comic_wrap_start"); refresh()
+
+func _activate_slider_reset_in_wrap(target: int) -> bool: return _adjustment == "comic_wrap" and _activate_slider_reset(target)
+
+## True when the target was one of the page's own.
+func _activate_wrap(target: int) -> bool:
+	if target >= PHOTO_WRAP_PRESET and target < PHOTO_WRAP_PRESET + 4:
+		action_requested.emit("comic_wrap_preset_%d" % _wrap_presets()[target - PHOTO_WRAP_PRESET]); refresh(); return true
+	if target == PHOTO_WRAP_ADJUST or (target == PHOTO_ADJUST and _wrapping()): _open_wrap_page(); return true
+	if target in [PHOTO_WRAP_LAYOUT + 5, PHOTO_WRAP_LAYOUT + 6]:
+		# The layout is there at once; what opens only adjusts it.
+		var layout := target - PHOTO_WRAP_LAYOUT
+		_magazine_order_open = false; _wall_rows_open = false
+		if int(_state.get("layout", 0)) != layout: action_requested.emit("photo_layout_%d" % layout)
+		_wrap_open = true; refresh(); return true
+	if _adjustment != "comic_wrap": return false
+	_finish_adjustment()
+	match target:
+		CLOSE: dismiss()
+		PHOTO_ADJUST_BACK, PHOTO_WRAP_DONE: _adjustment = ""; action_requested.emit("comic_wrap_done")
+		PHOTO_WRAP_CANCEL: _adjustment = ""; action_requested.emit("comic_wrap_cancel")
+		PHOTO_WRAP_RECENTER: action_requested.emit("comic_wrap_recenter")
+		PHOTO_WRAP_DEFAULTS: action_requested.emit("comic_wrap_defaults")
+		PHOTO_WRAP_HEIGHT: action_requested.emit("comic_wrap_height")
+		PHOTO_WRAP_WIDTH: action_requested.emit("comic_wrap_width")
+	refresh()
+	return true
 
 ## Photo controls keep their full panels in place of the bar.
 func _settings_popup() -> bool:
@@ -524,13 +656,16 @@ func _slider_geometry() -> Dictionary: return cards.slider(0.40)
 func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: float, geometry: Dictionary = {}) -> void:
 	super._adjustment_row(target, key, title, span, y, geometry)
 	# The shared video row defaults to has_video; photo sliders use their own content.
-	_adjust_rows[target].button.enabled = int(_state.get("count", 0)) > 0 if key.begins_with("gallery_") else _state.get("has_image", false)
+	_adjust_rows[target].button.enabled = int(_state.get("count", 0)) > 0 if key.begins_with("gallery_") or key.begins_with("wrap_") else _state.get("has_image", false)
 	if key == "edge_feather_strength" and int(_state.get("layout", 0)) == Photo.Gallery.Layout.WALL and int(_state.get("gallery_focus", -1)) < 0:
 		_adjust_rows[target].button.enabled = int(_state.get("count", 0)) > 0
 
 func _adjustment_default(key: String) -> Variant:
+	if _adjustment == "comic_wrap":
+		var usual: Dictionary = Photo.Wrap.DEFAULTS[int(_state.get("layout", 5))]
+		return {"wrap_before": -usual.from, "wrap_after": usual.to, "wrap_turn": 0.0, "wrap_size": usual.size, "wrap_distance": usual.distance, "wrap_gap": usual.gap}.get(key)
 	if _adjustment != "photo_view": return super._adjustment_default(key)
-	if key == "gallery_distance": return Photo.Gallery.DEFAULT_DISTANCES[clampi(int(_state.get("layout", 0)), 0, 4)]
+	if key == "gallery_distance": return Photo.Gallery.DEFAULT_DISTANCES[clampi(int(_state.get("layout", 0)), 0, 6)]
 	return {"screen_distance": Photo.DEFAULT_DISTANCE, "screen_scale": 1.0,
 		"gallery_scale": 1.0, "inspect_magnification": Photo.DEFAULT_MAGNIFICATION, "edge_feather_strength": Photo.DEFAULT_EDGE_FEATHER}.get(key)
 
@@ -621,6 +756,7 @@ func _draw_adjustments() -> void:
 			cards.close()
 			_refresh_adjustments()
 		"photo_view": _draw_photo_view_page()
+		"comic_wrap": _draw_wrap_page()
 		"color_grade": _draw_color_page()
 		"comic_translation": _draw_translation_settings()
 		"comic_voice": _draw_comic_settings()
@@ -647,18 +783,20 @@ func _activate_color_grade(target: int) -> void:
 
 func _refresh_adjustments() -> void:
 	if _adjustment in ["comic_voice", "comic_translation"]: return
-	if _adjustment != "photo_view":
+	if _adjustment not in ["photo_view", "comic_wrap"]:
 		super._refresh_adjustments()
 		return
 	_refresh_spatial_fov()
 	_refresh_mirror()
 	for row in _adjust_rows.values():
 		var fallback: float = _adjustment_default(row.key)
-		var value := float(_state.get(row.key, fallback))
+		var wrap: String = row.key.trim_prefix("wrap_") if row.key.begins_with("wrap_") else ""
+		var value := float(_state.get(row.key, fallback) if wrap.is_empty() else _state.get("wrap", {}).get(wrap, fallback))
 		row["value"] = value
 		var fraction := clampf((value - row.span.x) / (row.span.y - row.span.x), 0.0, 1.0)
 		if row.key in ["screen_distance", "screen_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
 		row.label.text = "%.1f m" % value if row.key in ["screen_distance", "gallery_distance"] else ("%d%%" % roundi(value * 100) if row.key in ["screen_scale", "gallery_scale", "edge_feather_strength"] else "%.1f×" % value)
+		if not wrap.is_empty(): row.label.text = "%.1f m" % value if wrap == "distance" else "%.1f%%" % (value * 100) if wrap == "gap" else "%d°" % roundi(value)
 		row.fill.visible = fraction > 0
 		row.fill.mesh.size.x = maxf(0.001, fraction * float(row.width))
 		row.fill.position.x = float(row.left) + fraction * float(row.width) * 0.5
@@ -716,7 +854,7 @@ var _expanded_photo_group := PHOTO_PICTURE_GROUP
 
 ## The settings panels of both layouts are drawn as the same rows.
 func _card_pages() -> bool:
-	return section != 0 or _adjustment in ["photo_view", "photo_curve", "color_grade", "comic_voice", "comic_translation"]
+	return section != 0 or _adjustment in ["photo_view", "photo_curve", "color_grade", "comic_voice", "comic_translation", "comic_wrap"]
 
 func _draw_panel() -> void:
 	if section == 2:
@@ -744,7 +882,7 @@ func _draw_panel() -> void:
 func _photo_reason(row: Dictionary, reason: String) -> void:
 	if row.enabled: return
 	row["hover_disabled"] = true
-	_tips[row.target] = I18n.t(reason)
+	_tips[row.target] = I18n.t(NOT_IN_WRAP if _wrapping() and row.target not in [PHOTO_COMIC, PHOTO_COMIC_VOICE] else reason)
 
 func _photo_picture_rows() -> Array:
 	var flat: bool = int(_state.get("geometry", 0)) == 0 and not _state.get("portrait_requested", false)
@@ -991,6 +1129,7 @@ func _activate(target: int) -> void:
 	if _adjustment in ["comic_voice", "comic_translation"] and target == PHOTO_ADJUST_BACK:
 		choices.reset(); _adjustment = ""; refresh(); return
 	if _state.get("archive_mode", false) and (target in [PHOTO_GALLERY, PHOTO_SHUFFLE] or target in [PHOTO_LAYOUT_BASE + 1, PHOTO_LAYOUT_BASE + 2, PHOTO_LAYOUT_BASE + 3]): return
+	if _activate_slider_reset_in_wrap(target) or _activate_wrap(target): return
 	if target in [SPACE_LOCK, MODE_REUSE] or _adjustment == "bar_transparency": super._activate(target); return
 	if target==PHOTO_STATIC:
 		action_requested.emit("photo_static"); refresh()
@@ -1049,6 +1188,7 @@ func _activate(target: int) -> void:
 		refresh(); return
 	if target == PHOTO_LAYOUT:
 		_magazine_order_open = false
+		_wrap_open = false
 		_wall_rows_open = false
 		_layout_open = not _layout_open; _gallery_open = false; _mode_open = false; _close_depth_slider()
 		refresh(); return
@@ -1218,7 +1358,7 @@ func _matte_preparing() -> bool:
 	return _state.get("portrait_requested", false) and not _state.get("portrait_enabled", false) and str(_state.get("portrait_error", "")).is_empty()
 
 func _update_highlights() -> void:
-	if _tips.has(PHOTO_INSPECT): _tips[PHOTO_INSPECT] = _inspect_tip()
+	if _tips.has(PHOTO_INSPECT) and not _wrapping(): _tips[PHOTO_INSPECT] = _inspect_tip()
 	super._update_highlights()
 
 func _surface_color(button: Dictionary, color: Color) -> Color:

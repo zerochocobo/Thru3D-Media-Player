@@ -460,6 +460,12 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore: bool = t
 	if alpha: request.pcvr_alpha = true
 	return _open_file(request)
 
+## Films are shown by their stored size on Windows. One eye kept of a squeezed pair says in its stream that its pixels are
+## exactly twice as wide, or as tall, as they are stored; without that it would stay squeezed.
+func _pixel_aspect() -> float:
+	var told := float(_desktop_texture.get_meta("pcvr_pixel_aspect",1.0)) if _desktop_texture else 1.0
+	return told if told in [2.0,0.5] else super()
+
 ## Both lenses of an Insta360 original come as one panorama.
 func _pc_recording(texture: Texture2D, switching: bool) -> void:
 	var film: Dictionary = Recording.shown(texture,_desktop_player.stream)
@@ -1168,8 +1174,22 @@ func _apply_desktop_audio() -> void:
 
 func _sync_transport() -> void:
 	if not _has_desktop_video(): return
-	_desktop_player.paused = _suspended or _waiting_audio or (_presenting != 0) or (not requested_play and control.in_flight == 0)
+	_desktop_player.paused = _suspended or _waiting_audio or (_presenting != 0) or ((not requested_play or _tune_hold) and control.in_flight == 0)
 	_apply_desktop_audio()
+
+## The end of a loop being moved stands still (bookmark_loop.gd). The shared code tells the headset's player.
+func set_tune_hold(held: bool, resume: bool = true) -> void:
+	if held == _tune_hold: return
+	super(held, resume)
+	_sync_transport()
+	_update_desktop_state(true)
+
+## There is no compositor layer here to ask for (scrub_live): a film on this PC or its network drive,
+## with nothing that starts over on every seek.
+func tune_live() -> bool:
+	if not (ModeMemory.Privacy.is_local(local_uri) or local_uri.begins_with("smb://")): return false
+	if alpha_requested or alpha_enabled or depth_requested or depth_enabled or narration.enabled or read_aloud.session>0 or listening.enabled: return false
+	return disc.playing<0 and not disc.menu_session and not MediaUri.filename(local_uri).to_lower().ends_with(".iso")
 
 ## Shared code settles requested_play first and then asks for this, which there is the headset's player.
 func _set_backend_playing(_id: int, _playing: bool) -> void:
