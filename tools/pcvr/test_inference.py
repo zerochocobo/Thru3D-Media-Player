@@ -150,7 +150,37 @@ def check_fixed_video(folder, sides=(512,640,768)):
             assert result.returncode==3 and result.stdout==bytes(8)
 
 
+def check_depth_memory(folder, backends=("cpu","auto")):
+    # Thru3D remembers the frames before within a scene: not across a seek or a cut, and never for a still picture.
+    width, height = 512, 288
+    def picture(seed, centre, shift=0):
+        # Soft cells behind one large bright shape: where it stands is where the picture is near.
+        draw = random.Random(seed)
+        cells = [[draw.randrange(20,120) for _ in range(width//64+3)] for _ in range(height//64+2)]
+        rows = bytearray()
+        for y in range(height):
+            (j, v), above, below = divmod(y,64), cells[y//64], cells[y//64+1]
+            for x in range(width):
+                i, u = divmod(x+shift,64)
+                q = ((above[i]*(64-u)+above[i+1]*u)*(64-v)+(below[i]*(64-u)+below[i+1]*u)*v)//4096
+                near = ((x+shift-centre)/90)**2+((y-200)/170)**2 < 1
+                rows += bytes((230,170-y//4,130-y//4,255) if near else (q,q,q+40,255))
+        return bytes(rows)
+    a, b, c = picture(1,130), picture(1,130,3), picture(2,382)
+    for backend in backends:
+        rows = [data for _,data in exercise(folder,"depth",[(257,a),(512,b),(512,c),(512,c),(257,a),(260,c),(512,b),(261,c),(512,b)],backend)]
+        alone = {k: exercise(folder,"depth",[(257,v)],backend)[0][1] for k,v in (("b",b),("c",c))}
+        assert rows[0] == rows[4], "a seek starts over"
+        assert rows[1] != alone["b"], "the second frame goes on from the first"
+        assert rows[2] == alone["c"], "a cut starts over"
+        assert rows[5] == exercise(folder,"depth",[(261,c)],backend)[0][1], "a still picture stands alone"
+        assert rows[6] == rows[1], "and leaves the film as it was"
+        assert rows[8] == alone["b"], "unless it was told to start over"
+        print("PCVR_AI depth memory",backend,"seek, cut, still",flush=True)
+
+
 def check(folder):
+    check_depth_memory(folder)
     check_fixed_video(folder)
     check_lite_video(folder)
     for side in (256,320,384,512):

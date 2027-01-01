@@ -377,6 +377,7 @@ public:
         return std::max<int64_t>(0,clock.us+(clock.playing?(ns-clock.ns)/1000:0)-begin_us);
     }
     std::string export_file(const std::string& path,const std::string& mode,const capture::EyeCut& cut={}) {
+        const char* stage="source";
         try {
             export_progress.store(0);
             if(!done()||audio_duration()<=0)throw std::runtime_error("Recording is empty");
@@ -397,7 +398,7 @@ public:
                 capture::check(av_read_frame(first.ctx,key.get()));
                 eye=std::make_unique<capture::EyeFilter>(cut,*first.ctx->streams[0],*key);
             }
-            capture::Output output;
+            capture::ClipOutput output;
             capture::check(avformat_alloc_output_context2(&output.ctx,nullptr,"matroska",nullptr));
             if(!output.ctx)throw std::runtime_error("Lossless container unavailable");
             auto* out_video=avformat_new_stream(output.ctx,nullptr);auto* out_audio=avformat_new_stream(output.ctx,nullptr);
@@ -411,8 +412,8 @@ public:
             if(av_popcount64(channel_mask)>2)av_dict_set(&output.ctx->metadata,"thru3d_audio_channel_mask",std::to_string(channel_mask).c_str(),0);
             av_dict_set(&out_audio->metadata,"title","Live audio",0);
             output.ctx->avoid_negative_ts=AVFMT_AVOID_NEG_TS_MAKE_NON_NEGATIVE;
-            capture::check(avio_open(&output.ctx->pb,path.c_str(),AVIO_FLAG_WRITE));
-            capture::check(avformat_write_header(output.ctx,nullptr));
+            stage="output";output.open(path);
+            stage="header";capture::check(avformat_write_header(output.ctx,nullptr));stage="copy";
             std::unique_ptr<FILE,FileClose> index(std::fopen(index_path.c_str(),"rb"));
             if(!index)throw std::runtime_error("Capture save failed");
             auto v=capture::packet(),a=capture::packet();bool have_v=false,have_a=false,video_end=false,audio_end=false;
@@ -464,10 +465,10 @@ public:
                 if(is_video){have_v=false;++count;}else have_a=false;
             }
             if(count<2)throw std::runtime_error("Recording is too short");
-            capture::check(av_write_trailer(output.ctx));avio_flush(output.ctx->pb);capture::check(output.ctx->pb->error);
+            stage="trailer";capture::check(av_write_trailer(output.ctx));avio_flush(output.ctx->pb);capture::check(output.ctx->pb->error);
             export_progress.store(100);
             return "{\"state\":\"saved\",\"extension\":\"mkv\",\"start_us\":"+std::to_string(base_us)+",\"end_us\":"+std::to_string(end())+",\"video_packets\":"+std::to_string(count)+"}";
-        }catch(const std::exception& problem){return "{\"state\":\"error\",\"error\":"+json_quote(problem.what())+"}";}
+        }catch(const std::exception& problem){return capture::save_failure(problem,stage);}
     }
     std::string metrics()const {
         return "{\"video_packets\":"+std::to_string(video_packets.load())+",\"audio_frames\":"+std::to_string(audio_samples.load())+

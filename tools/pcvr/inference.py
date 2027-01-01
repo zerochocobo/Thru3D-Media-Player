@@ -56,8 +56,8 @@ MODELS = {
     # The frozen export pano_depth.mnn is made from (models/manifest/da360_panorama.json).
     "pcvr-panorama.onnx": ("build/depth/pano_depth_frozen.onnx", "f425059bd218ac7ca815a42a5c4b2167d15411583671d2d0b000f7881f19bec6"),
     "pcvr-depth.onnx": (ZIP + "zipdepth_wide_512x288.onnx", "197d598f50ee3270b12831096dbab260c6bd5979bab13b87f01a28fad0268274"),
-    # The project's own video depth model, the default; ZipDepth above is the other choice (depth_model.gd).
-    "pcvr-depth-thru3d.onnx": ("models/source/depth/thru3d/thru3d_depth_512x288.onnx", "0775224362968cdf31a376d4db992be1f2601d9bd9ba74829441014a826237c3"),
+    # The project's own video depth model, the default, with a memory of the frames before; ZipDepth above is the other choice (depth_model.gd).
+    "pcvr-depth-thru3d.onnx": ("models/source/depth/thru3d/thru3d_memory_512x288.onnx", "36b3427c0c23b8c60a0526957ba3aee8b95c05e76d474a9c9b41560105964897"),
     "ZipDepth-LICENSE.txt": (ZIP + "LICENSE.txt", "1d4389fc42eef7a0c0feec87235720c7e1c0a9efc70f68ccdcB2715d451c37c3".lower())
 }
 for lang, model in json.loads((MOON / "model.json").read_text())["models"].items():
@@ -153,6 +153,12 @@ def shared_clip(work):
         if (!ctx) throw std::runtime_error("Invalid capture input");
         ctx->interrupt_callback = {Control::interrupt, &control};
 """ + src[b:]
+    # What tells other players how a film's eyes lie. This FFmpeg keeps such data on the stream, and knows only these two.
+    at = [src.index("inline void mark(AVStream& target, const Marks&) {"), src.index("#else\ninline void mark(")]
+    src = src[:at[0]] + (SOURCE / "clip_marks.h").read_text(encoding="utf8") + src[at[1]:]
+    # Only handles reach this program, never a path.
+    at = [src.index("    /** A file of our own by its path, or the one Kotlin holds open"), src.index("// A loop saved without encoding starts")]
+    src = src[:at[0]] + "    void open(const std::string&) { throw ClipError(AVERROR(EINVAL)); }\n};\n" + src[at[1]:]
     for before, after in (("#include <unistd.h>", "#include <io.h>"),
                           ("::write(", "::_write("), ("struct stat info", "struct _stat64 info"),
                           ("fstat(fd,", "_fstat64(fd,"), ("lseek(fd,", "_lseeki64(fd,"),

@@ -27,7 +27,15 @@ def prepare():
                   "-t", "6", "-vf", "format=yuv420p10le", "-c:v", "libx265", "-threads", "2", "-x265-params",
                   "pools=2:frame-threads=2:keyint=60:min-keyint=60:scenecut=0:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
                   "-c:a", "aac", OUT / "hdr.mp4"])
-    print("Prepared AVC B-frame/two-audio, sidecar, PCM/Matroska and 10-bit HDR HEVC fixtures")
+    # For Test-OriginalClipCancel.py, which runs where there is no ffmpeg: twelve minutes of pictures, five seconds of sound.
+    run(common + ["-f", "lavfi", "-i", "testsrc2=size=320x160:rate=10:duration=720", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",
+                  "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-g", "20", "-c:a", "aac", OUT / "early-silence.mkv"])
+    run(common + ["-f", "lavfi", "-i", "testsrc2=size=320x160:rate=30:duration=4", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8",
+                  "-g", "60", OUT / "vp9.mkv"])
+    run(common + ["-f", "lavfi", "-i", "testsrc2=size=320x160:rate=30:duration=4", "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8",
+                  "-g", "60", OUT / "vp8.mkv"])
+    run(common + ["-i", OUT / "hdr.mp4", "-c", "copy", "-f", "mpegts", OUT / "hdr.ts"])
+    print("Prepared AVC B-frame/two-audio, sidecar, PCM/Matroska, 10-bit HDR HEVC (MP4, TS), early silence, VP9 and VP8 fixtures")
 
 
 def execute():
@@ -47,8 +55,14 @@ def execute():
         ("avc-auto", "avc.mp4", 2500000, 5750000, -2, ""),
         ("avc-muted", "avc.mp4", 2500000, 5750000, -1, ""),
         ("external", "avc.mp4", 2500000, 5750000, -1, "sidecar.m4a"),
+        # A loop of one second, 1.5 s after its keyframe: saved as three seconds until 2027-01-01.
+        ("one-second", "avc.mp4", 3500000, 4500000, 1, ""),
+        ("from-keyframe", "avc.mp4", 4000000, 5000000, 1, ""),
         ("mkv-pcm", "pcm.mkv", 2500000, 5750000, 1, ""),
         ("hdr", "hdr.mp4", 2500000, 4750000, 1, ""),
+        ("hdr-ts", "hdr.ts", 2500000, 4750000, 1, ""),
+        ("vp9", "vp9.mkv", 2500000, 3500000, -1, ""),
+        ("vp8", "vp8.mkv", 2500000, 3500000, -1, ""), # MP4 has no place for it: Matroska, with the pictures before A
         ("invalid-audio", "avc.mp4", 2500000, 5750000, 99, ""),
         ("empty", "avc.mp4", 2500000, 2500000, 1, ""),
     ]
@@ -76,6 +90,41 @@ def inspect(path, packets=False):
     return json.loads(run(args + [path]).stdout)
 
 
+def pictures(path):
+    """Time and hash of every picture a player shows, in order."""
+    lines = run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-copyts", "-enc_time_base", "1:1000000",
+                 "-f", "framemd5", "-"]).stdout.splitlines()
+    rows = [line.split(",") for line in lines if line and not line.startswith("#")]
+    return [(int(row[2]), row[-1].strip()) for row in rows]
+
+
+def check_shown(name, report, output, source, saved):
+    """An MP4 shows A to B and nothing before A. After B only what the decoder needed for a picture before it."""
+    begins = round(float(inspect(source)["format"]["start_time"]) * 1000000) # a transport stream's clock starts anywhere
+    asked = [(at, each) for at, each in pictures(source) if report["requested_start"] - 1000 <= at - begins < report["requested_end"] - 1000]
+    shown = pictures(output)
+    hashes = [each for _, each in shown]
+    assert hashes[:len(asked)] == [each for _, each in asked], name + ": other pictures shown than asked for"
+    assert len(shown) - len(asked) <= 4, (name, len(shown), len(asked))
+    assert abs(shown[0][0]) <= 34000, (name, shown[0])
+    length = float(saved["format"]["duration"])
+    wanted = (report["requested_end"] - report["requested_start"]) / 1000000
+    assert wanted - 0.04 <= length <= wanted + 0.15, (name, "length", length, wanted)
+    assert report["lead_us"] <= 1000 and report["start_us"] + report["lead_us"] == report["requested_start"], report
+    tags = {k.lower(): v for k, v in saved["format"].get("tags", {}).items()}
+    assert ("thru3d_lead" in tags) == (report["hidden_us"] > 0), (name, tags)
+    return length
+
+
+def check_marks(name, video):
+    """What players that do not know thru3d_mode go by: the host's layout is side by side, all around."""
+    told = {each["side_data_type"]: each for each in video.get("side_data_list", [])}
+    assert told["Stereo 3D"]["type"] == "side by side" and not int(told["Stereo 3D"].get("inverted", 0)), (name, told)
+    assert told["Spherical Mapping"]["projection"] == "equirectangular", (name, told)
+    if video["codec_name"] == "hevc":
+        assert video["codec_tag_string"] == ("hev1" if name == "hdr-ts" else "hvc1"), (name, video["codec_tag_string"])
+
+
 def verify():
     reports = json.loads((OUT / "clip-reports.json").read_text())
     checks = []
@@ -98,6 +147,11 @@ def verify():
         assert report["requested_end"] - 100000 <= report["end_us"] <= report["requested_end"] + 250000, report
         tags = {k.lower(): v for k, v in saved["format"].get("tags", {}).items()}
         assert json.loads(tags["thru3d_mode"])["geometry"] == 3, (name, tags)
+        if name == "hdr-ts": # MP4 wraps the same pictures and sound otherwise: what is shown has to do
+            length = check_shown(name, report, output, OUT / report["source"], saved)
+            check_marks(name, saved_video)
+            checks.append(f"{name}.{report['extension']}: same pictures, layout metadata, marks, {length:.3f} s long")
+            continue
         source_packets = [p for p in source["packets"] if p["stream_index"] == source_video["index"]]
         saved_packets = [p for p in saved["packets"] if p["stream_index"] == saved_video["index"]]
         hashes = [p["data_hash"] for p in source_packets]
@@ -107,7 +161,7 @@ def verify():
         assert hashes[index:index+len(copied)] == copied, name + ": video packets changed"
         assert report["video_packets"] == len(copied), name
         audio = [s for s in saved["streams"] if s["codec_type"] == "audio"]
-        if name == "avc-muted":
+        if name in ("avc-muted", "vp9", "vp8"):
             assert not audio
         else:
             assert len(audio) == 1
@@ -119,11 +173,22 @@ def verify():
             copied_audio = [p["data_hash"] for p in saved["packets"] if p["stream_index"] == audio[0]["index"]]
             begin = original_audio.index(copied_audio[0])
             assert original_audio[begin:begin+len(copied_audio)] == copied_audio, name + ": audio packets changed"
-            first_video = float(saved_packets[0]["pts_time"])
-            first_audio = float(next(p for p in saved["packets"] if p["stream_index"] == audio[0]["index"])["pts_time"])
-            assert abs(first_video - first_audio) < 0.08, (name, first_video, first_audio)
+            # Both moved by the same time. A reader may leave out hidden sound, so the first packets need not begin together.
+            moved_video = float(source_packets[index]["pts_time"]) - float(saved_packets[0]["pts_time"])
+            from_audio = [p for p in audio_source["packets"] if p["stream_index"] == audio_index][begin]
+            to_audio = next(p for p in saved["packets"] if p["stream_index"] == audio[0]["index"])
+            moved_audio = float(from_audio["pts_time"]) - float(to_audio["pts_time"])
+            assert abs(moved_video - moved_audio) < 0.03, (name, moved_video, moved_audio)
+            assert float(to_audio["pts_time"]) < 0.08, (name, to_audio["pts_time"])
         run(["ffmpeg", "-v", "error", "-err_detect", "explode", "-i", output, "-f", "null", "-"])
-        checks.append(name + ": byte-identical video/audio packets, layout metadata, clean decode, source resolution/color and timing")
+        length = ""
+        assert report["extension"] == ("mkv" if name == "vp8" else "mp4"), report
+        if report["extension"] == "mp4":
+            length = f", {check_shown(name, report, output, OUT / report['source'], saved):.3f} s long"
+            check_marks(name, saved_video)
+        else:
+            assert report["hidden_us"] == 0, report # Matroska cannot hide the pictures before A
+        checks.append(f"{name}.{report['extension']}: byte-identical video/audio packets, layout metadata, clean decode, source resolution/color and timing" + length)
     (OUT / "verification.json").write_text(json.dumps({"state": "passed", "cases": checks}, indent=2))
     print("Production source-clip integration passed:")
     print("\n".join(checks))

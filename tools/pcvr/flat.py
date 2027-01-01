@@ -206,6 +206,9 @@ def video_pair_shader(text):
     text = change(text, "vec2 p = clamp(model_content_rect.xy + uv * model_content_rect.zw, vec2(0.5) / model_size, vec2(1.0) - vec2(0.5) / model_size);",
                   "vec2 p = clamp(uv, vec2(0.5) / vec2(512.,288.), vec2(1.) - vec2(0.5) / vec2(512.,288.));")
     text = change(text, "protected_near(texture(alpha_texture,", "protected_near(texture(pc_depth_map,")
+    # The search steps over the columns of that map. model_size and model_content_rect are the mask's here.
+    text = change(text, "- place) * model_content_rect.zw * model_size;", "- place) * vec2(512., 288.);")
+    text = change(text, "(model_content_rect.xy + place * model_content_rect.zw) * model_size - vec2(0.5);", "place * vec2(512., 288.) - vec2(0.5);")
     # Read alpha from the unfiltered stereo pair. Post-processing viewports
     # can sharpen colour without replacing the warped mask with opaque pixels.
     text = change(text, "uniform bool depth_enabled = false;",
@@ -239,25 +242,73 @@ uniform sampler2D pc_depth : filter_linear, repeat_disable;
 uniform sampler2D pc_mask : filter_linear, repeat_disable;
 uniform vec2 pc_parallax = vec2(0.0, 0.35);
 uniform bool pc_desktop = false;""")
+    text = change(text, "uniform bool stereo = false;", '#include "res://pcvr/eye_maps.gdshaderinc"\nuniform bool stereo = false;')
     # Only WebView2 synthesizes depth. Remote desktops can already contain both eyes.
     text = change(text, "bool packed_pair = stereo;", """bool packed_pair = stereo && pc_desktop;
-    if (stereo && !pc_desktop) {
-        float shift = (VIEW_INDEX == VIEW_RIGHT ? -1.0 : 1.0) * pc_parallax.x;
-        float x = at.x;
-        // WebBrowserDepthBridge uses half the total shift for each eye.
-        float a = x - (1.0 - pc_parallax.y) * shift;
-        float b = x + pc_parallax.y * shift;
-        float lo = min(a,b), hi = max(a,b);
-        for (int i = 0; i < 6; ++i) {
-            at.x = (lo + hi) * 0.5;
-            float delta = (textureLod(pc_depth, at, 0.0).r - pc_parallax.y) * shift;
-            if (at.x + delta > x) { hi = at.x; } else { lo = at.x; }
-        }
-        at.x = (lo + hi) * 0.5;
-        at.x = clamp(x - (textureLod(pc_depth, at, 0.0).r - pc_parallax.y) * shift, 0.0, 1.0);
-    }""")
+	bool pc_moved = stereo && !pc_desktop;
+	vec2 pc_flat = at;
+	if (pc_moved) {
+		at = eye_source(pc_depth, vec4(0.0, 0.0, 1.0, 1.0), at, vec2(1.0, 0.0), VIEW_INDEX == VIEW_RIGHT ? 1 : 0, pc_parallax.x, pc_parallax.y);
+		at.x = clamp(at.x, 0.0, 1.0);
+	}""")
+    # Across a cut contour the derivative of the moved place spans both sides.
+    text = change(text, "vec2 dx = dFdx(uv), dy = dFdy(uv);", "vec2 dx = pc_moved ? dFdx(pc_flat) : dFdx(uv), dy = pc_moved ? dFdy(pc_flat) : dFdy(uv);")
     text = change(text, "(surface_transform * vec4(at.x, 1.0 - at.y, 0.0, 1.0)).xy", "at")
     return change(text, "float opacity = clamp((sum.a", "if (matte && !pc_desktop) { sum.a = texture(pc_mask, at).r; }\n\tfloat opacity = clamp((sum.a")
+
+
+def photo_shader(text):
+    # Stills keep their full size here: the shader looks each eye's place up in its own near map.
+    # The headset draws a pair instead, and its moving pictures keep the single map.
+    text = change(text, '#include "res://shaders/photo_slideshow.gdshaderinc"',
+                  '#include "res://pcvr/eye_maps.gdshaderinc"\n#include "res://shaders/photo_slideshow.gdshaderinc"')
+    text = change(text, "float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {", """// Mip level from the flat picture: a cut contour would pick the coarsest one.
+vec4 view_color(vec2 p, vec2 ray, bool moved) {
+	if (!moved) { return photo_color(p); }
+	vec2 flat_at = color_uv(ray);
+	return textureGrad(photo_texture, color_uv(p), dFdx(flat_at), dFdy(flat_at));
+}
+
+float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {""")
+    text = change(text, "? texture(depth_texture, clamp(", "? either_near(depth_texture, clamp(")
+    text = change(text, ": texture(slideshow_old_depth_texture, clamp(", ": either_near(slideshow_old_depth_texture, clamp(")
+    text = change(text, "	if (photo_depth && !photo_stereo && !stereo_sbs && video_geometry == 0) {\n", """	vec2 ray = shown;
+	bool moved = photo_depth && !photo_stereo && !stereo_sbs && video_geometry == 0 && two_maps(depth_texture);
+	if (moved) {
+		bool turned = abs(depth_shift_axis.y) > abs(depth_shift_axis.x);
+		int view = (turned ? mirror_axes.y : mirror_axes.x) > 0.5 ? 1 - eye_index : eye_index;
+		shown = eye_source(depth_texture, depth_rect, shown, depth_shift_axis, view, 0.0175 * depth_strength, depth_convergence);
+	} else if (photo_depth && !photo_stereo && !stereo_sbs && video_geometry == 0) {
+""")
+    text = change(text, "	bool outside = any(lessThan(shown", "	if (!moved) { ray = shown; }\n	bool outside = any(lessThan(shown")
+    text = change(text, "fwidth(shown)", "fwidth(ray)")
+    for place in ["shown", "shown + vec2(0.0, step_uv.y)", "shown - vec2(0.0, step_uv.y)",
+                  "shown + vec2(step_uv.x, 0.0)", "shown - vec2(step_uv.x, 0.0)"]:
+        text = change(text, "photo_color(" + place + ")", "view_color(" + place + ", ray, moved)")
+    return text
+
+
+def slideshow_shader(text):
+    """The picture that leaves keeps the depth it had."""
+    text = change(text, "vec4 slideshow_old_color(vec2 uv) {", """uniform vec2 pc_old_axis = vec2(1.0, 0.0);
+vec4 slideshow_old_color(vec2 flat_at, vec2 uv) {""")
+    text = change(text, "	return texture(slideshow_old_texture, uv);",
+                  "	return slideshow_old_depth ? textureGrad(slideshow_old_texture, uv, dFdx(flat_at), dFdy(flat_at)) : texture(slideshow_old_texture, uv);")
+    text = change(text, "slideshow_old_color(p", "slideshow_old_color(flat_at, p")
+    text = change(text, "	float source_x = p.x;\n	if (slideshow_old_depth) {", """	float source_x = p.x;
+	vec2 flat_at = p;
+	if (slideshow_old_depth && two_maps(slideshow_old_depth_texture)) {
+		bool turned = abs(pc_old_axis.y) > abs(pc_old_axis.x);
+		int view = (turned ? slideshow_old_mirror_axes.y : slideshow_old_mirror_axes.x) > 0.5 ? 1 - eye_index : eye_index;
+		p = eye_source(slideshow_old_depth_texture, slideshow_old_depth_rect, p, pc_old_axis, view, 0.0175 * slideshow_old_depth_strength, slideshow_old_depth_convergence);
+	} else if (slideshow_old_depth) {""")
+    return change(text, "max(vec2(1.0) / slideshow_old_eye_size(), fwidth(p))", "max(vec2(1.0) / slideshow_old_eye_size(), fwidth(flat_at))")
+
+
+# Shared shaders the stage rewrites.
+SHADERS = {"shaders/video_rvm_pair.gdshader": video_pair_shader, "shaders/video_chroma.gdshader": chroma_shader,
+           "shaders/web_browser_page.gdshader": web_page_shader, "shaders/video_coordinates.gdshaderinc": coordinates_shader,
+           "shaders/photo.gdshader": photo_shader, "shaders/photo_slideshow.gdshaderinc": slideshow_shader}
 
 
 BANK_SCRIPTS = {
@@ -309,14 +360,10 @@ def portable_script(name, text):
     if not name.startswith("scripts/"):
         return text
     if name == "scripts/subtitle_sources.gd":
-        # Preserve the shared name and path checks. Only local drives can
-        # provide bitmap sidecars, never redirected or network locations.
-        text = change(text, 'static func supported(filename: String) -> bool:',
-                      'static func supported(filename: String, bitmap := false) -> bool:')
-        text = change(text, 'and filename.get_extension().to_lower() in EXTENSIONS',
-                      'and (filename.get_extension().to_lower() in EXTENSIONS or (bitmap and filename.get_extension().to_lower() in ["sup","idx"]))')
+        # Preserve the shared name and path checks. Pictures in a file of this PC are read from a drive, never from
+        # a redirected location; those elsewhere are fetched first (captions.gd).
         text = change(text, 'return supported(filename(uri))',
-                      'var local := scheme=="file" and decoded.length()>4 and decoded[0]=="/" and decoded.substr(2,2)==":/" and decoded[1].to_upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"\n\treturn supported(filename(uri),local)')
+                      'var local := scheme!="file" or (decoded.length()>4 and decoded[0]=="/" and decoded.substr(2,2)==":/" and decoded[1].to_upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")\n\treturn supported(filename(uri)) and (local or not picture(filename(uri)))')
     if name == "scripts/photo_magazine.gd":
         # The second page comes from the same places as the first. Its number must differ from the
         # neighbours prepared ahead, which are negative as well, or its answer goes to one of them.

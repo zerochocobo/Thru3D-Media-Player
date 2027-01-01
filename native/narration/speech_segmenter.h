@@ -20,6 +20,8 @@ public:
     // 1.2 s; ListeningCueCache.SETTLE_SECONDS (12) must stay above cap + padding.
     float threshold=.3f;int64_t minSilence=6400,minSpeech=4000,maxSpeech=128000,before=4800,after=3200;
     explicit SpeechSegmenter(const char* path):vad(path){vad.reset();}
+    /** Forgets everything heard, for audio that does not follow on from it. */
+    void restart(){vad.reset();pending.clear();current.clear();history.clear();consumed=silence=speech=0;start=-1;}
     /** Sample offset where the segment still being collected began, or -1. */
     int64_t openStart()const{return start;}
     std::vector<Segment> accept(const float* samples,size_t count,bool finish=false){

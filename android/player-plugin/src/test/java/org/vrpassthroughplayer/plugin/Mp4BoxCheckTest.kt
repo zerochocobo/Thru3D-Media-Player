@@ -125,4 +125,16 @@ class Mp4BoxCheckTest {
             assertFalse(result.line, result.line.contains("secret") || result.line.contains("token") || result.line.contains("127.0.0.1"))
         }
     }
+    @Test fun aFileTheSystemRefusesSaysWhy() {
+        fun refused(source: String, message: String) = Mp4BoxCheck.head(source) { _, _ ->
+            DiscVolumeCheck.Read(ByteArray(0), error = "FileNotFoundException " + DiscVolumeCheck.errno(java.io.FileNotFoundException(message))) }
+        val denied = refused("file", "/storage/emulated/0/Movies/a film.mp4: open failed: EACCES (Permission denied)")
+        assertEquals("EACCES", denied.errno)
+        assertTrue(denied.line, denied.line.endsWith("read=failed error=FileNotFoundException EACCES") && !denied.line.contains("film"))
+        assertEquals("The player's own handle may still be good", "", refused("descriptor", "open failed: EACCES (Permission denied)").errno)
+        assertEquals("", refused("file", "ENGLISH film (2019).mkv").errno)
+        assertEquals("EIO", DiscVolumeCheck.errno(java.io.IOException("read", java.io.IOException("read failed: EIO (I/O error)"))))
+        val gone = DiscVolumeCheck.file(File("no such folder", "film.mp4"), 0, 16)
+        assertTrue(gone.error, gone.error.startsWith("FileNotFoundException") && gone.bytes.isEmpty())
+    }
 }

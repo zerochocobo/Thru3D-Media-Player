@@ -1,8 +1,11 @@
 extends RefCounted
-## Text cues and local SUP/IDX sidecars. Never execute ASS drawing commands or WebVTT markup.
-const CODECS := {"srt": "subrip", "vtt": "webvtt", "ass": "ass", "ssa": "ssa"}
+## Text cues and SUP/IDX sidecars. Never execute ASS drawing commands or WebVTT markup.
+const CODECS := {"srt": "subrip", "vtt": "webvtt", "ass": "ass", "ssa": "ssa", "ttml": "ttml", "sbv": "sbv"}
+const CONVERTED := ["ttml","sbv"] ## handed back as WebVTT by the headset's own reader (SubtitleConversion.kt)
 const BITMAP := {"sup":"hdmv_pgs_subtitle","idx":"dvd_subtitle"}
 const MAX_BITMAP := 256*1024*1024
+static func known(ext: String) -> bool: return CODECS.has(ext) or BITMAP.has(ext)
+
 var _pictures := {}
 var _cached := {}
 const MAX_BYTES := 4 * 1024 * 1024
@@ -21,15 +24,22 @@ func reset() -> void:
 	_events.clear()
 	originals.clear()
 
-func register(path: String) -> int:
+## One IDX can hold several languages: each of [languages] is a track of its own, told apart by its "stream".
+func register(path: String,languages := []) -> int:
+	return _register(path,{}) if languages.is_empty() else languages.map(func(row): return _register(path,row))[0]
+
+func _register(path: String,part: Dictionary) -> int:
 	var ext := path.get_extension().to_lower()
-	if (not CODECS.has(ext) and not BITMAP.has(ext)) or (not path.is_absolute_path() and path.get_slice("://",0) not in ["smb","cloud","substore","sidecar"]):
+	if not known(ext) or (not path.is_absolute_path() and path.get_slice("://",0) not in ["smb","cloud","substore","sidecar"]):
 		return 0
 	for item in tracks:
-		if item.get("path", "") == path: return item.id
+		if item.get("path", "") != path: continue
+		if part.is_empty() or item.get("stream",part.stream)==part.stream:
+			item.merge(part,true)
+			return item.id
 	var id := 1000000 + tracks.size()
 	tracks.append({"id": id, "title": path.get_file(), "external": true, "path": path,
-		"source_file": path.get_file(), "source_uri": source_uri(path), "codec": CODECS.get(ext,BITMAP.get(ext))})
+		"source_file": path.get_file(), "source_uri": source_uri(path), "codec": CODECS.get(ext,BITMAP.get(ext))}.merged(part))
 	return id
 
 static func source_uri(path: String) -> String:
@@ -38,10 +48,11 @@ static func source_uri(path: String) -> String:
 	for i in parts.size(): parts[i] = parts[i].uri_encode()
 	return "file:///"+"/".join(parts).trim_prefix("/")
 
-static func decode(bytes: PackedByteArray,charset := "auto",language := "") -> String:
+static func decode(bytes: PackedByteArray,charset := "auto",language := "",ext := "") -> String:
 	if bytes.is_empty() or bytes.size()>MAX_BYTES: return ""
 	var worker := preload("res://pcvr/services.gd").new()
 	var packet := {"op":"decode","sample":true,"charset":charset,"language":language,"bytes":Marshalls.raw_to_base64(bytes)}
+	if ext in CONVERTED: packet.format = ext
 	var reply := worker.send(packet)
 	if reply.has("sample"):
 		var storage = ClassDB.instantiate("PcvrStorage")
@@ -49,6 +60,73 @@ static func decode(bytes: PackedByteArray,charset := "auto",language := "") -> S
 		packet.detected = storage.detect_encoding(Marshalls.base64_to_raw(reply.sample))
 		reply = worker.send(packet)
 	return reply.get("text","")
+
+## The lines of a text file of any kind in CODECS.
+func read_text(bytes: PackedByteArray,ext: String,charset := "auto",of := "") -> Array:
+	ext = ext.to_lower()
+	return parse(decode(bytes,charset,of,ext),ext in ["ass","ssa"],ext in ["vtt"]+CONVERTED)
+
+var stream := -1 ## which language of an IDX to read, by its number there
+var pick: Callable ## else which of [{"stream","language"}] it is to be, as a place in them
+const IDX_ID := "id:"
+## The languages an IDX has pictures for. One without any is no track, as for the library that reads them.
+static func languages(index: String) -> Array:
+	var found := []
+	var at := {}
+	for line in index.split("\n"):
+		if line.begins_with(IDX_ID):
+			var parts := line.trim_prefix(IDX_ID).split(",",true,1)
+			var number := parts[1].strip_edges().trim_prefix("index:").strip_edges() if parts.size()==2 else ""
+			at = {"stream":int(number),"language":parts[0].strip_edges().left(63)} if number.is_valid_int() else {"stream":0,"language":""}
+			if at.language in ["und","--"]: at.language = ""
+		elif not at.is_empty() and line.begins_with("timestamp:"):
+			if not found.any(func(row): return row.stream==at.stream): found.append(at)
+			at = {}
+	return found
+
+## The pictures of a file on a drive of this PC, {} without any. Of an IDX one language is read.
+func read_pictures(path: String) -> Dictionary:
+	var file := FileAccess.open(path,FileAccess.READ)
+	if not file or file.get_length()>MAX_BITMAP or path.begins_with("//"): return {}
+	var result := {"rows":[]}
+	var wanted := -1
+	if path.get_extension().to_lower()=="idx":
+		var sub := FileAccess.open(beside_index(path),FileAccess.READ)
+		if not sub or sub.get_length()>MAX_BITMAP or file.get_length()>MAX_BYTES: return {}
+		var found := languages(file.get_buffer(file.get_length()).get_string_from_ascii())
+		if found.is_empty(): return {}
+		wanted = found[0].stream
+		if found.any(func(row): return row.stream==stream): wanted = stream
+		elif pick.is_valid(): wanted = found[clampi(pick.call(found),0,found.size()-1)].stream
+		result.languages = found
+		result.stream = wanted
+	var native = ClassDB.instantiate("PcvrStorage")
+	if not native or not native.has_method("bitmap_file"): return {}
+	result.pictures = native.bitmap_file(path.replace("\\","/"),wanted)
+	return {} if result.pictures.is_empty() else result
+
+## The pictures of an IDX are in the SUB of the same name.
+static func beside_index(path: String) -> String: return path.left(-3)+("SUB" if path.ends_with("IDX") else "sub")
+
+const HELD := "user://picture-subtitles"
+static var _held := 0
+## The same for what came from elsewhere. The reader needs a file: it is gone again once it has been read.
+func read_fetched(ext: String,bytes: PackedByteArray,sub := PackedByteArray()) -> Dictionary:
+	_held += 1
+	var folder := ProjectSettings.globalize_path(HELD)
+	var base := folder.path_join("%d-%d-%d"%[OS.get_process_id(),Time.get_ticks_usec(),_held])
+	if DirAccess.make_dir_recursive_absolute(folder)!=OK: return {}
+	var parts := {base+"."+ext:bytes}
+	if ext=="idx": parts[base+".sub"] = sub
+	var whole := true
+	for name: String in parts:
+		var file := FileAccess.open(name,FileAccess.WRITE)
+		whole = whole and file!=null and file.store_buffer(parts[name])
+		if file: file.close()
+	var result := read_pictures(base+"."+ext) if whole else {}
+	for name: String in parts: DirAccess.remove_absolute(name)
+	DirAccess.remove_absolute(folder) # refused while another one is being read
+	return result
 
 # Run in an isolated worker, never traverse a mapped network folder in the render loop.
 var order: Callable ## which of the files beside a film to read, the best first
@@ -61,27 +139,27 @@ func read_files(path: String, discover: bool, auto_select: bool) -> Dictionary:
 		for name in near.files: paths.append(path.get_base_dir().path_join(name))
 	else:
 		paths.append(path)
-	var result := {"files": paths, "path": "", "rows": [], "sounds": sounds}
+	var result := {"files": paths, "path": "", "rows": [], "sounds": sounds, "several": {}}
+	if discover:
+		for name in paths:
+			if name.get_extension().to_lower()!="idx": continue
+			var index := FileAccess.open(name,FileAccess.READ)
+			var found := languages(index.get_buffer(index.get_length()).get_string_from_ascii()) if index and index.get_length()<=MAX_BYTES else []
+			if not found.is_empty(): result.several[name] = found
 	if auto_select:
 		for name: String in order.call(paths) if discover and order.is_valid() else Array(paths):
 			var file := FileAccess.open(name, FileAccess.READ)
 			if not file: continue
 			var ext := name.get_extension().to_lower()
 			if BITMAP.has(ext):
-				if file.get_length()>MAX_BITMAP or name.begins_with("//"): continue
-				if ext=="idx":
-					var sub := FileAccess.open(name.get_basename()+".sub",FileAccess.READ)
-					if not sub or sub.get_length()>MAX_BITMAP or file.get_length()>MAX_BYTES: continue
-				var native = ClassDB.instantiate("PcvrStorage")
-				if not native or not native.has_method("bitmap_file"): continue
-				var pictures: Array = native.bitmap_file(name.replace("\\","/"))
-				if pictures.is_empty(): continue
+				var shown := read_pictures(name)
+				if shown.is_empty(): continue
 				result.path = name
-				result.pictures = pictures
+				result.merge(shown,true)
 				break
 			if file.get_length()>MAX_BYTES: continue
 			var bytes := file.get_buffer(file.get_length())
-			var rows := parse(decode(bytes,"auto",language), name.get_extension().to_lower() in ["ass", "ssa"])
+			var rows := read_text(bytes,ext,"auto",language)
 			if rows.is_empty(): continue
 			result.bytes = bytes
 			result.rows = rows
@@ -91,7 +169,9 @@ func read_files(path: String, discover: bool, auto_select: bool) -> Dictionary:
 
 func accept(result: Dictionary, retain := 0) -> int:
 	if result.path.is_empty(): return 0
-	var id := register(result.path)
+	var id := register(result.path,result.get("languages",[]))
+	for item in tracks:
+		if result.has("stream") and item.get("path","")==result.path and item.get("stream",result.stream)==result.stream: id = item.id
 	if id > 0:
 		for old in _events.keys():
 			if old!=retain:
@@ -113,7 +193,7 @@ func accept(result: Dictionary, retain := 0) -> int:
 	return id
 
 func reinterpret(bytes: PackedByteArray, track: Dictionary, encoding: String) -> Dictionary:
-	return {"rows":parse(decode(bytes,encoding,str(track.get("language",""))),track.codec in ["ssa","ass"])}
+	return {"rows":read_text(bytes,str(track.get("source_file",track.get("path",""))).get_extension(),encoding,str(track.get("language","")))}
 
 func replace_events(id: int, encoding: String, rows: Array) -> bool:
 	if not originals.has(id) or rows.is_empty(): return false
@@ -132,12 +212,17 @@ func _ms(value: String) -> int:
 func _plain(value: String) -> String:
 	return _markup.sub(value.left(4096), "", true).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip_edges()
 
-func _append(rows: Array, start: int, end: int, value: String) -> void:
+const ENTITIES := {"&lt;":"<","&gt;":">","&nbsp;":" ","&lrm;":"","&rlm;":"","&amp;":"&"} ## in this order
+
+func _append(rows: Array, start: int, end: int, value: String, web := false) -> void:
 	if start < 0 or end <= start: return
 	var label := _plain(value)
+	if web and label.contains("&"):
+		for name: String in ENTITIES: label = label.replace(name,ENTITIES[name])
+		label = label.strip_edges()
 	if not label.is_empty(): rows.append([start, end, label, 0])
 
-func parse(data: String, ass: bool) -> Array:
+func parse(data: String, ass: bool, web := false) -> Array:
 	var rows: Array = []
 	var lines := data.trim_prefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
 	var i := 0
@@ -155,7 +240,7 @@ func parse(data: String, ass: bool) -> Array:
 			while i < lines.size() and not lines[i].strip_edges().is_empty():
 				if body.size() < 12: body.append(lines[i])
 				i += 1
-			_append(rows, _ms(times[0]), _ms(times[1].strip_edges().get_slice(" ", 0)), "\n".join(body))
+			_append(rows, _ms(times[0]), _ms(times[1].strip_edges().get_slice(" ", 0)), "\n".join(body), web)
 	rows.sort_custom(func(a, b): return a[0] < b[0])
 	var latest := 0
 	for row in rows:

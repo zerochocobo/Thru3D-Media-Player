@@ -116,6 +116,38 @@ int main() {
         }
         nb = na; quest::photo_limit_gradient(nb.data(),w,h,x,y,cw,ch,0.f);
         check(nb == na, "Zero strength leaves the map unchanged");
+        // One eye's own map, up to strengths far beyond the slider: what the eye uncovers is taken up without a gap, what it
+        // covers folds untouched, the near thing keeps its depth, and the other eye is the mirror image.
+        for (float strength : {1.f, 2.5f, 6.f}) for (bool even : {false, true}) {
+            const float half = .0175f * strength * cw, plane = .35f;
+            std::vector<float> flipped(na), other;
+            for (int row=y;row<y+ch;++row) std::reverse(flipped.begin()+row*w+x, flipped.begin()+row*w+x+cw);
+            nb = na; quest::photo_eye_map(nb.data(),w,h,x,y,cw,ch,half,true,plane,0.f,0.f,even);
+            other = flipped; quest::photo_eye_map(other.data(),w,h,x,y,cw,ch,half,false,plane,0.f,0.f,even);
+            float rise = 0, sunk = 0, apart = 0, low = 1, high = 0;
+            for (int row=y;row<y+ch;++row) for (int col=x;col<x+cw;++col) {
+                const float v = nb[row*w+col]; low = std::min(low,v); high = std::max(high,v);
+                if (col+1 < x+cw) rise = std::max(rise, nb[row*w+col+1]-v);
+                sunk = std::max(sunk, na[row*w+col]-v);
+                apart = std::max(apart, std::abs(v-other[row*w+2*x+cw-1-col]));
+            }
+            check(rise <= .9f / half + 1e-5f, "What an eye uncovers stays closed");
+            check(even || sunk <= 1e-6f, "An eye's map never pushes anything back");
+            check(apart <= 1e-5f, "The other eye's map is the mirror image");
+            check(low >= 0.f && high <= 1.f, "An eye's map stays a near map");
+            const int mid = (y+ch/2)*w + x;
+            check(nb[mid+cw/2] > .99f, "The near thing keeps its depth");
+            bool padded = true;
+            for (int row=0;row<h;++row) for(int col=0;col<w;++col)
+                if (row<y || row>=y+ch || col<x || col>=x+cw)
+                    padded &= nb[row*w+col] == nb[std::clamp(row,y,y+ch-1)*w+std::clamp(col,x,x+cw-1)];
+            check(padded, "An eye's padding replicates the content edge");
+            if (cw < 120 || strength > 2.5f) continue; // below: room for the fold and the picture's held edge beside each other
+            check(nb[mid+2*cw/3+4+(even ? 1 : 0)] < .02f, "What an eye covers is cut, not drawn out");
+            check(nb[mid+cw/3-3] > .5f && nb[mid+cw/3-3-int(half)] > .15f, "What an eye uncovers is taken up over a wide stretch");
+        }
+        nb = na; quest::photo_eye_map(nb.data(),w,h,x,y,cw,ch,0.f,true,.35f);
+        check(nb == na, "Zero strength leaves an eye's map unchanged");
         bool rejected = false;
         try { quest::photo_near_map(a.data(),w,h,x,y,w+1,ch,na.data()); }
         catch(const std::invalid_argument&) { rejected=true; }

@@ -57,6 +57,12 @@ class Video extends Node3D:
 		frame_reads += 1
 		return {"position_ms": source_ms} if valid_frame else {}
 
+class OtherLayout extends Video:
+	var spatial := false
+	var frame_sequential := false
+	var youtube_eac := false
+	func is_spatial_video() -> bool: return spatial
+
 class Main extends "res://scripts/main.gd":
 	func _controller_allowed(_hand: String) -> bool: return true
 	func _input_focused() -> bool: return true
@@ -154,12 +160,16 @@ func check_loop_exports() -> void:
 	var request: Dictionary = video.platform.requests[0]
 	check(request.kind == "clip" and request.start_us == 240000000 and request.end_us == 480000000 and request.source_name == "Film.mp4", "Loop export submits the saved range and stable original name")
 	check(request.audio_index == 3 and request.mode.geometry == 0 and not video.requested_play, "Independent export preserves selected audio and flat layout without starting playback")
+	check(not request.has("unmarked"), "The saved file may tell other players how its picture is laid out")
 	check(not capture.export_loop(loop), "Repeated clicks cannot queue duplicate exports")
 	video.platform.results[1] = {"state": "saving", "progress": 42}
 	capture._poll_after = 0; capture.tick()
 	check(capture.status().loop_exports.loop == 42 and capture.status().export_progress == 42, "Native copying progress reaches both the row and persistent status")
 	var overlay := Overlay.new(); root.add_child(overlay); overlay.sync(capture.status())
 	check(overlay._time.text.contains("42%") and is_equal_approx(overlay._progress.mesh.size.x, 0.28 * 0.42), "Saving HUD displays measured percent and progress bar")
+	video.platform.results[1] = {"state": "saving", "progress": 99, "publishing": true}
+	capture._poll_after = 0; capture.tick()
+	check(capture.status().export_progress == 99 and not capture.status().export_cancellable and capture.busy("clip"), "A clip being handed to the gallery is written already and no longer offers Cancel")
 	video.platform.results[1] = {"state": "exists", "directory": "Movies/Thru3D", "name": "Film_00-04-00.000--00-08-00.000.mkv"}
 	capture._poll_after = 0; capture.tick()
 	check(capture.notice.contains("Already saved") and capture.notice.contains("Movies/Thru3D") and capture.notice.contains("Film_00-04-00.000--00-08-00.000.mkv"), "Duplicate result gives the actual target folder and file name")
@@ -214,6 +224,13 @@ func check_loop_exports() -> void:
 class ListeningVideo extends CapturedVideo:
 	func bookmark_snapshot() -> Dictionary: return {"position_ms": 1000}
 
+func check_unmarked_loops() -> void:
+	for kind in ["spatial", "alternating", "cube"]:
+		var video := OtherLayout.new(); video.spatial = kind == "spatial"; video.frame_sequential = kind == "alternating"; video.youtube_eac = kind == "cube"
+		check(Capture.new(video).export_loop({"id": kind, "a_ms": 1000, "b_ms": 2000}) and video.platform.requests[-1].get("unmarked") == true,
+			"Side by side only on show: the file is not marked as such (%s)" % kind)
+		video.free()
+
 func check_listening_capture() -> void:
 	var video := ListeningVideo.new()
 	root.add_child(video); video.set_process(false)
@@ -253,6 +270,7 @@ func check_listening_capture() -> void:
 func run() -> void:
 	check_names()
 	check_listening_capture()
+	check_unmarked_loops()
 	check_loop_exports()
 	check_live_saving()
 	var video := Video.new()

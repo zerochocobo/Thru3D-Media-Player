@@ -16,7 +16,9 @@ class SidecarSubtitlesTest {
         for (name in listOf("字幕.SRT", "film.ass", "film.ssa", "film.vtt", "film.smi", "film.sami", "film.sub", "film.mp4", "film.sup", "film.idx", ".hidden.srt", "../bad.srt"))
             rows.put(org.json.JSONObject().put("title", name).put("container", false))
         val filtered = SidecarSubtitles.directoryEntries(rows)
-        assertEquals(8, filtered.length())
+        // An IDX stands for the SUB of its name as well.
+        assertEquals(listOf("Subtitles", "字幕.SRT", "film.ass", "film.ssa", "film.vtt", "film.smi", "film.sami", "film.sup", "film.idx"),
+            (0 until filtered.length()).map { filtered.getJSONObject(it).getString("title") })
         assertTrue(filtered.getJSONObject(0).getBoolean("container"))
     }
 
@@ -28,7 +30,7 @@ class SidecarSubtitlesTest {
         val smb = java.net.URI("smb", "saved", "/share/字幕 #1.srt", null).toASCIIString()
         assertEquals("字幕 #1.srt", SidecarSubtitles.sourceName(smb))
         assertEquals("/share/字幕 #1.srt", java.net.URI(smb).path)
-        for (uri in listOf("https://server/film.srt", "smb://user:password@server/share/film.srt", "file://server/film.srt", "cloud://saved/../film.srt", "cloud://saved/%2e%2e/film.srt", "cloud://saved/film.mp4", "cloud://saved/film.sup", "cloud://saved/film.srt?token=x", "content://other/document/film.srt"))
+        for (uri in listOf("https://server/film.srt", "smb://user:password@server/share/film.srt", "file://server/film.srt", "cloud://saved/../film.srt", "cloud://saved/%2e%2e/film.srt", "cloud://saved/film.mp4", "cloud://saved/film.pgs", "cloud://saved/film.srt?token=x", "content://other/document/film.srt"))
             assertThrows(uri, Exception::class.java) { SidecarSubtitles.sourceName(uri) }
     }
 
@@ -36,9 +38,9 @@ class SidecarSubtitlesTest {
         val variants = (1..30).map { "film.$it.srt" }
         val names = variants + listOf("different release.ass", "字幕.SRT", "film.srt/", "../escape.srt", "folder\\escape.srt", ".hidden.srt", "film.zip", "film.idx", "film.sup", "bad\n.srt")
         val selected = SidecarSubtitles.files(names + names)
-        assertEquals(32, selected.size)
+        assertEquals(34, selected.size)
         assertTrue(selected.containsAll(variants))
-        assertTrue(selected.containsAll(listOf("different release.ass", "字幕.SRT")))
+        assertTrue(selected.containsAll(listOf("different release.ass", "字幕.SRT", "film.idx", "film.sup")))
         assertEquals(8, SidecarSubtitles.select("film.mp4", names).size)
     }
 
@@ -181,11 +183,17 @@ class SidecarSubtitlesTest {
         }
     }
 
-    @Test fun commonTextFormatsAreDiscoveredWithoutAdvertisingBitmapCompanions() {
+    @Test fun onlyTextGoesToThePlayerWithTheFilmAndPicturesAreNamed() {
         for (extension in listOf("srt", "vtt", "ass", "ssa", "smi", "sami", "sub")) {
             assertEquals(listOf("film.$extension"), SidecarSubtitles.select("film.mkv", listOf("film.$extension")))
         }
         assertTrue(SidecarSubtitles.select("film.mp4", listOf("film.idx", "film.sup", "film.txt", "film.srt/child")).isEmpty())
+        // The pictures of an IDX are not a text track, whatever their name says.
+        assertTrue(SidecarSubtitles.select("film.mp4", listOf("film.idx", "film.sub")).isEmpty())
+        assertEquals(listOf("Film.SUP", "film.en.sup", "film.zh.idx"), SidecarSubtitles.pictures("film.mkv",
+            listOf("film.zh.sub", "film.zh.idx", "film.en.sup", "Film.SUP", "film.fr.idx", "film.srt", "other.sup", "film2.sup", "film.a/b.sup")))
+        assertTrue(SidecarSubtitles.pictures(".mkv", listOf(".sup", "..sup")).isEmpty())
+        assertEquals(8, SidecarSubtitles.pictures("film.mkv", (1..20).map { "film.$it.sup" }).size)
     }
     @Test fun cachedPageDiscoveryDoesNotReadLaterPagesToFindSubtitles() {
         val offsets = ArrayList<Int>()

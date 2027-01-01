@@ -7,6 +7,7 @@
 #include "playback_proxy_jni.h"
 #include "eye_cut_jni.h"
 #include <android/bitmap.h>
+#include <android/log.h>
 #include <android/sharedmem.h>
 #include <jni.h>
 #include <mutex>
@@ -199,13 +200,23 @@ Java_org_vrpassthroughplayer_plugin_OriginalClipNative_cover(JNIEnv* env,jclass,
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_OriginalClipNative_exportToFd(JNIEnv* env,jclass,jint id,jstring source,
-    jint output,jlong start,jlong end,jint audio,jstring extra_audio,jstring ca,jstring mode,jintArray eye) {
+    jint output,jlong start,jlong end,jint audio,jstring extra_audio,jstring ca,jstring mode,jintArray eye,jboolean marked,jboolean mp4) {
     std::shared_ptr<quest::capture::Control> control;
     { std::lock_guard<std::mutex> lock(jobs_mutex); auto found=jobs.find(id); if (found!=jobs.end()) control=found->second; }
     if (!control) return env->NewStringUTF("{\"state\":\"error\",\"error\":\"Clip export cancelled\"}");
     std::string result;
-    try { result=quest::capture::clip(text(env,source),output,start,end,audio,text(env,extra_audio),text(env,ca),text(env,mode),*control,
-        quest::playback_proxy(env,source),quest::playback_proxy(env,extra_audio),quest::capture::eye_cut(env,eye)); }
+    try {
+        const auto layout=text(env,mode);
+        const auto copy=[&](bool allow_mp4){return quest::capture::clip(text(env,source),output,start,end,audio,text(env,extra_audio),text(env,ca),layout,*control,
+            quest::playback_proxy(env,source),quest::playback_proxy(env,extra_audio),quest::capture::eye_cut(env,eye),
+            marked==JNI_TRUE?quest::capture::marks(layout):quest::capture::Marks{},allow_mp4);};
+        result=copy(mp4==JNI_TRUE);
+        // What MP4 will not take after all is saved as Matroska: a clip is never lost to this choice.
+        if(quest::capture::mp4_refused(result)&&!quest::capture::Control::interrupt(control.get())&&ftruncate(output,0)==0) {
+            __android_log_print(ANDROID_LOG_WARN,"OriginalClip","mp4 refused: %s",result.c_str());
+            result=copy(false);
+        }
+    }
     catch (...) { result="{\"state\":\"error\",\"error\":\"Clip export failed\"}"; }
     return env->NewStringUTF(result.c_str());
 }
@@ -215,9 +226,11 @@ int main(int argc,char** argv) {
     if (argc!=6 && argc!=7 && argc!=10) return 2;
     quest::capture::EyeCut cut;
     if (argc==10) cut={std::stoi(argv[7]),std::stoi(argv[8])!=0,std::stoi(argv[9])!=0};
+    const char* given=std::getenv("CLIP_MODE");
+    const std::string mode=given?given:"{\"version\":1,\"geometry\":3,\"stereo_sbs\":true}";
     quest::capture::Control control;
     const auto result=quest::capture::clip(argv[1],std::stoi(argv[2]),std::stoll(argv[3]),std::stoll(argv[4]),std::stoi(argv[5]),
-        argc>=7 ? argv[6] : "","","{\"version\":1,\"geometry\":3,\"stereo_sbs\":true}",control,{},{},cut);
+        argc>=7 ? argv[6] : "","",mode,control,{},{},cut,quest::capture::marks(mode));
     std::cout<<result.substr(0,result.size()-1)<<",\"progress\":"<<control.progress.load()<<"}"<<'\n';
     return result.find("\"state\":\"saved\"")==std::string::npos ? 1 : 0;
 }

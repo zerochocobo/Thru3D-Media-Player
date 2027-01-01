@@ -559,6 +559,78 @@ int main() {
             check(gain, "set_far_ease: a shot half as deep keeps half of its parallax, and the same half all along");
         }
     }
+    // set_ruler (a model with a memory): one scale for the shot, and a cut only where the caller says so.
+    {
+        const auto a = texture(w, h, 61), b = texture(w, h, 62);
+        const auto fill = [&](const std::vector<float>& t, float gain) { for (size_t p = 0; p < n; ++p) rgb[p] = rgb[n + p] = rgb[2 * n + p] = std::clamp(t[p] * gain, 0.f, 1.f); };
+        const auto jump = [&](bool ruler) { // the model finds the scene much deeper, the picture stays
+            DepthStabilizer s(w, h); s.set_dilation(0); s.set_grow(true); s.set_ruler(ruler);
+            if (!ruler) s.set_still_hold(0); // the lock of a still scene would hide it
+            std::vector<float> out(n), before(n);
+            fill(a, 1);
+            for (int f = 0; f < 12; ++f) {
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) inv[y * w + x] = 2.f + (f < 11 ? 1.f : 2.5f) * float(x) / (w - 1);
+                if (ruler) s.set_cut(0);
+                before = out; s.process(inv.data(), rgb.data(), 1, out.data());
+            }
+            return std::pair<float, float>{s.band_low(), s.band_high()};
+        };
+        const auto kept = jump(true), free = jump(false);
+        std::printf("ruler: band after a jump of the model %.3f..%.3f, without %.3f..%.3f\n", kept.first, kept.second, free.first, free.second);
+        check(kept.second < 3.02f && free.second > 3.4f, "set_ruler: one frame does not move the scale of a shot");
+        DepthStabilizer s(w, h); s.set_ruler(true);
+        std::vector<float> out(n);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) inv[y * w + x] = 2.f + float(x) / (w - 1);
+        fill(a, 1); s.set_cut(0); s.process(inv.data(), rgb.data(), 1, out.data());
+        fill(b, .5f); s.set_cut(0); s.process(inv.data(), rgb.data(), 1, out.data());
+        check(!s.last_cut(), "set_cut(0): another picture is no cut when the caller knows better");
+        s.set_cut(1); s.process(inv.data(), rgb.data(), 1, out.data());
+        check(s.last_cut(), "set_cut(1): a cut");
+        s.process(inv.data(), rgb.data(), 1, out.data());
+        check(!s.last_cut(), "set_cut holds for one frame");
+    }
+    // DepthCuts: what looks like a cut is one only if the picture is not found again, or its depth has another layout.
+    {
+        const auto soft = [&](unsigned seed, int ox, int oy) { // shapes of some 14 pixels, as in a film; noise is not found again once resampled
+            std::mt19937 rng(seed); std::uniform_real_distribution<float> u(0.f, 1.f);
+            constexpr int G = 40; std::vector<float> grid(G * G); for (auto& v : grid) v = u(rng);
+            std::vector<float> out(n);
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                const float fx = (x + 56 - ox) / 14.f, fy = (y + 56 - oy) / 14.f; const int x0 = int(fx), y0 = int(fy); const float ax = fx - x0, ay = fy - y0;
+                out[y * w + x] = (grid[y0 * G + x0] * (1 - ax) + grid[y0 * G + x0 + 1] * ax) * (1 - ay) + (grid[(y0 + 1) * G + x0] * (1 - ax) + grid[(y0 + 1) * G + x0 + 1] * ax) * ay;
+            }
+            return out;
+        };
+        const auto a = soft(71, 0, 0), moved = soft(71, 9, -5), b = soft(72, 0, 0);
+        std::vector<float> left(n), right(n), none(n, 1.f);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) { left[y * w + x] = 2.f - float(x) / (w - 1); right[y * w + x] = 1.f + float(y) / (h - 1); }
+        const auto fill = [&](const std::vector<float>& t, float red, float blue) { for (size_t p = 0; p < n; ++p) { rgb[p] = std::clamp(t[p] * red, 0.f, 1.f); rgb[n + p] = t[p]; rgb[2 * n + p] = std::clamp(t[p] * blue, 0.f, 1.f); } };
+        const auto start = [&](quest::DepthCuts& c) { for (int f = 0; f < 12; ++f) { fill(a, 1, 1); check(!c.suspect(rgb.data(), 1), "DepthCuts: a still picture"); c.settle(false, left.data()); } };
+        {
+            quest::DepthCuts c(w, h); start(c);
+            fill(moved, 1.6f, .3f); // a coloured flash while the camera moves
+            check(c.suspect(rgb.data(), 1), "DepthCuts: a flash looks like a cut");
+            std::printf("cuts: found again %.2f\n", c.found_again());
+            check(!c.confirm(left.data()), "DepthCuts: the same picture with the same depth goes on");
+            c.settle(false, left.data());
+            fill(moved, 1.6f, .3f); check(!c.suspect(rgb.data(), 1), "DepthCuts: a denied cut is not asked about again");
+            c.settle(false, left.data());
+            fill(b, 1, 1); check(c.suspect(rgb.data(), 1) && c.confirm(right.data()), "DepthCuts: another picture right after is a cut");
+        }
+        {
+            quest::DepthCuts c(w, h); start(c);
+            fill(b, .3f, 1.6f); check(c.suspect(rgb.data(), 1) && c.confirm(right.data()), "DepthCuts: another scene");
+            c.settle(true, right.data());
+            fill(b, .3f, 1.6f); check(!c.suspect(rgb.data(), 1), "DepthCuts: once");
+        }
+        {
+            quest::DepthCuts c(w, h); start(c);
+            std::fill(rgb.begin(), rgb.end(), 0.f); // a black frame
+            if (c.suspect(rgb.data(), 1)) check(!c.confirm(none.data()), "DepthCuts: a black frame is no scene");
+            c.settle(false, none.data());
+            fill(b, .3f, 1.6f); check(c.suspect(rgb.data(), 1) && c.confirm(right.data()), "DepthCuts: the scene after it is");
+        }
+    }
     std::printf("depth stabilizer checks=%d failures=%d\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

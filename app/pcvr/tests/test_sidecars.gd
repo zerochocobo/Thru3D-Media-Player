@@ -147,10 +147,48 @@ func _clock(video: Node,samples: String,folder: String) -> void:
 		var at: float = video._desktop_texture.get_meta("pcvr_pts_ms",-1.0)
 		check(loud==step[1] and absf(at-step[0]-900)<700,"Sound at %d ms: %s, picture at %d"%[step[0],loud,at])
 
+## What a file of each kind says, as [start, end, words] in milliseconds.
+func _text(folder: String) -> void:
+	var said := func(name: String,text: String) -> Array:
+		write(folder.path_join(name),text)
+		var found: Dictionary = preload("res://pcvr/captions.gd").new().read_files(folder.path_join(name),false,true)
+		return found.rows.map(func(row): return [row[0],row[1],row[2]])
+	var ttml := """<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:frameRate="25"><body><div>
+		<p begin="00:00:05.000" end="00:00:09.000">One   <span>line</span><br/>and another</p>
+		<p begin="250f" dur="10.5s">5 &lt; 6 &amp; "<b>字</b>" --&gt; here</p></div></body></tt>"""
+	check(said.call("words.ttml",ttml)==[[5000,9000,"One line\nand another"],[10000,20500,"5 < 6 & \"\" --> here"]],"TTML "+str(said.call("words.ttml",ttml)))
+	check(said.call("empty.ttml","<tt xmlns='http://www.w3.org/ns/ttml'><body/></tt>")==[] and said.call("broken.ttml","<tt><p>")==[],"Nothing in it")
+	var sbv := "\ufeff0:00:01.000,0:00:04.500\n[Music]\n\n0:01:02.250,0:01:03.000\nTwo[br]lines & more\n"
+	check(said.call("words.sbv",sbv)==[[1000,4500,"[Music]"],[62250,63000,"Two\nlines & more"]],"SBV "+str(said.call("words.sbv",sbv)))
+	check(said.call("words.vtt","WEBVTT\n\n00:01.000 --> 00:02.000\n<i>a</i> &lt;b&gt; &amp;lt; c\n")==[[1000,2000,"a <b> &lt; c"]],"Signs in WebVTT")
+	check(said.call("words.srt","1\n00:00:01,000 --> 00:00:02,000\na &amp; b\n")==[[1000,2000,"a &amp; b"]],"but not in SRT")
+
+## One IDX with English from 1s and Chinese from 3s. Each is a track, and the one chosen comes back the next time.
+func _languages(video: Node,samples: String,folder: String) -> void:
+	var film := folder.path_join("Reel.mp4")
+	DirAccess.copy_absolute(samples.path_join("synthetic-audio.mp4"),film)
+	for kind in [".idx",".sub"]: DirAccess.copy_absolute(samples.path_join("synthetic-two"+kind),folder.path_join("Reel"+kind))
+	var beside := func() -> Array: return video._captions.tracks.filter(func(t): return t.get("external",false))
+	var shown := func(id: int) -> Array: return [2000,4000,6000].map(func(ms): return not video._captions.bitmap(id,ms,0xffffff,100).is_empty())
+	check(video.open_library(video.sources.video_uri(film),"Reel.mp4",{},true) and await until(func(): return video.subtitles.requested_track>0),"One language goes on by itself")
+	check(beside.call().map(func(t): return [t.title,t.get("language")])==[["Reel.idx","en"],["Reel.idx","zh"]],"Both are listed, the empty one is not "+str(beside.call()))
+	if beside.call().size()!=2: return
+	var wanted: Dictionary = beside.call()[1 if video.I18n.language.begins_with("zh") else 0]
+	check(video.subtitles.requested_track==wanted.id and video._captions.loaded(wanted.id),"The one the interface speaks")
+	var other: Dictionary = beside.call().filter(func(t): return t.id!=wanted.id)[0]
+	check(video.set_subtitle_track(other.id) and await until(func(): return video.subtitles.requested_track==other.id and video._captions.loaded(other.id)),"The other one can be chosen")
+	check(shown.call(other.id)==([false,true,true] if other.language=="zh" else [true,true,false]),"with its own pictures "+str(shown.call(other.id)))
+	video.close_video()
+	check(video.open_library(video.sources.video_uri(film),"Reel.mp4",{},true) and await until(func(): return video.subtitles.requested_track>0),"Again")
+	var back: Array = beside.call().filter(func(t): return t.id==video.subtitles.requested_track)
+	check(back.size()==1 and back[0].language==other.language and shown.call(back[0].id)==([false,true,true] if other.language=="zh" else [true,true,false]),"The chosen language came back "+str(back))
+	check(not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("user://picture-subtitles")),"Nothing was copied")
+
 func run() -> void:
 	if not OS.get_user_data_dir().contains("Thru3D-PCVR-Test"):
 		quit(2)
 		return
+	check(Sidecars.ranked("film.mkv",["film.idx","film.sbv","film.ttml","film.en.IDX","film.en.SUB"])==["film.sbv","film.ttml","film.en.IDX"],"An IDX needs its SUB "+str(Sidecars.ranked("film.mkv",["film.idx","film.sbv","film.ttml","film.en.IDX","film.en.SUB"])))
 	var names := ["film.fr.ass","Film.zh.srt","film2.srt","film.srt","other.srt","film.zh.vtt","film.sup","film.nfo","film.danmaku.xml","film.b.m4a","FILM.si.mix.M4A","film2.m4a","film.m4a"]
 	check(Sidecars.ranked("film.mkv",names)==["film.srt","film.sup","Film.zh.srt","film.fr.ass","film.zh.vtt"],"Order "+str(Sidecars.ranked("film.mkv",names)))
 	check(Sidecars.sounds("film.mkv",names)==["FILM.si.mix.M4A","film.b.m4a","film.m4a"],"Sounds "+str(Sidecars.sounds("film.mkv",names)))
@@ -182,6 +220,10 @@ func run() -> void:
 	await _sound(video,samples,folder)
 	video.close_video()
 	await _clock(video,samples,folder)
+	video.close_video()
+	_text(folder)
+	await _languages(video,samples,folder)
+	video.close_video()
 	await _drive()
 	video.close_video()
 	app.queue_free()

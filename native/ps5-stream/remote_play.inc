@@ -1,5 +1,6 @@
 // LAN sessions share the PC decoder surface. PcConnection serializes ownership.
 #include <chiaki/regist.h>
+#include <chiaki/session.h>
 #include <chiaki/videoreceiver.h>
 #include <chiaki/opusdecoder.h>
 #include <array>
@@ -7,6 +8,7 @@
 #include <sys/system_properties.h>
 #include "ps5_audio.h"
 #include "ps5_echo.h"
+#include "ps5_loss.h"
 #include "ps5_motion.h"
 #define PS(name) Java_org_vrpassthroughplayer_plugin_Ps5Native_##name
 
@@ -24,7 +26,8 @@ struct Registration {
     std::mutex mutex;
     std::condition_variable finished;
     bool done = false, success = false;
-    uint8_t keys[32]{};
+    uint8_t keys[32]{}, id[6]{};
+    std::string name;
 };
 
 void registered(ChiakiRegistEvent* event, void* user) {
@@ -33,6 +36,9 @@ void registered(ChiakiRegistEvent* event, void* user) {
     if (event->type == CHIAKI_REGIST_EVENT_TYPE_FINISHED_SUCCESS && event->registered_host) {
         memcpy(result.keys, event->registered_host->rp_regist_key, 16);
         memcpy(result.keys + 16, event->registered_host->rp_key, 16);
+        memcpy(result.id, event->registered_host->server_mac, 6);
+        const auto& name = event->registered_host->server_nickname;
+        result.name.assign(name, strnlen(name, sizeof(name)));
         result.success = true;
     }
     result.done = true;
@@ -60,6 +66,7 @@ struct {
     std::atomic<int> waves{0};        // vibration packets
 } psTrail;
 ps5::Echo psEcho;                    // in turn, like the session itself
+ps5::PacketCount psPackets;          // counted on the network thread
 std::atomic<int> psShake{0};         // strongest since the last look, left << 8 | right
 std::atomic<int> psShakeNow{0};
 std::atomic<int64_t> psShakeAt{0};
@@ -71,7 +78,7 @@ std::atomic<int64_t> psRumbleAt{0};
 std::atomic<bool> psRefresh{false};
 
 
-bool psVideo(uint8_t* buf, size_t size, int32_t, void*) {
+bool psVideo(uint8_t* buf, size_t size, int32_t, bool, void*) {
     video.psVideoBytes += static_cast<uint32_t>(size);
     ++video.received;
     if (!video.running || !size) return false;
@@ -95,10 +102,12 @@ bool psVideo(uint8_t* buf, size_t size, int32_t, void*) {
     }
     memcpy(data, buf, size);
     bool queued = AMediaCodec_queueInputBuffer(video.codec, index, 0, size,
-        video.received.load() * 1000000LL / 60, 0) == AMEDIA_OK;
+        video.received.load() * 1000000LL / std::max(1, video.fps.load()), 0) == AMEDIA_OK;
     if (!queued) psRefresh = true;
     return queued;
 }
+
+std::atomic<int> psRecentres{0};      // how often games asked to recentre the motion sensors
 
 // Optional local user passcode. Consume it at most once per connection.
 std::string pendingPin;
@@ -123,6 +132,8 @@ void psEvent(ChiakiEvent* event, void*) {
         memcpy(effects.data() + 12, fx.right, 10);
         return;
     }
+    // The game takes the way the pad is held right now as its new middle, as many do on aiming.
+    if (event->type == CHIAKI_EVENT_MOTION_RESET) { ++psRecentres; return; }
     if (event->type == CHIAKI_EVENT_CONNECTED) psActive = true;
     if (event->type == CHIAKI_EVENT_LOGIN_PIN_REQUEST) {
         if (pendingPin.size() == 4 && !event->login_pin_request.pin_incorrect) {
@@ -148,8 +159,7 @@ void psEvent(ChiakiEvent* event, void*) {
 ChiakiControllerState physical{};
 ChiakiControllerState touchControllers{};
 PadMotion psMotion; // the right VR controller, only when the player asked for it
-std::atomic<int> psRecentres{0};
-uint32_t extraButtons = 0;
+ChiakiControllerState rowPad{};  // the row under the picture, with a finger on the touchpad
 uint8_t xrLeft = 0, xrRight = 0;
 
 // Preserve the attached gamepad, including its analog triggers. All input
@@ -157,7 +167,8 @@ uint8_t xrLeft = 0, xrRight = 0;
 int psPublishPad() {
     ChiakiControllerState pad{};
     chiaki_controller_state_or(&pad, &physical, &touchControllers);
-    pad.buttons |= extraButtons;
+    pad.buttons |= rowPad.buttons;
+    std::copy(std::begin(rowPad.touches), std::end(rowPad.touches), std::begin(pad.touches));
     pad.l2_state = std::max(pad.l2_state, xrLeft);
     pad.r2_state = std::max(pad.r2_state, xrRight);
     psMotion.put(pad);
@@ -191,9 +202,10 @@ int psPad(int op, int flags, int lt, int rt, int x, int y, int rx, int ry) {
 }
 }
 
-// On the network thread: never take the session lock here, stop joins that thread.
-extern "C" void thru3d_pad_info(const uint8_t* note, size_t size) {
-    if (padInfoRecentres(note, size)) ++psRecentres;
+// Called by the core for every packet of the picture, before its own receiver.
+extern "C" void thru3d_picture_packet(ChiakiStreamConnection* connection, ChiakiTakionAVPacket* packet) {
+    psPackets.packet(packet->frame_index, packet->units_in_frame_total);
+    chiaki_video_receiver_av_packet(connection->video_receiver, packet);
 }
 
 // Called by the core for every sound packet, in place of its own receiver: that one hands over the new
@@ -274,11 +286,20 @@ API jint JNICALL PS(motion)(JNIEnv* env, jobject, jfloatArray numbers) {
     return psRecentres;
 }
 
-API void JNICALL PS(special)(JNIEnv*, jobject, jint button) {
+// The D-pad, and Options, Create, touchpad and PS: keys the VR controllers do not have, all that are down.
+// The finger is at [x],[y] of the touchpad's 1920 by 1079 points, or nowhere when [x] is below zero.
+API void JNICALL PS(special)(JNIEnv*, jobject, jint keys, jint x, jint y) {
     std::lock_guard<std::mutex> guard(psMutex);
     if (!psOpen || !psActive) return;
-    // The D-pad, and Options, Create, touchpad and PS: keys the VR controllers do not have.
-    extraButtons = (button >= 4 && button <= 7) || (button >= 12 && button <= 15) ? 1u << button : 0;
+    rowPad.buttons = keys & 0xf0f0;
+    const int finger = rowPad.touches[0].id;
+    if (x < 0) {
+        if (finger >= 0) chiaki_controller_state_stop_touch(&rowPad, finger);
+    } else {
+        const auto across = static_cast<uint16_t>(std::min(x, 1919)), down = static_cast<uint16_t>(std::clamp(y, 0, 1078));
+        if (finger < 0) chiaki_controller_state_start_touch(&rowPad, across, down);
+        else chiaki_controller_state_set_touch_pos(&rowPad, finger, across, down);
+    }
     psPublishPad();
 }
 
@@ -315,13 +336,16 @@ API jbyteArray JNICALL PS(pair)(JNIEnv* env, jobject, jstring ip, jbyteArray acc
     }
     chiaki_regist_fini(&reg);
     if (!result.success) return nullptr;
-    auto out = env->NewByteArray(32);
-    if (out) env->SetByteArrayRegion(out, 0, 32, reinterpret_cast<jbyte*>(result.keys));
+    auto out = env->NewByteArray(static_cast<jsize>(38 + result.name.size()));
+    if (!out) return nullptr;
+    env->SetByteArrayRegion(out, 0, 32, reinterpret_cast<jbyte*>(result.keys));
+    env->SetByteArrayRegion(out, 32, 6, reinterpret_cast<jbyte*>(result.id));
+    env->SetByteArrayRegion(out, 38, static_cast<jsize>(result.name.size()), reinterpret_cast<const jbyte*>(result.name.data()));
     return out;
 }
 
 API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys,
-                                jint profile, jint bitrate, jboolean hevc, jstring login) {
+                                jint profile, jint fps, jint bitrate, jboolean hevc, jstring login) {
     std::lock_guard<std::mutex> guard(psMutex);
     if (!psReady() || active || psOpen || env->GetArrayLength(keys) != 32) return false;
     Utf host(env, ip);
@@ -329,9 +353,12 @@ API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys
     info.host = host.p;
     info.ps5 = true;
     info.enable_dualsense = psDualSense();
+    // The console lowers the picture by the loss it is told. More than this is not passed on, as in chiaki-ng.
+    info.packet_loss_max = .05;
     psRumble = 0;
     psTrail.rumbles = psTrail.waves = 0;
     psTrail.order.reset();
+    psPackets.reset();
     psShake = psShakeNow = 0;
     xrLeft = xrRight = 0;
     {
@@ -341,9 +368,10 @@ API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys
     env->GetByteArrayRegion(keys, 0, 16, reinterpret_cast<jbyte*>(info.regist_key));
     env->GetByteArrayRegion(keys, 16, 16, reinterpret_cast<jbyte*>(info.morning));
     auto& profileInfo = info.video_profile;
-    chiaki_connect_video_profile_preset(&profileInfo, profile == 1 ?
-        CHIAKI_VIDEO_RESOLUTION_PRESET_720p : CHIAKI_VIDEO_RESOLUTION_PRESET_1080p,
-        CHIAKI_VIDEO_FPS_PRESET_60);
+    chiaki_connect_video_profile_preset(&profileInfo,
+        profile == 1 ? CHIAKI_VIDEO_RESOLUTION_PRESET_720p : profile == 5 ? CHIAKI_VIDEO_RESOLUTION_PRESET_540p :
+        profile == 6 ? CHIAKI_VIDEO_RESOLUTION_PRESET_360p : CHIAKI_VIDEO_RESOLUTION_PRESET_1080p,
+        fps == 30 ? CHIAKI_VIDEO_FPS_PRESET_30 : CHIAKI_VIDEO_FPS_PRESET_60);
     profileInfo.codec = hevc ? CHIAKI_CODEC_H265 : CHIAKI_CODEC_H264;
     profileInfo.bitrate = bitrate;
     video.failed = video.stage = video.received = video.displayed = video.audioFrames = 0;
@@ -351,7 +379,7 @@ API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys
     video.psVideoBytes = 0;
     psRefresh = false;
     if (configureDecoder(hevc ? VIDEO_FORMAT_H265 : VIDEO_FORMAT_H264, profileInfo.width,
-                  profileInfo.height, 60, true)) return false;
+                  profileInfo.height, profileInfo.max_fps, true)) return false;
     if (chiaki_session_init(&psSession, &info, &psLog) != CHIAKI_ERR_SUCCESS) {
         cleanupVideo();
         return false;
@@ -376,7 +404,7 @@ API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys
     chiaki_controller_state_set_idle(&physical);
     chiaki_controller_state_set_idle(&touchControllers);
     psMotion.on = false;
-    extraButtons = 0;
+    chiaki_controller_state_set_idle(&rowPad);
     Utf passcode(env, login);
     pendingPin = passcode.p;
     psOpen = chiaki_session_start(&psSession) == CHIAKI_ERR_SUCCESS;
@@ -389,6 +417,18 @@ API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys
         audio.output.close();
     }
     return psOpen;
+}
+
+// Asks the console to go to rest mode, and waits up to [limit] ms for it to end the session, which is its
+// only answer. Stopping right after asking would close the connection before the request is on its way.
+API jboolean JNICALL PS(rest)(JNIEnv*, jobject, jint limit) {
+    {
+        std::lock_guard<std::mutex> guard(psMutex);
+        if (!psOpen || !psActive || chiaki_session_goto_bed(&psSession) != CHIAKI_ERR_SUCCESS) return false;
+    }
+    for (const auto until = nowMs() + limit; !video.failed && nowMs() < until;)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    return video.failed != 0;
 }
 
 API void JNICALL PS(stop)(JNIEnv*, jobject) {

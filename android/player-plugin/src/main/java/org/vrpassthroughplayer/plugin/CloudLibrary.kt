@@ -486,7 +486,11 @@ internal object CloudLibrary {
     private fun locate(client: CloudClient, remote: String, selected: CloudFile?, listFallback: Boolean = true): CloudFile {
         if (client is OpenListBackend.Client) {
             try { return client.findArchiveForPlayback(remote, selected, resolvePath = listFallback) }
-            catch (error: CloudFailure) { if (!listFallback || error.reason != "cloud_location_expired") throw error }
+            catch (error: CloudFailure) {
+                if (!listFallback || error.reason != "cloud_location_expired") throw error
+                if (PlaybackPrivacy.diagnostics) android.util.Log.i("Thru3DCloudPlayback", "locate_by_id=refused known=${selected != null} " +
+                    (Regex("check=[a-z_]{1,24}").find(error.detail)?.value ?: "check=unknown"))
+            }
         }
         return client.findForPlayback(remote, selected)
     }
@@ -613,6 +617,12 @@ internal object CloudLibrary {
         } catch (e: Exception) { source.close(); throw e }
     }
 
+    /** The viewer's own choice among files of one name; see [CloudPlaybackPages.choose]. */
+    fun choose(uri: String, objectId: String) {
+        val (id, remote) = runCatching { split(CloudPaths.path(uri)) }.getOrNull() ?: return
+        playbackPages.choose(id, remote, objectId.take(256))
+    }
+
     fun playable(uri: String, server: LocalStreamServer, cancellation: CloudCancellation? = null): String = safe {
         preparePlayback(cancellation) { transport ->
             val selected = synchronized(this) {
@@ -641,8 +651,23 @@ internal object CloudLibrary {
             val client = drive(account, transport, companions.folderId)
             transport.mark("locate")
             val file = locate(client, remote, companions.files.singleOrNull { it.id == remote && !it.folder })
+            val media = IsoMetadataMemory.key(identity(account), id, file.objectId, file.size, file.modified)
+            // A whole-film task of this very film is still reading it: one source for both, as while it played before.
+            val direct115 = CloudDrive.direct115(account.optString("provider")) && file.objectId.isNotEmpty()
+            if (direct115) synchronized(this) {
+                if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required")
+                transport.checkActive()
+                server.retainShared(media, activeStreams.values.flatten().filter { it.first === server }.map { it.second })?.let { url ->
+                    if (PlaybackPrivacy.diagnostics) android.util.Log.i("Thru3DCloudPlayback", "shared_with_task=true")
+                    stopStreams()
+                    activeStreams.getOrPut(id) { ArrayList() }.add(server to url)
+                    playbackCompanions[id] = CloudPlaybackPages.Playback(remote, identity(account), companions, file)
+                    return@preparePlayback url
+                }
+            }
             val source = source(account, client, file, objectLookup = true)
             if (source.provider == CloudDrive.BAIDU) source.baiduPlaybackTrace = BaiduPlaybackReadTrace()
+            if (direct115) source.mediaKey = media
             try {
                 transport.mark("link")
                 source.prepare()
@@ -651,7 +676,7 @@ internal object CloudLibrary {
                     if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required")
                     transport.checkActive()
                     stopStreams()
-                    val url = server.publish(source, file.name, IsoMetadataMemory.key(identity(account), id, file.objectId, file.size, file.modified))
+                    val url = server.publish(source, file.name, media)
                     activeStreams.getOrPut(id) { ArrayList() }.add(server to url)
                     playbackCompanions[id] = CloudPlaybackPages.Playback(remote, identity(account), companions, file)
                     url

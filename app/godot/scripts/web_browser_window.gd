@@ -1358,6 +1358,12 @@ static func ray_pose(origin: Vector3, direction: Vector3) -> Transform3D:
 	return Transform3D(Basis.looking_at(direction.normalized(), up), origin)
 func has_pointer_capture() -> bool:
 	return not browser.hand.is_empty() or browser.windows.values().any(func(item): return not item.drag.is_empty() or item.grip_capture.has("web_projection") or not item.depth_choices.capture.is_empty() or (item.effect_controls and item.effect_controls.has_pointer_capture()))
+## This hand pressed something on a page or a window and has not let go.
+func holds(hand: String) -> bool:
+	for item in browser.windows.values():
+		if hand in [item.drag.get("hand", ""), item.depth_choices.capture.get("hand", "")]: return true
+		if item.effect_controls and (item.effect_controls.capture_hand == hand or item.effect_controls.footer_captured(hand)): return true
+	return browser.hand == hand
 func press_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> bool:
 	if has_pointer_capture(): return true
 	var hit := ray_hit(origin, direction) if tracked else {}

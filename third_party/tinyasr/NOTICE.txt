@@ -1,0 +1,9 @@
+TinyASR
+https://github.com/dkaraush/tinyasr
+
+Recognizes speech for the live captions of screen mirroring. Apache License 2.0.
+Source in native/tinyasr, modified for this player: the decoder state it starts from, a
+second try of speech that came back empty, and use without its own voice detector.
+
+Its library contains the Rust standard library, Copyright (c) The Rust Project Contributors,
+https://github.com/rust-lang/rust, used here under the Apache License 2.0.

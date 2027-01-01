@@ -33,6 +33,17 @@ internal object SmbClientPolicy {
     /** As playback_errors.gd says it for a film (smb_full). */
     const val FULL = "The SMB server accepts no more connections. Close the connections from other devices, or restart the server, then try again."
 
+    /** As playback_errors.gd says it for a film (smb_other_network). */
+    const val OTHER_NETWORK = "The headset and this computer are not on the same network. Connect both to the same router, then try again."
+
+    /** The server could not read its own disk: a bad sector, a failing or sleeping USB disk. */
+    fun driveError(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(16).any {
+        it is SmbException && it.ntStatus in setOf(0xC0000185.toInt(), /* IO_DEVICE_ERROR */
+            0xC000009C.toInt(), /* DEVICE_DATA_ERROR */ 0xC000003F.toInt(), /* CRC_ERROR */
+            0xC0000032.toInt(), /* DISK_CORRUPT_ERROR */ 0xC0000102.toInt(), /* FILE_CORRUPT_ERROR */
+            0xC000016A.toInt()) /* DISK_OPERATION_FAILED */
+    }
+
     /** The server answered that the file, its folder or the share is not there. */
     fun missing(error: SmbException): Boolean = error.ntStatus in setOf(
         0xC0000034.toInt(), /* OBJECT_NAME_NOT_FOUND */ 0xC000003A.toInt(), /* OBJECT_PATH_NOT_FOUND */

@@ -4,7 +4,7 @@ Automatic start is off by default. Choose **If no subtitles** or **Always** to s
 
 Microsoft needs no API key. Test an OpenAI-compatible service before activating it, including configurations saved in older versions. When live captions start automatically with a custom provider, translation uses only the selected model. The full-video queue has a separate fallback policy.
 
-For eligible videos, including those with existing subtitle tracks or external subtitle files, enable Live subtitles and choose the original language explicitly. Select English, Japanese, Mandarin, German, Spanish or Arabic to download the corresponding Moonshine pack. Existing private Mandarin files are reused after verification. German, Spanish and Arabic are available for on-demand playback and whole-film jobs. Cast sessions retain the original three Moonshine languages. SenseVoice is a separate optional model for Japanese, Mandarin, English, Korean and Cantonese. The player saves the model and its input language globally and keeps their subtitles separate. Existing subtitle style/line controls support original and optional translated text. No microphone capture or synthesized interpretation is added.
+For eligible videos, including those with existing subtitle tracks or external subtitle files, enable Live subtitles and choose the original language explicitly. Select English, Japanese, Mandarin, German, Spanish or Arabic to download the corresponding Moonshine pack. Existing private Mandarin files are reused after verification. German, Spanish and Arabic are available for on-demand playback and whole-film jobs. Media casts retain the original three Moonshine languages. AirPlay screen mirroring uses TinyASR, with a separate download for each of English, Japanese and Mandarin. SenseVoice is a separate optional model for Japanese, Mandarin, English, Korean and Cantonese. The player saves the model and its input language globally and keeps their subtitles separate. Existing subtitle style/line controls support original and optional translated text. No microphone capture or synthesized interpretation is added.
 
 Video keeps playing while recognition prepares an 8/12/20-second lead. Seeking restarts work at the target and keeps the loaded model; progress and source errors are exposed. Some cloud sources and seeks still have long first-cue delays. Recognition completeness, accuracy, latency and minimum-device throughput are not guaranteed.
 
@@ -26,9 +26,11 @@ Enter your own key on the headset, import a local configuration or use the tempo
 
 `third_party/moonshine/model.json` pins the upstream source and model inputs. `app/godot/i18n/listening_packs.json` pins the downloads and their contents. Activate the Android toolchain before running `tools/environment/Prepare-Listening.ps1`. The normal build prepares the runtime. The optional `-Models` switch prepares English and Japanese inputs for pack generation. See [model hosting](MODELS.md#hosting-optional-model-downloads).
 
+`native/tinyasr` holds the TinyASR source used for screen mirroring, with its changes noted at the top of each changed file. `tools/environment/prepare_live_captions.py` builds it for Android with Rust 1.91.0. `app/godot/i18n/live_caption_packs.json` pins its model downloads.
+
 The retained upstream LICENSE expressly covers these streaming speech models under MIT; the same file separately describes non-streaming legacy models and TTS data with other terms. Do not infer those other models have the same grant. This Git source includes metadata, header, license and preparation tools, without model payloads, native binaries, private transcripts, recordings, credentials or device captures. The existing narration/reference-recording provenance limitation remains; see [models](MODELS.md).
 
-实时字幕也可用于已有字幕的视频。Moonshine 的英语、日语、普通话、德语、西班牙语和阿拉伯语模型可按需下载。SenseVoice 支持普通话、粤语、日语、英语和韩语。识别在本机进行，翻译可选联网。逐片原文缓存遵循配置隐私策略；首次准备和跳转后可能等待较久。源码仓库不含模型权重、个人字幕／录音、设备数据或凭据。
+实时字幕也可用于已有字幕的视频。Moonshine 的英语、日语、普通话、德语、西班牙语和阿拉伯语模型可按需下载。SenseVoice 支持普通话、粤语、日语、英语和韩语。AirPlay 屏幕镜像使用 TinyASR，英语、日语、普通话模型另行下载。识别在本机进行，翻译可选联网。逐片原文缓存遵循配置隐私策略；首次准备和跳转后可能等待较久。源码仓库不含模型权重、个人字幕／录音、设备数据或凭据。
 
 ## Full-film subtitle tasks (0.14.1)
 

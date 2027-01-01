@@ -157,7 +157,9 @@ func set_interaction(value: String) -> bool:
 	if value == "move":
 		if not _movement.set_moving(true):
 			return false
+		var previous := _rig.global_transform
 		_align_head(_movement.eye_position, _movement.yaw)
+		_report_carried(previous)
 	else:
 		_movement.set_moving(false)
 	interaction = value
@@ -176,12 +178,17 @@ func seating_plan() -> Dictionary:
 		"current": _movement.selected_seat, "last": _saved_seat_id()}
 
 func take_seat(id: String) -> bool:
-	if not active or not _movement or not _movement.select_seat(id): return false
+	if not active or not _movement: return false
+	# The seat already taken, once more, is a recentre: the head goes back and the surroundings stay.
+	var elsewhere: bool = not _seated() or str(_movement.selected_seat) != id
+	if not _movement.select_seat(id): return false
 	saved_seat = str(_movement.selected_seat)
 	interaction = "watch"
 	suspend()
+	var previous := _rig.global_transform
 	_align_seat(_movement.eye_position, _movement.yaw)
 	_watch_seat()
+	if elsewhere: _report_carried(previous)
 	changed.emit()
 	return true
 
@@ -261,8 +268,7 @@ func apply_seat_posture(value: String, face_screen: bool) -> void:
 	suspend()
 	_align_seat(_movement.eye_position, _movement.yaw, face_screen)
 	_last_head = _camera.position
-	if not previous.is_equal_approx(_rig.global_transform):
-		view_relocated.emit(previous, _rig.global_transform)
+	_report_carried(previous)
 
 func _align_seat(eye: Vector3, heading: float, turn := true) -> void:
 	var target := eye + Basis(Vector3.UP, heading) * SeatPlacement.offset(seat_posture)
@@ -359,10 +365,12 @@ func poll_sticks(left: Vector2, right: Vector2, delta: float, blocked: bool = fa
 	_movement.step(Vector2.ZERO, right.x if sideways else 0.0, delta, not sideways and right.y <= -.65)
 	var translation: Vector3 = _movement.eye_position - previous_eye
 	var turn := wrapf(float(_movement.yaw) - previous_yaw, -PI, PI)
+	var previous := _rig.global_transform
 	if not is_zero_approx(turn):
 		_rotate_around_head(turn)
 	if not translation.is_zero_approx():
 		_rig.global_position += translation
+	_report_carried(previous)
 	return true
 
 
@@ -533,7 +541,9 @@ func pointer_release(hand: String, origin: Vector3, direction: Vector3, valid: b
 		if _movement.teleport_floor(target.position):
 			_movement.yaw = _head_yaw()
 			suspend()
+			var previous := _rig.global_transform
 			_align_head(_movement.eye_position, _movement.yaw)
+			_report_carried(previous)
 			changed.emit()
 	return true
 
@@ -1037,8 +1047,7 @@ func _restore_original_rig() -> void:
 	var moved := _has_original_rig and is_instance_valid(_rig)
 	if moved: _rig.global_transform = _original_rig
 	_has_original_rig = false; _position_applied = false
-	if moved and not previous.is_equal_approx(_rig.global_transform):
-		view_relocated.emit(previous, _rig.global_transform)
+	if moved: _report_carried(previous)
 
 func _update_active() -> void:
 	active = Feature.enabled() and selected and _presented and is_ready and is_instance_valid(_rig) and is_instance_valid(_camera)
@@ -1065,8 +1074,15 @@ func _update_active() -> void:
 		else: _align_head(_movement.eye_position, _movement.yaw)
 		_position_applied = true
 		_watch_seat()
-		if not previous.is_equal_approx(_rig.global_transform):
-			view_relocated.emit(previous, _rig.global_transform)
+		_report_carried(previous)
+
+
+## The scene carried the viewer: a seat, a step, a stick turn, in or out of it. Whatever they keep around
+## them (pages, windows, panels) has to come along, or it stays behind at the seat they left. Not for
+## recentring or a tracking jump: those put the head back where the surroundings already are.
+func _report_carried(previous: Transform3D) -> void:
+	if not previous.is_equal_approx(_rig.global_transform):
+		view_relocated.emit(previous, _rig.global_transform)
 
 
 ## True on desktop and in tests (no running XR interface), or once the headset

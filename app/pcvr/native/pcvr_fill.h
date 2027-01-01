@@ -2,6 +2,7 @@
 // are owned by Godot. No readback of the video or either eye is necessary.
 #include <GL/gl.h>
 #include <array>
+#include <thread>
 #include <vector>
 #include <godot_cpp/variant/utility_functions.hpp>
 #pragma push_macro("near")

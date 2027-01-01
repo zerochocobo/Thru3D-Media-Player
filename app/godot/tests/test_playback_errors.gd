@@ -483,6 +483,13 @@ func _run() -> void:
 	video.picker_error = "LOCAL_DOCUMENT_UNREADABLE"
 	check(main._menu_error() == "无法读取该视频，请选择其他文件。", "An unreadable document is said in words: " + main._menu_error())
 	check(Errors.report_category({}, "LOCAL_DOCUMENT_UNREADABLE") == "files_network", "and its log files with the other file failures")
+	# the drive or card is not plugged in, which no other file helps with.
+	video.picker_error = "LOCAL_DOCUMENT_NO_VOLUME"
+	check(main._menu_error() == "存放这个文件的 U 盘或存储卡没有插着。插好后再播放。", "An absent drive is said in words: " + main._menu_error())
+	check(Errors.report_category({}, "LOCAL_DOCUMENT_NO_VOLUME") == "files_network", "and its log files with the other file failures")
+	# the size and the frame rate, not only "too large".
+	var too_large := Errors.message(Errors.clean({"reason": "resolution_unsupported", "stage": "decoding", "video": {"codec": "hevc", "width": 8640, "height": 4320, "fps": 90.0}}))
+	check("8640×4320 90fps" in too_large and "8192×4320" in too_large, "An oversized film names its size and rate: " + too_large)
 	video.picker_error = "LOCAL_DOCUMENT_PROVIDER_FAILED"
 	check(Errors.message({"reason":"storage_provider_failed"}) != Errors.REASONS.not_found, "Provider RPC failures do not claim the file was removed")
 	# Decoder limits reach the user as numbers, through the same clean() boundary as the bridge report.
@@ -613,7 +620,8 @@ func _run() -> void:
 	check(Errors.message(damaged) == Errors.REASONS.media_damaged, "Undecodable data is named: " + Errors.message(damaged))
 	# A 115 answer the core could not use and an empty file of the right size.
 	# A 7z called .mp4 and a missing USB drive.
-	for reason in ["cloud_answer_unusable", "media_blank", "archive_file", "usb_absent", "smb_full", "dlna_server_missing"]:
+	for reason in ["cloud_answer_unusable", "media_blank", "archive_file", "usb_absent", "smb_full", "dlna_server_missing",
+			"usb_denied", "volume_absent", "drive_read_error", "smb_other_network", "cloud_same_name"]:
 		var named := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": reason, "stage": "parsing", "mpv_code": -17})
 		check(Errors.message(named) == Errors.REASONS[reason] and Errors.report_category(named) == "files_network", "Its own message: " + reason)
 		for locale in I18n.translated_ids(): check(I18n.translations[locale].has(Errors.REASONS[reason]), "Translated: %s %s" % [reason, locale])

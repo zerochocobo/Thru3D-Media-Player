@@ -1,9 +1,27 @@
 package org.vrpassthroughplayer.plugin
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONArray
 import org.json.JSONObject
 
 class ListeningPolicyTest {
+    @Test fun liveStretchesBecomeLinesWithoutBreathOrDecoderLoops() {
+        fun stretch(seconds: Double,vararg pieces: List<Pair<String,Boolean>>)=JSONObject().put("seconds",seconds).put("words",
+            JSONArray(pieces.map {piece->JSONArray(piece.map {(text,join)->JSONObject().put("text",text).put("start",0.1).put("end",0.2).put("join",join)})}))
+        fun lines(language: String,vararg stretches: JSONObject)=ListeningPolicy.live(JSONArray(stretches.toList()),language)
+        // Words are spaced unless the recognizer joins them, also across the pieces of one stretch.
+        assertEquals(listOf("Hello, it's me."),lines("en",stretch(2.0,listOf("Hello," to false,"it" to false,"'s" to true),listOf("me." to false))))
+        assertEquals(listOf("你好吗"),lines("zh",stretch(1.0,listOf("你" to false,"好" to true,"吗" to true))))
+        // One line for each stretch, in order; what is only breath says nothing.
+        assertEquals(listOf("はい。","行こう"),lines("ja",stretch(1.0,listOf("はい。" to false)),stretch(1.0,listOf("あ。" to false)),
+            stretch(1.0,listOf("んっ、あぁ…" to false)),stretch(1.0,listOf("あぁ" to false,"行こう" to false))))
+        assertTrue(lines("ja",stretch(.6,listOf("ここまでとても長い文は話せません" to false))).isEmpty())
+        // Other languages keep their interjections, and every language loses a stuck decoder.
+        assertEquals(listOf("Ah."),lines("en",stretch(1.0,listOf("Ah." to false))))
+        assertTrue(lines("en",stretch(4.0,List(8) {"again" to false})).isEmpty())
+        assertTrue(lines("en",stretch(1.0,listOf("…" to false))).isEmpty());assertTrue(lines("en").isEmpty())
+    }
+
     @Test fun ephemeralCaptionsCannotEnableDiskCacheWithoutAMediaIdentity() {
         val request=JSONObject().put("enabled",true).put("language","ja").put("lead",12)
             .put("target","zh-Hans").put("media","").put("persist",true).put("network",true)

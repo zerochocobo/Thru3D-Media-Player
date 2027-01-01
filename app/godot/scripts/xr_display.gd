@@ -327,6 +327,7 @@ var _scene_short := 0
 var _menu_quiet_until := 0
 var _window_start := 0
 var _window_frames := 0
+var _window_fps := 0.0 # of the window before this one
 var _last_frame := 0
 
 ## The viewer just worked a menu. Rebuilding a page misses frames on the CPU, which a smaller picture
@@ -355,13 +356,17 @@ func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 	_short_windows = _short_windows + 1 if short else 0
 	# A window that began while the menu was being worked says nothing about the scene.
 	_scene_short = _scene_short + 1 if short and _window_start >= _menu_quiet_until else 0
+	var quiet := _window_start >= _menu_quiet_until
+	var recent := (fps + _window_fps) * .5 if _window_fps > 0.0 else fps
+	_window_fps = fps
 	_window_start = now_usec; _window_frames = 0
+	if quiet: _judge_scale(now_usec, fps, refresh)
 	if fps >= refresh * SCALE_GOOD: _raise_scale(now_usec, fps)
 	if not climb_enabled or _base_level() + _climb >= CLIMB_LEVELS.size() - 1:
 		_short_windows = 0
 		if _scene_short < CLIMB_WINDOWS: return
 		_scene_short = 0
-		if dynamic_resolution and scale_allowed and not QiyuController.fixed_eye_buffer(): _lower_scale(now_usec, fps)
+		if dynamic_resolution and scale_allowed and not QiyuController.fixed_eye_buffer(): _lower_scale(now_usec, recent)
 		return
 	if _short_windows < CLIMB_WINDOWS: return
 	_short_windows = 0; _scene_short = 0
@@ -381,6 +386,10 @@ func note_frame(now_usec: int, refresh: float, steady: bool) -> void:
 ## SCALE_HOLD_USEC of that doubles the hold, so a scene at its limit settles instead of pumping
 ## (each failed try costs about two seconds near 60 fps). Opening or closing the menus changes the
 ## load: the hold starts again short. Another scene starts again at full size.
+## A smaller picture only helps a headset its GPU holds back. Quest 2, flat film with dense comments
+## (2027-01-01): 61 fps at 0.7 and at full size alike, for 0.65 ms of GPU time, and every comment and
+## subtitle drawn here turned soft. So the size is given back when the frames do not come, and the next
+## try waits: a minute, then twice as long each time, or until the load has clearly grown.
 ## QIYU sharp display hands Godot's whole swapchain image to SXR, which knows nothing of the
 ## render region: a smaller region showed the stale border with it and warped with the head
 ## (VR700, 0.20.1). There the eye buffer always stays full.
@@ -388,11 +397,21 @@ const SCALE_STEPS: Array[float] = [1.0, .9, .8, .7]
 const SCALE_GOOD := .97
 const SCALE_HOLD_USEC := 10000000
 const SCALE_HOLD_MAX_USEC := 640000000
+const SCALE_GAIN := 1.06 # fps a smaller picture must bring; a second's count wavers by 3 %
+const SCALE_JUDGE_WINDOWS := 3
+const SCALE_VAIN_USEC := 60000000
+const SCALE_HEAVIER := .9
 var _scale_step := 0
 var _scale_hold := SCALE_HOLD_USEC
 var _scale_since := 0
 var _scale_raised := false
 var _scene_key := ""
+var _judge_from := 0.0 # fps at full size before the steps being judged, 0 when none are
+var _judge_sum := 0.0
+var _judge_windows := 0
+var _vain_fps := 0.0
+var _vain_until := 0
+var _vain_hold := 0
 var _render_api: OpenXRAPIExtension
 
 ## The saved switch is independent of the current media path and PICO clock control.
@@ -402,6 +421,7 @@ var dynamic_resolution := true:
 		dynamic_resolution = enabled
 		_short_windows = 0; _scene_short = 0
 		_last_frame = 0
+		_vain_until = 0; _vain_hold = 0
 		_reset_scale()
 
 ## A video, photo or PC stream drawn into the eye buffer always keeps the selected resolution.
@@ -414,10 +434,11 @@ func set_scale_allowed(allowed: bool) -> void:
 func set_scene_key(key: String) -> void:
 	if key == _scene_key: return
 	_scene_key = key
+	_vain_until = 0; _vain_hold = 0
 	_reset_scale()
 
 func _reset_scale() -> void:
-	_scale_hold = SCALE_HOLD_USEC; _scale_raised = false
+	_scale_hold = SCALE_HOLD_USEC; _scale_raised = false; _judge_from = 0.0
 	if _scale_step != 0:
 		_scale_step = 0
 		_apply_render_region()
@@ -432,9 +453,27 @@ func _lower_scale(now_usec: int, fps: float) -> void:
 		return
 	if _scale_raised and now_usec - _scale_since < SCALE_HOLD_USEC:
 		_scale_hold = mini(_scale_hold * 2, SCALE_HOLD_MAX_USEC)
+	if _scale_step == 0:
+		if now_usec < _vain_until and fps >= _vain_fps * SCALE_HEAVIER: return
+		_judge_from = fps
+	_judge_sum = 0.0; _judge_windows = 0
 	_scale_raised = false; _scale_since = now_usec
 	_scale_step += 1
 	_apply_render_region(fps)
+
+## Each second after a step down, until it has settled: did the smaller picture bring frames?
+func _judge_scale(now_usec: int, fps: float, refresh: float) -> void:
+	if _judge_from <= 0.0: return
+	_judge_sum += fps; _judge_windows += 1
+	if _judge_windows < SCALE_JUDGE_WINDOWS: return
+	var mean := _judge_sum / _judge_windows
+	var before := _judge_from
+	_judge_from = 0.0
+	if mean >= minf(before * SCALE_GAIN, refresh * SCALE_GOOD): return
+	_vain_fps = mean
+	_vain_hold = clampi(_vain_hold * 2, SCALE_VAIN_USEC, SCALE_HOLD_MAX_USEC); _vain_until = now_usec + _vain_hold
+	DiagnosticLog.record("xr_render_scale_vain", {"fps": snappedf(mean, .1), "before": snappedf(before, .1), "fraction": render_fraction(), "hold_s": _vain_hold / 1000000})
+	_reset_scale()
 
 func _raise_scale(now_usec: int, fps: float) -> void:
 	if _scale_step == 0 or now_usec - _scale_since < _scale_hold: return

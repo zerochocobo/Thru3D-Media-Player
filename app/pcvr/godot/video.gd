@@ -1591,7 +1591,7 @@ func set_subtitle_track(track_id: int, _remember: bool = true) -> bool:
 		var index := _captions.tracks.find_custom(func(t): return t.id == track_id)
 		if index < 0: return false
 		var track := _captions.tracks[index]
-		if track.has("path") and not _captions.loaded(track_id): return _load_caption(track.path,false,_remember)
+		if track.has("path") and not _captions.loaded(track_id): return _load_caption(track.path,false,_remember,int(track.get("stream",-1)))
 	if dual_subtitles.enabled and (track_id<=0 or track_id==dual_subtitles.state.requested_track):
 		dual_subtitles.reset()
 	listening.subtitle_selected(track_id,_remember)
@@ -1625,12 +1625,14 @@ func set_subtitle_delay(seconds: float) -> bool:
 func select_subtitle_uri(uri: String, _restoring: bool = false, secondary: bool = false) -> bool:
 	return _load_caption(uri,secondary,true)
 
-func _load_caption(uri: String,secondary: bool,remember: bool) -> bool:
+var _kept_language := "" ## of the choice that is being put back
+## [stream]: the language of an IDX, where one was chosen.
+func _load_caption(uri: String,secondary: bool,remember: bool,stream := -1) -> bool:
 	if not _has_desktop_video() or (secondary and not dual_subtitles.enabled): return false
 	if uri.get_slice("://",0) in ["smb","cloud","sidecar"]:
 		if not is_instance_valid(sources): return false
 		_caption_epoch += 1
-		if sources.fetch_caption(uri,_remote_caption.bind(_caption_epoch,_bookmark_scope_sequence,secondary,remember))<=0: return false
+		if sources.fetch_caption(uri,_remote_caption.bind(_caption_epoch,_bookmark_scope_sequence,secondary,remember),stream,_track_start.language.bind(_kept_language))<=0: return false
 		subtitle_file_loading = MediaUri.filename(uri)
 		for track in _captions.tracks: if track.get("path","")==uri and uri.begins_with("sidecar://"): subtitle_file_loading = str(track.title)
 		subtitle_file_error = ""
@@ -1644,7 +1646,7 @@ func _load_caption(uri: String,secondary: bool,remember: bool) -> bool:
 	var ext := path.get_extension().to_lower()
 	if not path.is_absolute_path() or path.contains("://"): return false
 	if not _captions.CODECS.has(ext) and (secondary or not _captions.BITMAP.has(ext)): return false
-	return _start_captions(path,false,secondary,{},remember)
+	return _start_captions(path,false,secondary,{},remember,stream)
 
 func _accept_caption(result: Dictionary, secondary: bool, remember := true) -> bool:
 	if secondary and not dual_subtitles.enabled: return false
@@ -1712,18 +1714,23 @@ func _remote_caption(result: Dictionary, epoch: int, scope: int, secondary: bool
 func _captions_beside(found: Dictionary, scope: int) -> void:
 	if scope!=_bookmark_scope_sequence or not _has_desktop_video(): return
 	var beside := []
+	var pictures := []
 	for row in found.get("tracks",[]):
 		var id := _captions.register(row.uri)
 		for item in _captions.tracks: if item.id==id: item.merge({"title":row.title,"language":row.get("language","")},true)
-		if id>0 and not _captions.BITMAP.has(str(row.uri).get_extension()): beside.append({"title":row.title,"language":row.get("language",""),"uri":row.uri})
+		if id>0: (pictures if _captions.BITMAP.has(str(row.uri).get_extension().to_lower()) else beside).append({"title":row.title,"language":row.get("language",""),"uri":row.uri})
 	_sounds_beside(found.get("sounds",[]))
-	if not beside.is_empty(): _update_desktop_state(true)
+	if not beside.is_empty() or not pictures.is_empty(): _update_desktop_state(true)
 	if not str(found.get("comments","")).is_empty():
 		sources.fetch_comments(found.comments,func(reply: Dictionary):
 			if scope==_bookmark_scope_sequence and _has_desktop_video(): sources.take_comments(reply.get("bytes",PackedByteArray()),media.session_id))
+	# Pictures run to tens of megabytes. They are fetched by themselves only where there is no text beside the film.
+	if beside.is_empty(): beside = pictures
 	var order := _track_start.beside(beside,_own_captions(),subtitles.requested_track)
 	if order.is_empty() or not subtitle_auto_load or _captions_open!=_caption_epoch or _track_restore.has("subtitle"): return
-	sources.fetch_caption(beside[order[0]].uri,func(result: Dictionary): if _captions_open==_caption_epoch and scope==_bookmark_scope_sequence and _has_desktop_video(): _accept_caption(result,false,false))
+	var arrived := func(result: Dictionary):
+		if _captions_open==_caption_epoch and scope==_bookmark_scope_sequence and _has_desktop_video(): _accept_caption(result,false,false)
+	sources.fetch_caption(beside[order[0]].uri,arrived,-1,_track_start.language.bind(""))
 
 ## Turned on while the film plays.
 func _auto_select_subtitle() -> void:
@@ -1755,10 +1762,12 @@ func _restore_sound() -> void:
 func _read_captions(path: String, discover: bool) -> bool:
 	return _start_captions(path,discover,false)
 
-func _start_captions(path: String, discover: bool, secondary: bool, stored := {}, remember := true) -> bool:
+func _start_captions(path: String, discover: bool, secondary: bool, stored := {}, remember := true, stream := -1) -> bool:
 	if _caption_jobs.size() >= 4: return false
 	var task := Thread.new()
 	var reader := preload("res://pcvr/captions.gd").new()
+	reader.stream = stream
+	reader.pick = _track_start.language.bind(_kept_language)
 	if discover: reader.order = _track_start.beside_names.bind(_own_captions(),subtitles.requested_track)
 	var work: Callable = reader.read_files.bind(path, discover, not discover or subtitle_auto_load)
 	if not stored.is_empty(): work = pc_subtitles.read.bind(reader,stored.duplicate())
@@ -1782,7 +1791,7 @@ func _finish_captions() -> void:
 			_encoding_completed(job,result)
 			continue
 		if job.discover:
-			for path in result.files: _captions.register(path)
+			for path in result.files: _captions.register(path,result.several.get(path,[]))
 			_sounds_beside(result.sounds)
 			_update_desktop_state(true)
 			# The remembered file goes back on instead of the first one found.
@@ -1812,6 +1821,7 @@ func _restore_captions() -> void:
 		_track_restore.erase(channel)
 		var id := TrackMemory.resolve(choice,_captions.tracks)
 		if id==TrackMemory.UNRESOLVED and uri.is_empty(): continue
+		_kept_language = str(choice.get("language",""))
 		if second:
 			if id<=0 and id!=TrackMemory.UNRESOLVED: continue
 			dual_subtitles.enabled = true
@@ -1820,6 +1830,7 @@ func _restore_captions() -> void:
 			else: select_subtitle_uri(uri,true,true)
 		elif id==TrackMemory.UNRESOLVED: select_subtitle_uri(uri,true)
 		elif maxi(id,0)!=subtitles.requested_track: set_subtitle_track(id,false)
+		_kept_language = ""
 		return
 
 func _exit_tree() -> void:

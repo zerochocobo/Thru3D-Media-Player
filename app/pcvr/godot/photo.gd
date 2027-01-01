@@ -29,6 +29,15 @@ func panorama_depth() -> bool:
 
 func _apply_geometry() -> void:
 	super._apply_geometry()
+	if not animation.depth_mode:
+		# Across the picture the way the eyes separate, turned with the screen as its near maps are.
+		var axis: Vector2 = [Vector2.RIGHT,Vector2.UP,Vector2.LEFT,Vector2.DOWN][posmod(roundi(screen_rotation/90.0),4)]
+		for target: ShaderMaterial in [material,_detail_material]:
+			if target: target.set_shader_parameter("depth_shift_axis",axis)
+	var leaving: ShaderMaterial = slideshow.outgoing.material_override if is_instance_valid(slideshow.outgoing) else null
+	if leaving and material:
+		var old: Variant = leaving.get_shader_parameter("depth_shift_axis")
+		material.set_shader_parameter("pc_old_axis",old if old is Vector2 else Vector2.RIGHT)
 	if _pc_pano: _pc_pano.apply(self)
 
 func _pc_can_convert() -> bool:
@@ -358,12 +367,16 @@ func _pc_render() -> void:
 		_pc_content,fill_mode=="fill" and not portrait_requested,4096)
 	params.model = _pc_model_size
 	params.fade = edge_steady and fill_mode=="stretch"
+	# Looked up at full size, the still moves by depth_strength itself: no upper limit in pixels, as a pair has.
+	if not params.layered or pair.unavailable: params.shift = 0.035*depth_strength
 	if not pair.render(_texture,_pc_depth.raw,params,_display_request): return
-	var data := _pc_depth.raw if pair.output else pair.limited
-	var map := Image.create_from_data(_pc_model_size.x*2,_pc_model_size.y,false,Image.FORMAT_R8,data).get_region(Rect2i(Vector2i.ZERO,_pc_model_size))
+	var wide := _pc_model_size*Vector2i(2,1)
+	var map := Image.create_from_data(wide.x,wide.y,false,Image.FORMAT_R8,_pc_depth.raw)
+	var maps := map if pair.output else Image.create_from_data(wide.x,wide.y,false,Image.FORMAT_R8,pair.limited)
+	map = map.get_region(Rect2i(Vector2i.ZERO,_pc_model_size))
 	_commit_depth_data({"model":"quality" if _pc_model_size.x==518 else "fast","image":map,"rect":params.rect,"strength":depth_strength,
 		"convergence":params.plane,"rotation":_stereo_rotation(),"ready_stereo":pair.output,
-		"ready_depth":ImageTexture.create_from_image(map),"strategy":"layered" if pair.output else "inverse_shader"})
+		"ready_depth":ImageTexture.create_from_image(maps),"strategy":"layered" if pair.output else "inverse_shader"})
 	_apply_geometry()
 
 func _pc_release(final := false) -> void:

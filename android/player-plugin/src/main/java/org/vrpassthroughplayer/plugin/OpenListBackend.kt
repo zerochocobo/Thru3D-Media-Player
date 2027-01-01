@@ -307,18 +307,24 @@ internal object OpenListBackend {
             val body = JSONObject().put("mount", mount).put("token", token)
             return (if (cancellation == null) call("POST", "/searchresolve", body) else request("POST", "/searchresolve", body, cancellation)).getJSONObject("data")
         }
-        override fun find(path: String): CloudFile {
+        override fun find(path: String): CloudFile = find(path, "")
+        /** These open a file by its ID; the others by its path, where the core takes the first file of that name. */
+        private val opensById = provider == CloudDrive.THUNDER || provider == CloudDrive.GUANGYA || provider == CloudDrive.PIKPAK ||
+            CloudDrive.isWebSession(provider)
+        /** [chosen] is the object ID of the row the viewer pressed: it decides between files of one name, and nothing else. */
+        private fun find(path: String, chosen: String): CloudFile {
             if (canDelete) {
                 synchronized(this) { freshlyFound = null }
                 return find115(path)
             }
             val matches = list(path.substringBeforeLast('/').ifEmpty { "/" })
                 .filter { it.name == path.substringAfterLast('/') }
+                .let { all -> all.filter { opensById && all.size > 1 && chosen.isNotEmpty() && !it.folder && it.objectId == chosen }.ifEmpty { all } }
             if (matches.size > 1) throw CloudFailure("cloud_file_ambiguous")
             return matches.singleOrNull()?.takeIf { !it.folder } ?: throw CloudFailure("cloud_file_missing")
         }
         override fun findForPlayback(path: String, selected: CloudFile?): CloudFile {
-            if (!canDelete) return find(path)
+            if (!canDelete) return find(path, selected?.takeIf { it.id == path && !it.folder }?.objectId.orEmpty())
             val id = selected?.takeIf { it.id == path && !it.folder && it.objectId.matches(Regex("[1-9][0-9]{0,127}")) }?.objectId.orEmpty()
             return find115(path, id)
         }
@@ -388,8 +394,7 @@ internal object OpenListBackend {
             require(!file.folder && file.size > 0)
             // Reuse the existing identity-bound proxy: transient CDN disconnects
             // become 502, allowing CloudStreamSource's single exact-range retry.
-            if (provider == CloudDrive.THUNDER || provider == CloudDrive.GUANGYA || provider == CloudDrive.PIKPAK ||
-                CloudDrive.isWebSession(provider)) return resolveArchive(file)
+            if (opensById) return resolveArchive(file)
             // Consume a single recent find() result instead of searching the same path twice.
             // Listed companions and subsequent link refreshes still verify identity afresh.
             var receipt = synchronized(this) {

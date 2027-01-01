@@ -101,7 +101,9 @@ struct Decoder {
 };
 // Copy heard PCM unchanged; retain the same time origin used by Decoder::next.
 inline void mux(const std::string& encoded,const std::string& source,const std::string& target,const std::string& mode,const std::function<bool()>& cancelled,
-    const capture::EyeCut& cut={},bool pip=true) {
+    const capture::EyeCut& cut={},bool pip=true,const char** stage=nullptr) {
+    const auto step=[&](const char* name){if(stage)*stage=name;};
+    step("source");
     Local video(encoded),audio(source);
     const int vi=av_find_best_stream(video.input.ctx,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
     const int ai=av_find_best_stream(audio.input.ctx,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);
@@ -113,7 +115,7 @@ inline void mux(const std::string& encoded,const std::string& source,const std::
         do {av_packet_unref(key.get());capture::check(av_read_frame(first.input.ctx,key.get()));}while(key->stream_index!=vi);
         eye=std::make_unique<capture::EyeFilter>(cut,*first.input.ctx->streams[vi],*key);
     }
-    capture::Output output;capture::check(avformat_alloc_output_context2(&output.ctx,nullptr,"matroska",nullptr));
+    capture::ClipOutput output;capture::check(avformat_alloc_output_context2(&output.ctx,nullptr,"matroska",nullptr));
     if(!output.ctx)throw std::bad_alloc();
     auto* vs=avformat_new_stream(output.ctx,nullptr);auto* as=sound?avformat_new_stream(output.ctx,nullptr):nullptr;
     if(!vs||(sound&&!as))throw std::bad_alloc();
@@ -125,7 +127,8 @@ inline void mux(const std::string& encoded,const std::string& source,const std::
     if(pip) {av_dict_set(&output.ctx->metadata,"thru3d_pip","composed",0);av_dict_set(&as->metadata,"title","Live audio",0);}
     if(auto* mask=av_dict_get(audio.input.ctx->metadata,"thru3d_audio_channel_mask",nullptr,0))
         av_dict_set(&output.ctx->metadata,"thru3d_audio_channel_mask",mask->value,0);
-    capture::check(avio_open(&output.ctx->pb,target.c_str(),AVIO_FLAG_WRITE));capture::check(avformat_write_header(output.ctx,nullptr));
+    step("output");output.open(target);
+    step("header");capture::check(avformat_write_header(output.ctx,nullptr));step("copy");
     auto vp=capture::packet(),ap=capture::packet();bool hv=false,ha=false,ev=false,ea=!sound;
     auto read=[&](Local& local,int track,AVPacket* packet,bool& have,bool& ended,int64_t origin) {
         while(!have&&!ended) {
@@ -136,6 +139,8 @@ inline void mux(const std::string& encoded,const std::string& source,const std::
             const auto offset=av_rescale_q(origin,AV_TIME_BASE_Q,local.input.ctx->streams[track]->time_base);
             if(packet->pts!=AV_NOPTS_VALUE)packet->pts-=offset;
             if(packet->dts!=AV_NOPTS_VALUE)packet->dts-=offset;
+            // Sound from before a loop's A, hidden in the copy this is made from: its pictures were left out as well.
+            if(packet->pts!=AV_NOPTS_VALUE&&packet->pts<0){av_packet_unref(packet);continue;}
             have=true;
         }
     };
@@ -149,6 +154,6 @@ inline void mux(const std::string& encoded,const std::string& source,const std::
         capture::check(av_interleaved_write_frame(output.ctx,packet));av_packet_unref(packet);
         if(v)hv=false;else ha=false;
     }
-    capture::check(av_write_trailer(output.ctx));avio_flush(output.ctx->pb);capture::check(output.ctx->pb->error);
+    step("trailer");capture::check(av_write_trailer(output.ctx));avio_flush(output.ctx->pb);capture::check(output.ctx->pb->error);
 }
 }

@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $manifest = Get-Content (Join-Path $root 'third_party/moonshine/model.json') -Raw | ConvertFrom-Json
 & "$PSScriptRoot/Build-ListeningRuntime.ps1"
+& python -I -B "$PSScriptRoot/prepare_live_captions.py"
+if ($LASTEXITCODE -ne 0) { throw 'The live caption recognizer could not be built.' }
 if (-not $Models) { Write-Output 'Pinned Moonshine runtime verified.'; return }
 foreach ($language in @('en', 'ja')) {
     $directory = Join-Path $root "models/listening/$language"

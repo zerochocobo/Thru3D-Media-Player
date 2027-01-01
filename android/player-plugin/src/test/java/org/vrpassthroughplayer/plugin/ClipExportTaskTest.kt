@@ -30,6 +30,23 @@ class ClipExportTaskTest {
         assertFalse(failed.cancel { fail("Finished job interrupted") })
     }
 
+    /** The render thread asks for a cancel: it must get its answer while the gallery is still busy with the file. */
+    @Test fun cancellingDoesNotWaitForARunningPublication() {
+        val task = ClipExportTask()
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val publication = pool.submit { task.commit { entered.countDown(); release.await(10, TimeUnit.SECONDS) } }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(task.publishing)
+            assertFalse(pool.submit<Boolean> { task.cancel { fail("Interrupted a clip being published") } }.get(1, TimeUnit.SECONDS))
+            release.countDown()
+            publication.get(5, TimeUnit.SECONDS)
+            assertFalse(task.publishing)
+            assertFalse(task.finish())
+        } finally { release.countDown(); pool.shutdownNow() }
+    }
+
     @Test fun publicationAndCancellationCannotBothWin() {
         val pool = Executors.newFixedThreadPool(2)
         try {

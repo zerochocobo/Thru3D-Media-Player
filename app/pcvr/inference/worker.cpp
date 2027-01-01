@@ -4,6 +4,7 @@
 #include <windows.h>
 #undef near
 #undef far
+#undef small
 #define ORT_API_MANUAL_INIT
 #include "onnxruntime_cxx_api.h"
 #include "moonshine-c-api.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -137,6 +139,10 @@ class Vision final : public Engine {
     int width, height, pixels; // Fixed, but for the matte of a film: each request brings its own square.
     int content_width = 0;
     std::unique_ptr<quest::DepthStabilizer> stabilizer;
+    // Thru3D remembers the frames before within a scene (Depth::infer_frame of the headsets, native/rvm/depth_runtime_jni.cpp).
+    std::unique_ptr<quest::DepthCuts> cuts;
+    Floats memory[3];
+    bool remembers = false; // [memory] holds what was kept of the last frame
     quest::PictureBars bars;
     Floats previous[2], colors[2];
     using Attach = OrtStatus* (WINAPI*)(OrtSessionOptions*, int);
@@ -185,17 +191,79 @@ class Vision final : public Engine {
             // Thru3D's output says how deep a shot is: a shallow one is not stretched, and what is far gets less parallax.
             stabilizer->set_floor(!zip && !photo ? .8f : 0.f);
             stabilizer->set_far_ease(!zip && !photo);
+            // The model with a memory and these two were measured together.
+            stabilizer->set_ruler(!zip && !photo);
+            stabilizer->set_grow(!zip && !photo);
+            cuts = !zip && !photo ? std::make_unique<quest::DepthCuts>(width, height) : nullptr;
             bars = {};
         }
         forget();
     }
 
     void forget() {
+        remembers = false;
         for (int i = 0; i < 2; ++i) {
             previous[i].assign(2 * pixels / 16, 0);
             colors[i].clear();
             for (auto& v : states[i]) v.clear();
         }
+    }
+
+    // One run of Thru3D. alone: as the first frame of a scene, without what is kept. kept: what to keep of this frame.
+    Floats recall(const Floats& src, bool alone, Floats (&kept)[3]) {
+        static const int channels[] = {128, 128, 32}, rows[] = {9, 18, 36}, columns[] = {16, 32, 64};
+        auto mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        std::vector<Ort::Value> inputs;
+        const auto add = [&](const Floats& v, std::array<int64_t,4> shape) {
+            inputs.push_back(Ort::Value::CreateTensor<float>(mem, const_cast<float*>(v.data()), v.size(), shape.data(), 4));
+        };
+        add(src, {1, 3, height, width});
+        Floats blank[3];
+        for (int i=0; i<3; ++i) {
+            if (alone) blank[i].assign(size_t(channels[i]) * rows[i] * columns[i], 0.f);
+            add(alone ? blank[i] : memory[i], {1, channels[i], rows[i], columns[i]});
+        }
+        const Floats alive(1, alone ? 0.f : 1.f);
+        add(alive, {1, 1, 1, 1});
+        const char* in[] = {"src", "r1i", "r2i", "r3i", "alive"};
+        const char* out[] = {"depth", "r1o", "r2o", "r3o"};
+        auto values = session->Run(Ort::RunOptions{nullptr}, in, inputs.data(), inputs.size(), out, 4);
+        require(values[0].GetTensorTypeAndShapeInfo().GetElementCount() == size_t(pixels));
+        const float* map = values[0].GetTensorData<float>();
+        for (int i=0; i<pixels; ++i) require(std::isfinite(map[i]));
+        for (int i=0; i<3; ++i) {
+            const size_t count = size_t(channels[i]) * rows[i] * columns[i];
+            require(values[i+1].GetTensorTypeAndShapeInfo().GetElementCount() == count);
+            const float* v = values[i+1].GetTensorData<float>();
+            kept[i].assign(v, v + count);
+        }
+        return Floats(map, map + pixels);
+    }
+
+    // The next frame of a film, page or desktop. Nearly every one goes on with its scene: the model runs as if this one did,
+    // and the look for a cut runs beside it. Only where that looks like one the picture is also run alone.
+    Floats follow(const Floats& src, bool reset, int step) {
+        const bool first = reset || !remembers;
+        if (first) cuts->reset();
+        auto look = std::async(std::launch::async, [&] { return cuts->suspect(src.data(), step); });
+        Floats kept[3];
+        auto map = recall(src, first, kept); // what it throws waits for the look: the future does so when it is destroyed
+        bool cut = false;
+        if (look.get() && !first) {
+            Floats fresh[3];
+            auto alone = recall(src, true, fresh);
+            cut = cuts->confirm(alone.data());
+            if (cut) {
+                map.swap(alone);
+                for (int i=0; i<3; ++i) kept[i].swap(fresh[i]);
+            }
+        }
+        for (int i=0; i<3; ++i) memory[i].swap(kept[i]);
+        remembers = true;
+        cuts->settle(cut, map.data());
+        if (reset) stabilizer->reset();
+        stabilizer->set_cut(cut);
+        return map;
     }
 
     Floats infer(const Floats& src, int eye, bool reset, int step, uint32_t flags) {
@@ -208,13 +276,23 @@ class Vision final : public Engine {
         tensor(src, depth || standard ? 3 : 4, 1);
         Floats result(pixels);
         if (depth) {
-            const char* in[] = {!photo && zip ? "image" : "src"};
-            const char* out[] = {"depth"};
-            auto values = session->Run(Ort::RunOptions{nullptr}, in, inputs.data(), 1, out, 1);
-            require(values[0].GetTensorTypeAndShapeInfo().GetElementCount() == pixels);
-            if (reset) stabilizer->reset();
-            auto inv = values[0].GetTensorData<float>();
-            for (int i=0; i<pixels; ++i) require(std::isfinite(inv[i]));
+            Floats map;
+            std::vector<Ort::Value> values;
+            const float* inv = nullptr;
+            if (cuts) {
+                Floats unused[3];
+                map = flags & 4u ? recall(src, true, unused) : follow(src, reset, step); // a still has no frame before
+                inv = map.data();
+            } else {
+                const char* in[] = {!photo && zip ? "image" : "src"};
+                const char* out[] = {"depth"};
+                values = session->Run(Ort::RunOptions{nullptr}, in, inputs.data(), 1, out, 1);
+                require(values[0].GetTensorTypeAndShapeInfo().GetElementCount() == pixels);
+                inv = values[0].GetTensorData<float>();
+                for (int i=0; i<pixels; ++i) require(std::isfinite(inv[i]));
+            }
+            if (reset && (flags & 4u)) remembers = false;
+            if (reset && (!cuts || (flags & 4u))) stabilizer->reset();
             if (flags & 4u) {
                 // Padded photos: the inference input repeats the nearest edge, but
                 // normalization and foreground growth only see the actual content.
@@ -331,6 +409,7 @@ class Vision final : public Engine {
                 if (flags & 1u) bars = {};
                 const auto picture = bars.apply(src.data(), width, height);
                 stabilizer->set_content(picture[0], picture[1], picture[2], picture[3]);
+                if (cuts) cuts->set_content(picture[0], picture[1], picture[2], picture[3]);
             }
             auto map = infer(src, eye, flags & 1, std::clamp(int((flags >> 8) & (square ? 255u : ~0u)), 1, 60), flags);
             for (int y=0; y<height; ++y) for (int x=0; x<visible; ++x) {

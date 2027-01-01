@@ -139,6 +139,9 @@ static void check_arriving_data_wait() {
 }
 
 int main() {
+    // A saved loop keeps the pictures before its A hidden: a jump to a keyframe near its start would show them.
+    assert(quest::jumps_exactly(true, 50000, false) && !quest::jumps_exactly(false, 0, false));
+    assert(quest::jumps_exactly(false, 0, true) && quest::jumps_exactly(false, 9999, true) && !quest::jumps_exactly(false, 10000, true));
     check_decoder_slots();
     check_cut_answer_retry();
     check_arriving_data_wait();

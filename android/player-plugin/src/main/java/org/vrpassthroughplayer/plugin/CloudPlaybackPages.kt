@@ -58,14 +58,24 @@ internal class CloudPlaybackPages {
             pages.remove(offset); pages[offset] = page
             while (pages.size > 1 && pages.values.sumOf { it.files.size } > MAX_FILES) pages.remove(pages.keys.first())
         }
-        /** The one entry of this name and the page it is on. Pages overlap when a folder grew between them: one ID twice is one entry. */
-        fun single(name: String, folder: Boolean): Pair<CloudFile, Selection>? {
-            val found = pages.values.reversed().flatMap { page -> page.files.filter { it.name == name && it.folder == folder }.map { it to page } }
+        /** The one entry of this name and the page it is on. Pages overlap when a folder grew between them: one ID twice is one entry.
+         * Several of one name are told apart only by [chosen], the ID of the row the viewer pressed. */
+        fun single(name: String, folder: Boolean, chosen: String = ""): Pair<CloudFile, Selection>? {
+            val all = pages.values.reversed().flatMap { page -> page.files.filter { it.name == name && it.folder == folder }.map { it to page } }
+            val found = all.filter { (file, _) -> chosen.isNotEmpty() && file.objectId == chosen }.ifEmpty { all }
             return found.firstOrNull()?.takeIf { (file, page) -> found.all { (other, at) ->
                 other === file || at !== page && file.objectId.isNotEmpty() && other.objectId == file.objectId } }
         }
     }
     private val folders = LinkedHashMap<String, Folder>(8, .75f, true)
+    private val chosen = object : LinkedHashMap<String, String>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > 64
+    }
+
+    /** a folder held two films of one name, and the address has nothing but the name. Process-local, like the pages. */
+    @Synchronized fun choose(account: String, path: String, objectId: String) {
+        if (objectId.isEmpty()) chosen.remove("$account$path") else chosen["$account$path"] = objectId
+    }
 
     /** Keeps the page beside the folder's others. The first page read afresh, another order or another folder starts over. */
     @Synchronized fun replace(account: String, identity: String, directory: String, files: List<CloudFile>, complete: Boolean = false, folderId: String = "",
@@ -90,7 +100,11 @@ internal class CloudPlaybackPages {
         // film's own ID the provider would be asked for the path, and may answer with the folder.
         // Keep the loaded pages until navigation/refresh/account change. Reads verify
         // object IDs afresh; an arbitrary TTL must not turn a single page into search.
-        return folder.single(path.substringAfterLast('/'), false)?.second?.copy(folderId = folder.folderId) ?: Selection()
+        val name = path.substringAfterLast('/')
+        val (film, page) = folder.single(name, false, chosen["$account$path"].orEmpty()) ?: return Selection()
+        // The others of that name leave, so that whoever looks for the film by its name finds the chosen one.
+        return page.copy(folderId = folder.folderId, files = if (page.files.count { it.name == name && !it.folder } < 2) page.files
+            else page.files.filter { it === film || it.name != name || it.folder })
     }
 
     @Synchronized fun folderId(account: String, identity: String, directory: String): String =

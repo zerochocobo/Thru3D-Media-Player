@@ -64,6 +64,13 @@ def main():
         raise ValueError('MVC transport-stream pairing demuxer is absent from libavformat')
     if b'Thru3D display order' not in (BUILDER/'prefix/arm64/lib/libavformat.so').read_bytes():
         raise ValueError('Display order repair for MP4 is absent from libavformat')
+    # A build folder can keep a version file made while awk was missing: every exported name then lacks its major version.
+    versions = subprocess.check_output([str(TOOLCHAIN/'llvm-nm'), '-D', '--defined-only',
+                                       str(BUILDER/'prefix/arm64/lib/libavutil.so')], text=True)
+    if not re.search(r'@@LIBAVUTIL_\d+\s*$', versions, re.M):
+        raise ValueError('FFmpeg was built without its version numbers; delete lib*/lib*.{version,ver,pc} in its build folder')
+    if b'MP4 (MPEG-4 Part 14)\0' not in (BUILDER/'prefix/arm64/lib/libavformat.so').read_bytes():
+        raise ValueError('MP4 writer for saved loops is absent from libavformat')
     if b'thru3d_fs3d\0' not in (BUILDER/'prefix/arm64/lib/libavfilter.so').read_bytes():
         raise ValueError('Frame-sequential pairing filter is absent from libavfilter')
     for symbol in ['mpv_quest_pgs_api_version', 'mpv_quest_get_pgs', 'mpv_quest_text_queue_api_version', 'mpv_quest_pump_text_queue',

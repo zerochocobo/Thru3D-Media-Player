@@ -141,6 +141,12 @@ func clear() -> void:
 	cancel_interaction()
 	_format.clear()
 
+## The scene carried the viewer elsewhere. The windows are moved with the other floating ones
+## (view_follow.gd); a drag in progress and the place the next one opens at were in the old spot.
+func relocate_view(motion: Transform3D) -> void:
+	cancel_interaction()
+	if anchor is Transform3D: anchor = motion * anchor
+
 func cancel_interaction() -> bool:
 	var was := blocked()
 	selecting = 0; selection_hand = ""; candidate.clear(); resize.clear(); movement.cancel()

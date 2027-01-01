@@ -205,6 +205,21 @@ func controllers(app: Node,remote: Node,desktop: Node,screen: Node3D) -> void:
 	trackers[1].set_input("trigger",0.0)
 	play.call()
 	check(remote._events[-2][7]==255 and remote._events.back()[7]==0,"A short pull is kept")
+	# The key a game runs with, for as long as the left stick is pushed all the way.
+	desktop._setting("run_key","shoulder",false)
+	remote._events = []
+	trackers[0].set_input("primary",Vector2(0,1))
+	play.call()
+	check(remote._events.all(func(e): return e[1]&0x100==0),"Not at once: %s"%[remote._events])
+	await create_timer(.5).timeout
+	play.call()
+	check(remote._events.back()[1]&0x100!=0,"LB runs: %s"%[remote._events])
+	trackers[0].set_input("primary",Vector2.ZERO)
+	play.call()
+	await create_timer(.5).timeout
+	play.call()
+	check(remote._events.back()[1]&0x100==0,"Let go: %s"%[remote._events])
+	desktop._setting("run_key","off",false)
 	remote.pc_input(remote._epoch,13,4,0,"")
 	check(remote._events.back()==[13,4,0,""],"Start, from the row under the picture")
 	# A minute of a busy hand while the service answers nothing: the queue stays short and the stream goes on.

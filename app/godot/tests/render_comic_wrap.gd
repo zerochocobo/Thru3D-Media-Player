@@ -20,10 +20,10 @@ func grab(target: Viewport, file: String) -> void:
 	target.get_texture().get_image().save_png(output.path_join(file + ".png"))
 	print("Saved ", file)
 
-static func state(layout: int, long := false) -> Dictionary:
+static func state(layout: int, long := false, paged := false) -> Dictionary:
 	var usual: Dictionary = Wrap.DEFAULTS[layout] if Wrap.DEFAULTS.has(layout) else {}
 	var wrap := {} if usual.is_empty() else {"kind": Wrap.MODES[layout], "span": usual.to - usual.from, "before": -usual.from, "after": usual.to, "turn": 12.0,
-		"size": usual.size, "distance": usual.distance, "gap": usual.gap, "fit": usual.fit, "long": long}
+		"size": usual.size, "distance": usual.distance, "gap": usual.gap, "fit": usual.fit, "long": long, "speed": usual.get("speed", 1.0), "paged": paged}
 	return {"has_image": true, "title": "第 12 话 · 雨后温室.cbz", "source_uri": "comic://x/4", "layout": layout, "index": 4, "count": 36, "can_previous": true, "can_next": true,
 		"comic_supported": true, "portrait_available": true, "depth_available": true, "wrap": wrap, "archive_mode": layout != 0}
 
@@ -46,7 +46,7 @@ func menus(languages: Array) -> void:
 				if one[0] != "layouts": menu._wrap_open = true; menu.refresh()
 				await grab(view, "%s-%s-%s" % [one[0], design, language])
 			menu.position.y = -0.06
-			for one in [["adjust-ring", state(6)], ["adjust-strip", state(5)]]:
+			for one in [["adjust-ring", state(6)], ["adjust-strip", state(5)], ["adjust-strip-paged", state(5, false, true)]]:
 				shown[0] = one[1]; menu._reset_navigation(); menu._adjustment = "comic_wrap"; menu.refresh()
 				await grab(view, "%s-%s-%s" % [one[0], design, language])
 			menu._adjustment = ""

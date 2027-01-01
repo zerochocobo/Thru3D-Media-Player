@@ -485,6 +485,7 @@ var _subtitle_load_request := 0
 var _subtitle_loaded_track := 0
 var _subtitle_load_restore := false
 var _subtitle_restore_attempted := false
+var _picture_subtitle_session := -1
 var _subtitle_files_session := 0
 var _track_restore: Dictionary = {}
 var _track_choices: Dictionary = {}
@@ -2912,7 +2913,7 @@ func subtitle_files_available() -> bool:
 	if cast_token > 0: return false
 	if not PlatformMethods.supports(platform, "list_mpv_subtitle_files") or not PlatformMethods.supports(platform, "load_mpv_subtitle_file"): return false
 	return local_uri.begins_with("file://") or local_uri.begins_with("usb://") or local_uri.begins_with("smb://") or local_uri.begins_with("cloud://") \
-		or (local_uri.begins_with("content://com.android.externalstorage.documents/tree/"))
+		or local_uri.begins_with("medialib://") or (local_uri.begins_with("content://com.android.externalstorage.documents/tree/"))
 
 func request_subtitle_files() -> void:
 	if not subtitle_files_available() or not media.accepts(media.session_id) or _subtitle_list_request > 0: return
@@ -2923,8 +2924,19 @@ func request_subtitle_files() -> void:
 		_subtitle_list_request = 0; subtitle_files_state = "error"; subtitle_file_error = "Unable to list subtitle files"
 	changed.emit()
 
+## Picture subtitles are large: say that one cannot be shown before reading it.
+func _picture_subtitle_refused(filename: String, restoring: bool, secondary: bool) -> bool:
+	if not TrackMemory.SubtitleSources.picture(filename) or (geometry == Geometry.Geometry.FLAT and not secondary): return false
+	if not restoring:
+		subtitle_file_error = "Text subtitles required" if secondary else "For flat video only"
+		changed.emit()
+	return true
+
 func select_subtitle_file(filename: String, restoring: bool = false, secondary: bool = false) -> bool:
 	if not subtitle_files_available() or not TrackMemory.valid_file(filename) or not media.accepts(media.session_id) or _subtitle_load_request > 0: return false
+	# A media server's text subtitles come with the film. Only its picture files are asked for.
+	if local_uri.begins_with("medialib://") and not TrackMemory.SubtitleSources.picture(filename): return false
+	if _picture_subtitle_refused(filename, restoring, secondary): return false
 	_subtitle_file_sequence += 1; _subtitle_load_request = _subtitle_file_sequence
 	_subtitle_files_session = media.session_id
 	_subtitle_loaded_track = 0; _subtitle_load_restore = restoring; _subtitle_load_secondary = secondary
@@ -2940,6 +2952,7 @@ func select_subtitle_file(filename: String, restoring: bool = false, secondary: 
 func select_subtitle_uri(uri: String, restoring: bool = false, secondary: bool = false) -> bool:
 	if not TrackMemory.SubtitleSources.playable(uri) or not media.accepts(media.session_id) or _subtitle_load_request > 0 \
 		or not PlatformMethods.supports(platform, "load_mpv_subtitle_uri"): return false
+	if _picture_subtitle_refused(TrackMemory.SubtitleSources.filename(uri), restoring, secondary): return false
 	_subtitle_file_sequence += 1; _subtitle_load_request = _subtitle_file_sequence
 	_subtitle_files_session = media.session_id; _subtitle_loaded_track = 0; _subtitle_load_restore = restoring; _subtitle_load_secondary = secondary
 	subtitle_file_loading = TrackMemory.SubtitleSources.filename(uri); subtitle_file_error = ""
@@ -2985,10 +2998,16 @@ func _on_subtitle_files(id: int, payload: String) -> void:
 
 func _finish_subtitle_file() -> void:
 	if _subtitle_load_request <= 0 or _subtitle_loaded_track <= 0: return
-	if not subtitle_tracks().any(func(track): return int(track.id) == _subtitle_loaded_track): return
+	if not subtitle_tracks().any(func(track): return int(track.id) == _subtitle_loaded_track):
+		# Pictures that arrive after the video turned out, or was made, not to be flat.
+		if geometry != Geometry.Geometry.FLAT and _raw_tracks("subtitle").any(func(track): return int(track.get("id", 0)) == _subtitle_loaded_track):
+			if not _subtitle_load_restore: subtitle_file_error = "For flat video only"
+			_subtitle_load_request = 0; _subtitle_loaded_track = 0; subtitle_file_loading = ""
+			changed.emit()
+		return
 	_restore_subtitle_encodings()
 	if _encoding_pending.get("restoring", false): return
-	var selected := _subtitle_loaded_track
+	var selected := _loaded_subtitle_language()
 	var restore := _subtitle_load_restore
 	var secondary := _subtitle_load_secondary
 	_subtitle_load_request = 0; _subtitle_loaded_track = 0; subtitle_file_loading = ""
@@ -3000,6 +3019,37 @@ func _finish_subtitle_file() -> void:
 			_track_restore.erase(channel)
 			if not secondary: _subtitle_auto_pending = false
 	else: subtitle_file_error = "Unable to load subtitle"
+
+## One IDX can bring several languages. The load reports the first; take the remembered or the wanted one.
+func _loaded_subtitle_language() -> int:
+	var tracks := subtitle_tracks()
+	var loaded: Dictionary = tracks.filter(func(track): return int(track.id) == _subtitle_loaded_track)[0]
+	var same := tracks.filter(func(track): return track.get("external", false) and track.get("source_uri") == loaded.get("source_uri") and track.get("source_file") == loaded.get("source_file"))
+	if same.size() < 2: return _subtitle_loaded_track
+	var id := TrackMemory.UNRESOLVED
+	if _subtitle_load_restore and _track_restore.has("subtitle"): id = TrackMemory.resolve(_track_restore.subtitle, same)
+	if id <= 0: id = _preferred_subtitle(same)
+	return id if id > 0 else _subtitle_loaded_track
+
+func _preferred_subtitle(tracks: Array) -> int:
+	var id := TrackLanguage.pick(tracks, _track_order.subtitle, _subtitle_language, _track_order.script)
+	return id if id > 0 else _interface_subtitle(tracks)
+
+func _interface_subtitle(tracks: Array) -> int:
+	return TrackLanguage.pick(tracks, [I18n.language.get_slice("_", 0)], _subtitle_language, "zh_Hans" if I18n.language == "zh" else I18n.language)
+
+## The core only names the SUP and IDX files beside the film. Chosen as the text files are.
+func _auto_load_picture(stems: Array[String]) -> void:
+	var details: Dictionary = media.playback.get("details", {})
+	var names: Variant = details.get("picture_subtitles")
+	if not names is Array or names.is_empty() or _picture_subtitle_session == media.session_id or not details.has("subtitle_tracks") \
+		or geometry != Geometry.Geometry.FLAT or not details.get("pgs_supported", false): return
+	var files := []
+	for filename in names: files.append({"id": files.size() + 1, "title": str(filename)})
+	var chosen := TrackLanguage.pick(files, _track_order.subtitle, _subtitle_language, _track_order.script)
+	if chosen == 0 and (files.size() == 1 or stems.has(str(names[0]).get_basename().to_lower())): chosen = 1 # its own name comes first
+	if chosen == 0: chosen = _interface_subtitle(files)
+	if chosen > 0 and select_subtitle_file(files[chosen - 1].title, true): _picture_subtitle_session = media.session_id
 
 func subtitle_timing_key() -> String: return _subtitle_timing_key
 
@@ -3127,6 +3177,7 @@ func _restore_tracks() -> void:
 			var filename := str(_track_restore[channel].get("file", ""))
 			var uri := str(_track_restore[channel].get("uri", ""))
 			if TrackMemory.SubtitleSources.stored(uri) and subtitle_search.state.get("busy") == "list": continue
+			if geometry != Geometry.Geometry.FLAT and TrackMemory.SubtitleSources.picture(filename if uri.is_empty() else TrackMemory.SubtitleSources.filename(uri)): continue
 			if channel == "subtitle" and (not filename.is_empty() or not uri.is_empty()) and not _subtitle_restore_attempted and media.playback.get("details", {}).has("subtitle_tracks"):
 				_subtitle_restore_attempted = true
 				if not uri.is_empty(): select_subtitle_uri(uri, true)
@@ -3279,7 +3330,7 @@ func _auto_select_subtitle() -> void:
 		var original := _subtitle_filename(local_uri).get_basename()
 		if not original.is_empty() and not stems.has(original): stems.append(original)
 	# Without a preferred match, exact filenames win over the interface language.
-	var extensions := ["srt", "ass", "ssa", "vtt", "smi", "sami", "sub"]
+	var extensions := ["srt", "ass", "ssa", "vtt", "smi", "sami", "sub", "ttml", "sbv"]
 	for extension in extensions:
 		for track in tracks:
 			# Language labels such as "zh · SRT" are for display, not filename matching.
@@ -3310,7 +3361,8 @@ func _auto_select_subtitle() -> void:
 		if format < 0: format = extensions.size()
 		if rank > best_rank or (rank > 0 and rank == best_rank and format < best_format):
 			selected = int(track.id); best_rank = rank; best_format = format
-	if selected > 0 and set_subtitle_track(selected, false): _subtitle_auto_pending = false
+	if selected == 0: _auto_load_picture(stems)
+	elif set_subtitle_track(selected, false): _subtitle_auto_pending = false
 
 static func _subtitle_filename(location: String) -> String:
 	return MediaUri.filename(location).to_lower()

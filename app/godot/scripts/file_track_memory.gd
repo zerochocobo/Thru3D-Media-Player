@@ -84,14 +84,13 @@ static func resolve(choice: Dictionary, tracks: Array) -> int:
 	if choice.get("external", false) and choice.get("title", "") == "Clone voice":
 		var mixes := tracks.filter(func(track): return track is Dictionary and track.get("external", false) and str(track.get("title", "")).to_lower().ends_with(".si.mix.m4a"))
 		if mixes.size() == 1: return int(mixes[0].id)
-	if choice.has("uri"):
-		for track in tracks:
-			if track is Dictionary and track.get("external", false) and track.get("source_uri", "") == choice.uri: return int(track.id)
-		return UNRESOLVED
-	if choice.has("file"):
-		for track in tracks:
-			if track is Dictionary and track.get("external", false) and track.get("source_file", "") == choice.file: return int(track.id)
-		return UNRESOLVED
+	for key in ["uri", "file"]:
+		if not choice.has(key): continue
+		var same := tracks.filter(func(track): return track is Dictionary and track.get("external", false) and track.get("source_" + key, "") == choice[key])
+		# One IDX can bring several languages.
+		for track in same:
+			if identity(track) == identity(choice): return int(track.id)
+		return UNRESOLVED if same.is_empty() else int(same[0].id)
 	var matches: Array[int] = []
 	for track in tracks:
 		if track is Dictionary and int(track.get("id", 0)) > 0 and identity(track) == identity(choice):

@@ -19,9 +19,12 @@ const AUTO_START_MODES := ["off", "missing", "always"]
 const FAILURES := ["listening_error", "unsupported_audio", "source_busy", "source_error", "audio_error"]
 const Model := preload("res://scripts/listening_model.gd")
 const Packs := preload("res://scripts/listening_packs.gd")
+const LivePacks := preload("res://scripts/live_caption_packs.gd")
 ## Two recognizers, never named to the viewer: a small one per language, and one large file for five.
 const BUILTIN := "moonshine"
 const SENSE := "sensevoice"
+## Screen mirroring has its own, again one per language.
+const LIVE := "tinyasr"
 const LANGUAGES := [
 	{"value":"ja","label":"Japanese","versions":[SENSE, BUILTIN]}, {"value":"en","label":"English","versions":[BUILTIN, SENSE]},
 	{"value":"zh","label":"Mandarin","versions":[SENSE, BUILTIN]}, {"value":"ko","label":"Korean","versions":[SENSE]},
@@ -40,8 +43,11 @@ var translation_only := true
 var _auto_mode := "off"
 var model: Model
 var packs: Packs
+var live_packs: LivePacks # None on the PC, which mirrors with its small ones.
 var _downloaded := []
 var _pack_files := []
+var _live_downloaded := []
+var _live_files := []
 var _failed_packs := {}
 var _installed := false
 var _has_files := false
@@ -102,8 +108,9 @@ var _shown := {}
 var _missed := {}
 var _stats_logged_at := 0
 
-# Cast sessions remain on the verified built-in path until real sender tests.
+# A cast that can be read ahead stays on the small films' recognizer.
 func backend() -> String:
+	if is_mirror() and live_packs: return LIVE
 	return BUILTIN if is_cast_source() else preferred
 
 static func languages(id: String) -> Array:
@@ -123,10 +130,17 @@ func attach_model(folder: String) -> void:
 	video.add_child(model)
 	packs = Packs.new(folder.get_base_dir().path_join("listening"))
 	video.add_child(packs)
+	live_packs = LivePacks.new(folder.get_base_dir().path_join("listening_live"))
+	video.add_child(live_packs)
 	_refresh_installation()
 	_refresh_packs()
 
+func _store(id: String) -> Node: return live_packs if id == LIVE else packs
+
 func _refresh_packs() -> void:
+	if live_packs:
+		_live_downloaded = LivePacks.catalog.keys().filter(func(code): return not _failed_packs.has(LIVE + code) and live_packs.installed(code))
+		_live_files = LivePacks.catalog.keys().filter(func(code): return live_packs.has_files(code))
 	if not packs: return
 	_downloaded = Packs.catalog.keys().filter(func(code): return not _failed_packs.has(code) and packs.installed(code))
 	_pack_files = Packs.catalog.keys().filter(func(code): return packs.has_files(code))
@@ -135,6 +149,7 @@ func _needs_pack(code: String) -> bool:
 	return packs != null and Packs.catalog.has(code) and not _downloaded.has(code)
 
 func ready(lang: String, id: String) -> bool:
+	if id == LIVE: return lang in _live_downloaded
 	return (model != null and _installed) if id == SENSE else not _needs_pack(lang)
 
 ## The viewer's choice while it is there, else a version that is, else the choice or the first one listed.
@@ -149,7 +164,7 @@ func version_of(lang: String) -> String:
 func _missing() -> bool: return not ready(source, backend())
 
 func downloading() -> bool:
-	return (model and model.busy()) or (packs and packs.busy())
+	return (model and model.busy()) or (packs and packs.busy()) or (live_packs and live_packs.busy())
 
 func _refresh_installation() -> void:
 	if not model: return
@@ -161,7 +176,8 @@ func model_state() -> Dictionary:
 		"listening_model_available": model != null, "listening_model":backend(), "listening_speech": speech_state()}
 
 static func bytes_of(lang: String, id: String) -> int:
-	return Model.SIZE if id == SENSE else int(Packs.catalog.get(lang, {}).get("bytes", 0))
+	if id == SENSE: return Model.SIZE
+	return int((LivePacks.catalog if id == LIVE else Packs.catalog).get(lang, {}).get("bytes", 0))
 
 ## What the picker shows: every language, and the versions of the one looked at.
 func speech_state() -> Dictionary:
@@ -170,10 +186,10 @@ func speech_state() -> Dictionary:
 	var rows := []
 	for row in LANGUAGES:
 		if cast and row.value not in CAST_LANGUAGES: continue
-		var versions: Array = [BUILTIN] if cast else row.versions
+		var versions: Array = [backend()] if cast else row.versions
 		rows.append({"value": row.value, "ready": versions.any(func(id): return ready(row.value, id))})
 	var cards := []
-	for id: String in ([BUILTIN] if cast else versions_of(shown)):
+	for id: String in ([backend()] if cast else versions_of(shown)):
 		if id == SENSE and model == null: continue
 		var here: bool = _pending.version == id and (id == SENSE or _pending.language == shown)
 		var present := ready(shown, id)
@@ -184,11 +200,13 @@ func speech_state() -> Dictionary:
 		elif here and _action == "remove": state = "remove"
 		cards.append({"id": id, "state": state, "bytes": bytes_of(shown, id), "percent": maxi(0, _progress) if state == "loading" else 0,
 			"problem": _problem if state == "failed" or (here and _action == "remove_failed") else "",
-			"recommended": id == SENSE and shown in RECOMMENDS_SENSE, "removable": state in ["ready", "missing", "failed"] and _removable(shown, id)})
+			"recommended": id == SENSE and shown in RECOMMENDS_SENSE, "removable": (state in ["ready", "missing", "failed"] or (id == LIVE and state == "current")) and _removable(shown, id)})
 	return {"languages": rows, "language": shown, "versions": cards, "needed": _needed, "busy": _action == "loading"}
 
 func _removable(lang: String, id: String) -> bool:
-	if is_cast_source() or _action == "loading" or model == null: return false
+	if _action == "loading" or model == null: return false
+	if id == LIVE: return lang in _live_files and not (enabled and lang == source)
+	if is_cast_source(): return false
 	if id == preferred and (id == SENSE or lang == _spoken): return false
 	if held.is_valid() and held.call(lang, id): return false
 	return _has_files if id == SENSE else lang in _pack_files
@@ -198,7 +216,7 @@ static func version_name(id: String) -> String: return I18n.t(VERSION_NAMES[id])
 ## "Japanese · High accuracy": the language alone when it has one version.
 static func speech_label(state: Dictionary) -> String:
 	var lang := str(state.get("listening_source", "ja"))
-	if versions_of(lang).size() < 2 or not state.get("listening_model_available", false): return language_name(lang)
+	if versions_of(lang).size() < 2 or not state.get("listening_model_available", false) or state.get("listening_model") == LIVE: return language_name(lang)
 	return language_name(lang) + " · " + version_name(str(state.get("listening_model", BUILTIN)))
 
 func _use(lang: String, id: String) -> void:
@@ -212,26 +230,26 @@ func _use(lang: String, id: String) -> void:
 ## A version of the language looked at: used when it is here, fetched when it is not.
 func _version_option(value: String) -> bool:
 	var lang := _look if not _look.is_empty() else source
-	if value in [BUILTIN, SENSE]:
-		if not supports_language(value, lang) or (is_cast_source() and value != BUILTIN) or _action == "loading": return false
+	if value in [BUILTIN, SENSE, LIVE]:
+		if value not in ([backend()] if is_cast_source() else versions_of(lang)) or _action == "loading": return false
 		if value == SENSE and model == null: return false
 		_action = ""
 		_refresh_installation(); _refresh_packs()
 		if ready(lang, value): _use(lang, value); return true
 		_pending = {"language": lang, "version": value, "cast": _cast_token, "select": true}
 		_problem = "Download failed"; _progress = 0
-		_action = "loading" if (model.start() if value == SENSE else packs.start(lang)) else "failed"
+		_action = "loading" if (model.start() if value == SENSE else _store(value).start(lang)) else "failed"
 		return true
 	match value:
 		"stop":
 			if _action != "loading": return false
 			_pending.select = false
 			if _pending.version == SENSE: model.cancel(Model.ID)
-			else: packs.cancel(_pending.language)
+			else: _store(_pending.version).cancel(_pending.language)
 		"dismiss":
 			if _action != "loading": _action = ""; _look = ""
 			_needed = false
-		"remove_" + BUILTIN, "remove_" + SENSE:
+		"remove_" + BUILTIN, "remove_" + SENSE, "remove_" + LIVE:
 			var id := value.trim_prefix("remove_")
 			if not _removable(lang, id): return false
 			_pending = {"language": lang, "version": id, "cast": 0, "select": false}
@@ -243,7 +261,7 @@ func _version_option(value: String) -> bool:
 			if _action != "remove": return false
 			_action = ""
 			if not _removable(_pending.language, _pending.version): return false
-			if not (model.remove() if _pending.version == SENSE else packs.remove(_pending.language)):
+			if not (model.remove() if _pending.version == SENSE else _store(_pending.version).remove(_pending.language)):
 				_action = "remove_failed"; _problem = "Delete failed"
 			_refresh_installation(); _refresh_packs()
 		_: return false
@@ -254,14 +272,15 @@ func poll_download() -> bool:
 	if _action != "loading": return false
 	var sense: bool = _pending.version == SENSE
 	var lang: String = _pending.language
-	if model.busy() if sense else packs.busy():
-		var percent: int = model.percent() if sense else packs.percent(lang)
+	var store: Node = null if sense else _store(_pending.version)
+	if model.busy() if sense else store.busy():
+		var percent: int = model.percent() if sense else store.percent(lang)
 		if percent == _progress: return false
 		_progress = percent
 		return true
 	_progress = -1
-	var result: Dictionary = model.states.get(Model.ID, {}) if sense else packs.states.get(lang, {})
-	if not sense and result.get("state") == Packs.READY: _failed_packs.erase(lang)
+	var result: Dictionary = model.states.get(Model.ID, {}) if sense else store.states.get(lang, {})
+	if not sense and result.get("state") == Packs.READY: _failed_packs.erase(LIVE + lang if _pending.version == LIVE else lang)
 	_refresh_installation(); _refresh_packs()
 	_action = ""
 	if ready(lang, _pending.version):
@@ -286,7 +305,7 @@ static func name_list(list: Array) -> String:
 func _source_option(value: String) -> bool:
 	if versions_of(value).is_empty() or (is_cast_source() and value not in CAST_LANGUAGES): return false
 	if _action != "loading": _action = ""
-	var id := BUILTIN if is_cast_source() else version_of(value)
+	var id := backend() if is_cast_source() else version_of(value)
 	if not ready(value, id): _look = value if value != source else ""; return true
 	if value == source: _look = ""; return true
 	var chosen: Variant = _versions.get(value)
@@ -546,6 +565,9 @@ func tick() -> void:
 	elif int(incoming.get("request",_request)) != _request or incoming.get("backend",BUILTIN) != backend() or incoming.get("language", source) != source: return
 	if incoming.get("state") == "model_missing":
 		if backend() == SENSE and _installed: _refresh_installation()
+		elif backend() == LIVE and _live_downloaded.has(source):
+			_failed_packs[LIVE + source] = true
+			_refresh_packs()
 		elif backend() == BUILTIN and _downloaded.has(source):
 			_failed_packs[source] = true
 			_refresh_packs()

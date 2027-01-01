@@ -394,8 +394,13 @@ func servePlayback115(c *gin.Context, resolve func(string) (driver.Driver, strin
 			c.Request = c.Request.WithContext(timing.observe(readCtx))
 		}
 	}
-	if !served && plain && !coverRead && hedgedPlayback(storage) {
-		err = proxyPlaybackBody(writer, c.Request, link, lease.file)
+	var patience answerPatience
+	raced := false
+	if !served && plain && !coverRead {
+		patience, raced = patienceFor(storage)
+	}
+	if raced {
+		err = proxyPlaybackBody(writer, c.Request, link, lease.file, patience, timing)
 	} else if !served {
 		proxied, cause := link, &partCause{}
 		if split {

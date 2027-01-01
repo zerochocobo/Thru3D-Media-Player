@@ -120,6 +120,85 @@ class ListeningCloudReadTest {
             assertFalse(other.sharedReadAheadActive)
         }
     }
+    /** the film was closed and opened again while its whole-film task read on. */
+    @Test fun aFilmOpenedAgainSharesWhatItsTaskStillReads() {
+        val cdn = Cdn()
+        LocalStreamServer().use { server ->
+            val origin = cdn.source().apply { provider = CloudDrive.OPEN115; mediaKey = "film" }
+            val film = server.publish(origin, "a film.mkv")
+            fun range(url: String, start: Long) {
+                val connection = URI(url).toURL().openConnection() as HttpURLConnection
+                try {
+                    connection.setRequestProperty("Range", "bytes=$start-${start + 4095}")
+                    assertEquals(206, connection.responseCode)
+                    connection.inputStream.use { it.readBytes() }.forEachIndexed { i, byte -> assertEquals(((start + i) % 251).toByte(), byte) }
+                } finally { connection.disconnect() }
+            }
+            range(film, 0)
+            assertNull("Nobody reads along yet", server.retainShared("film", emptyList()))
+            val task = checkNotNull(server.retain(film))
+            server.shareReadAhead(task)
+            val reader = origin.openAudio()
+            verify(reader, 300_000_000)
+            range(film, 600_000_000)
+            assertEquals(2, cdn.active.get())
+            // The film alone is not someone else.
+            assertNull(server.retainShared("film", listOf(film, task)))
+            assertNull(server.retainShared("another film", listOf(film)))
+            // Closed: its connection goes back to the drive, whatever the task holds or asks for next.
+            server.revoke(film)
+            assertEquals(0, cdn.active.get())
+            verify(reader, 303_000_000) // past what it had read ahead
+            assertEquals(1, cdn.active.get())
+            // Opened again: the same source, no third connection, and nothing is refused.
+            val again = checkNotNull(server.retainShared("film", emptyList()))
+            assertTrue(again != task && again.endsWith("/a%20film.mkv"))
+            range(again, 0); range(again, cdn.size - 4096); range(again, 700_000_000)
+            verify(reader, 306_000_000)
+            assertEquals(1, cdn.resolutions.get()); assertEquals(0, cdn.rejected.get()); assertTrue(cdn.peak.get() <= 2)
+            // The task ends first: the film keeps its connections, and the source lives until it is closed as well.
+            val before = cdn.active.get()
+            reader.close(); server.revoke(task)
+            assertEquals(before, cdn.active.get())
+            range(again, 700_004_096)
+            server.revoke(again)
+            assertEquals(0, cdn.active.get())
+            assertNull(server.retainShared("film", emptyList()))
+        }
+    }
+    @Test fun aConnectionInUseWhenTheFilmClosesEndsWithThatRead() {
+        val cdn = Cdn()
+        cdn.source().use { source ->
+            source.shareReadAhead()
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                cdn.block = true
+                val reader = source.open()
+                val read = pool.submit { verify(reader, 0) }
+                assertTrue(cdn.entered.await(5, TimeUnit.SECONDS))
+                source.releaseIdle()
+                assertEquals("Not pulled from under the one who reads", 1, cdn.active.get())
+                cdn.block = false; cdn.released.countDown()
+                read.get(5, TimeUnit.SECONDS)
+                assertEquals(0, cdn.active.get())
+                verify(reader, 4096)
+                reader.close()
+            } finally { pool.shutdownNow() }
+        }
+    }
+    @Test fun aReleasedFilmGivesTheSecondConnectionBackAfterARefusal() {
+        val cdn = Cdn(); cdn.limit = 1
+        cdn.source().use { source ->
+            source.shareReadAhead()
+            source.open().use { film -> source.openAudio().use { task ->
+                verify(film, 0); verify(task, 300_000_000)
+                assertEquals(1, cdn.active.get())
+                cdn.limit = 2; source.releaseIdle()
+                verify(film, 600_000_000); verify(task, 303_000_000)
+                assertEquals(2, cdn.active.get())
+            } }
+        }
+    }
     @Test fun activationRetiresExistingPlaybackAndParkedBodiesBeforeAsrConnects() {
         val cdn=Cdn();val meter=TransferMeter()
         cdn.source().use { origin ->

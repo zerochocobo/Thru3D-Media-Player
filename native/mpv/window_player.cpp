@@ -212,12 +212,16 @@ std::vector<Track> subtitles(mpv_handle* core) {
         const auto& row = root.u.list->values[i];
         if (row.format != MPV_FORMAT_NODE_MAP) continue;
         Track track;
-        std::string type;
+        std::string type, own_language;
         for (int n = 0; n < row.u.list->num; ++n) {
             const auto& value = row.u.list->values[n];
             const std::string key = row.u.list->keys[n];
             if (key == "id" && value.format == MPV_FORMAT_INT64) track.id = value.u.int64;
             else if (key == "external" && value.format == MPV_FORMAT_FLAG) track.external = value.u.flag;
+            else if (key == "metadata" && value.format == MPV_FORMAT_NODE_MAP) {
+                for (int m = 0; m < value.u.list->num; ++m) if (std::string(value.u.list->keys[m]) == "language" &&
+                    value.u.list->values[m].format == MPV_FORMAT_STRING) own_language = value.u.list->values[m].u.string;
+            }
             else if (value.format != MPV_FORMAT_STRING) continue;
             else if (key == "type") type = value.u.string;
             else if (key == "title") track.title = value.u.string;
@@ -225,6 +229,8 @@ std::vector<Track> subtitles(mpv_handle* core) {
             else if (key == "codec") track.codec = value.u.string;
             else if (key == "external-filename") track.file = value.u.string;
         }
+        // sub-add gives no language, and one IDX holds several: its own header still names it.
+        if (track.language.empty() && track.codec == "dvd_subtitle") track.language = own_language;
         if (type == "sub" && track.id > 0) found.push_back(std::move(track));
     }
     mpv_free_node_contents(&root);

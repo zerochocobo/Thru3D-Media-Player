@@ -2,6 +2,279 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.17",
+      "date": "2027-01-01",
+      "title": {
+        "zh": "更稳定的 2D 转 3D、PS5 串流与外挂字幕",
+        "zh_Hant": "更穩定的 2D 轉 3D、PS5 串流與外掛字幕",
+        "en": "Steadier 2D-to-3D conversion, PS5 streaming and external subtitles",
+        "ja": "2D→3D変換の安定性向上、PS5ストリーミング、外部字幕",
+        "es": "Conversión de 2D a 3D más estable, transmisión de PS5 y subtítulos externos",
+        "ko": "더 안정적인 2D→3D 변환, PS5 스트리밍 및 외부 자막",
+        "de": "Stabilere 2D-zu-3D-Konvertierung, PS5-Streaming und externe Untertitel"
+      },
+      "items": [
+        {
+          "id": "depth-memory",
+          "text": {
+            "zh": "Thru3D 模型在视频、网页和串流画面转 3D 时会参考前几帧，减少物体忽远忽近的抖动。切换镜头时重新判断远近。单张图片和 ZipDepth 不受影响。",
+            "zh_Hant": "Thru3D 模型在影片、網頁和串流畫面轉 3D 時會參考前幾幀，減少物體忽遠忽近的晃動。切換鏡頭時重新判斷遠近。單張圖片和 ZipDepth 不受影響。",
+            "en": "Thru3D now uses previous frames to keep depth steadier when converting videos, web pages and streams to 3D. It starts fresh at each cut. Still photos and ZipDepth are unchanged.",
+            "ja": "動画、ウェブページ、ストリーミングの3D変換時に、Thru3Dが直前の数フレームを参照して奥行きの揺れを抑えます。カットが変わると奥行きを判定し直します。静止画とZipDepthは従来どおりです。",
+            "es": "Al convertir videos, páginas web y transmisiones a 3D, Thru3D usa los fotogramas anteriores para estabilizar la profundidad. Vuelve a calcularla en cada cambio de plano. Las fotos y ZipDepth no cambian.",
+            "ko": "Thru3D가 동영상, 웹 페이지, 스트리밍 영상을 3D로 변환할 때 이전 프레임을 참고해 깊이 흔들림을 줄입니다. 장면이 바뀌면 깊이를 새로 판단합니다. 정지 이미지와 ZipDepth는 그대로입니다.",
+            "de": "Bei Videos, Webseiten und Streams nutzt Thru3D vorherige Bilder, damit die Tiefe bei der 3D-Konvertierung weniger schwankt. Nach jedem Schnitt wird sie neu ermittelt. Fotos und ZipDepth bleiben unverändert."
+          }
+        },
+        {
+          "id": "quest-depth",
+          "text": {
+            "zh": "在 Quest 2 上使用 GPU 转换 60 帧视频时，帧率可能比上一版低。",
+            "zh_Hant": "在 Quest 2 上使用 GPU 轉換 60 幀影片時，幀率可能比上一版低。",
+            "en": "On Quest 2, GPU conversion of 60 fps video may run at a lower frame rate than before.",
+            "ja": "Quest 2で60fpsの動画をGPUで変換すると、以前よりフレームレートが下がる場合があります。",
+            "es": "En Quest 2, la conversión de video a 60 fps con la GPU puede reducir la frecuencia de fotogramas respecto a la versión anterior.",
+            "ko": "Quest 2에서 GPU로 60fps 동영상을 변환하면 이전 버전보다 프레임 속도가 낮아질 수 있습니다.",
+            "de": "Auf Quest 2 kann die GPU-Konvertierung von Videos mit 60 fps zu niedrigeren Bildraten als bisher führen."
+          },
+          "scope": [
+            "quest"
+          ]
+        },
+        {
+          "id": "ps5-controls",
+          "text": {
+            "zh": "PS5 触摸板支持左右分区点击、滑动和按住拖动。PS、Create 和 Options 键支持长按，长按 PS 键可返回主界面。",
+            "zh_Hant": "PS5 觸控板支援左右分區點按、滑動和按住拖曳。PS、Create 和 Options 鍵支援長按，長按 PS 鍵可返回主畫面。",
+            "en": "Tap either side of the PS5 touch pad, swipe or press and drag. Hold PS, Create or Options for a long press. Hold PS to go home.",
+            "ja": "PS5のタッチパッドで左右の押し分け、スワイプ、押したままのドラッグができます。PS、クリエイト、オプションボタンの長押しにも対応し、PSボタンの長押しでホームに戻れます。",
+            "es": "Toca el lado izquierdo o derecho del panel táctil de PS5, desliza el dedo o mantén pulsado y arrastra. PS, Crear y Opciones admiten pulsaciones largas. Mantén pulsado PS para volver al inicio.",
+            "ko": "PS5 터치패드의 왼쪽과 오른쪽을 따로 누르거나 쓸어넘기고, 누른 채 드래그할 수 있습니다. PS, 만들기, 옵션 버튼을 길게 누를 수 있으며 PS 버튼을 길게 누르면 홈으로 돌아갑니다.",
+            "de": "Tippe auf die linke oder rechte Seite des PS5-Touchpads, wische oder halte es beim Ziehen gedrückt. PS, Create und Options unterstützen langes Drücken. Halte PS gedrückt, um zum Home-Bildschirm zu gelangen."
+          }
+        },
+        {
+          "id": "ps5-run",
+          "text": {
+            "zh": "PS5 串流新增自动奔跑。选好游戏的奔跑键后，将左摇杆推到底即可触发。",
+            "zh_Hant": "PS5 串流新增自動奔跑。選好遊戲的奔跑鍵後，將左搖桿推到底即可觸發。",
+            "en": "To sprint automatically while streaming from PS5, choose the game's sprint button and push the left stick all the way.",
+            "ja": "PS5のストリーミングで自動ダッシュに対応しました。ゲームのダッシュボタンを指定し、左スティックをいっぱいに倒すと発動します。",
+            "es": "Para correr automáticamente al transmitir desde PS5, elige el botón de correr del juego y mueve el joystick izquierdo hasta el tope.",
+            "ko": "PS5 스트리밍에서 게임의 달리기 버튼을 지정한 뒤 왼쪽 스틱을 끝까지 밀면 자동으로 달립니다.",
+            "de": "Wähle beim PS5-Streaming die Sprinttaste des Spiels. Wenn du den linken Stick ganz auslenkst, sprintest du automatisch."
+          }
+        },
+        {
+          "id": "ps5-rest",
+          "text": {
+            "zh": "已配对的 PS5 更换 IP 地址后可沿用原配对。退出串流时，可选择让主机进入休眠模式。",
+            "zh_Hant": "已配對的 PS5 更換 IP 位址後可沿用原配對。結束串流時，可選擇讓主機進入待命模式。",
+            "en": "A paired PS5 stays paired when its IP address changes. You can put the console in rest mode when you end the stream.",
+            "ja": "PS5のIPアドレスが変わってもペアリングは維持されます。ストリーミング終了時に本体をレストモードにできます。",
+            "es": "La PS5 sigue vinculada aunque cambie su dirección IP. Al terminar la transmisión puedes dejar la consola en modo de reposo.",
+            "ko": "PS5의 IP 주소가 바뀌어도 페어링이 유지됩니다. 스트리밍을 종료할 때 콘솔을 대기 모드로 전환할 수 있습니다.",
+            "de": "Die PS5 bleibt bei einem Wechsel der IP-Adresse gekoppelt. Beim Beenden des Streams kannst du sie in den Ruhemodus versetzen."
+          }
+        },
+        {
+          "id": "ps5-stream",
+          "text": {
+            "zh": "PS5 串流新增 540p 和 360p，码率最低可设为 2 Mbps。修复单次串流接收约 34 GB 数据后画面可能出错的问题。",
+            "zh_Hant": "PS5 串流新增 540p 和 360p，位元率最低可設為 2 Mbps。修正單次串流接收約 34 GB 資料後畫面可能出錯的問題。",
+            "en": "PS5 streaming now offers 540p and 360p, with bitrates as low as 2 Mbps. Fixed video errors that could occur after receiving about 34 GB in one session.",
+            "ja": "PS5のストリーミングに540pと360pを追加し、ビットレートを最小2 Mbpsに設定できるようにしました。1回の接続で約34 GB受信すると映像が乱れる問題を修正しました。",
+            "es": "La transmisión de PS5 admite 540p y 360p, con tasas de bits desde 2 Mbps. Se corrigieron errores de imagen tras recibir unos 34 GB en una sesión.",
+            "ko": "PS5 스트리밍에 540p와 360p를 추가했으며 비트 전송률을 최저 2Mbps로 설정할 수 있습니다. 한 세션에서 약 34GB를 수신하면 영상에 오류가 생기던 문제를 수정했습니다.",
+            "de": "PS5-Streaming unterstützt jetzt 540p und 360p mit Bitraten ab 2 Mbit/s. Bildfehler nach etwa 34 GB empfangener Daten in einer Sitzung wurden behoben."
+          }
+        },
+        {
+          "id": "ps5-account",
+          "text": {
+            "zh": "PS5 配对页会说明账号编码与 PSN 在线 ID 的区别，并引导登录获取编码。",
+            "zh_Hant": "PS5 配對頁會說明帳號編碼與 PSN 線上 ID 的差別，並引導登入取得編碼。",
+            "en": "The PS5 pairing page explains how the account ID differs from your PSN online ID and shows how to sign in to get it.",
+            "ja": "PS5のペアリング画面でアカウントIDとPSNのオンラインIDの違いを説明し、サインインして取得する手順を案内します。",
+            "es": "La pantalla de vinculación de PS5 explica la diferencia entre el ID de cuenta y el ID online de PSN e indica cómo iniciar sesión para obtenerlo.",
+            "ko": "PS5 페어링 화면에서 계정 ID와 PSN 온라인 ID의 차이와 로그인하여 계정 ID를 확인하는 방법을 안내합니다.",
+            "de": "Die PS5-Kopplungsseite erklärt den Unterschied zwischen Konto-ID und PSN-Online-ID und zeigt, wie du die Konto-ID durch Anmelden erhältst."
+          }
+        },
+        {
+          "id": "external-subtitle-formats",
+          "text": {
+            "zh": "新增 TTML 和 SBV 外挂字幕支持。播放平面视频时，还可加载 SUP 和 IDX+SUB 图形字幕。",
+            "zh_Hant": "新增 TTML 和 SBV 外掛字幕支援。播放平面影片時，還可載入 SUP 和 IDX+SUB 圖形字幕。",
+            "en": "You can now load external TTML and SBV subtitles. For flat videos, you can also load SUP and IDX+SUB image subtitles.",
+            "ja": "TTML と SBV の外部字幕に対応しました。平面動画では SUP と IDX+SUB の画像字幕も読み込めます。",
+            "es": "Ahora puedes cargar subtítulos externos en TTML y SBV. En videos planos también puedes usar subtítulos de imagen en SUP e IDX+SUB.",
+            "ko": "TTML 및 SBV 외부 자막을 지원합니다. 평면 동영상에서는 SUP 및 IDX+SUB 이미지 자막도 불러올 수 있습니다.",
+            "de": "Du kannst jetzt externe Untertitel im TTML- und SBV-Format laden. Bei flachen Videos kannst du auch Bilduntertitel in den Formaten SUP und IDX+SUB verwenden."
+          }
+        },
+        {
+          "id": "subtitle-languages",
+          "text": {
+            "zh": "平面视频的 IDX+SUB 字幕可按语言选择。Emby、Jellyfin 也能加载影片旁的 SUP 字幕。",
+            "zh_Hant": "平面影片的 IDX+SUB 字幕可依語言選擇。Emby、Jellyfin 也能載入影片旁的 SUP 字幕。",
+            "en": "Choose a language from a multilingual IDX+SUB file for flat videos. Emby and Jellyfin can also load SUP subtitles stored alongside the video.",
+            "ja": "平面動画では多言語のIDX+SUB字幕から言語を選べます。EmbyとJellyfinでは動画と同じフォルダーのSUP字幕も読み込めます。",
+            "es": "En videos planos puedes elegir el idioma de los subtítulos IDX+SUB. Emby y Jellyfin también pueden cargar archivos SUP guardados junto al video.",
+            "ko": "평면 동영상에서 다국어 IDX+SUB 자막의 언어를 선택할 수 있습니다. Emby와 Jellyfin에서는 동영상과 같은 폴더에 있는 SUP 자막도 불러올 수 있습니다.",
+            "de": "Bei flachen Videos kannst du die Sprache mehrsprachiger IDX+SUB-Untertitel wählen. Emby und Jellyfin laden auch SUP-Dateien im selben Ordner wie das Video."
+          }
+        },
+        {
+          "id": "comic-scroll",
+          "text": {
+            "zh": "纵向条漫可在连续滚动和逐页阅读之间切换，摇杆滚动速度可调至 0.5–4 倍。逐页阅读时，超长页面按屏翻动。",
+            "zh_Hant": "縱向條漫可切換連續捲動和逐頁閱讀，搖桿捲動速度可調至 0.5–4 倍。逐頁閱讀時，超長頁面按畫面高度翻動。",
+            "en": "Switch between continuous scrolling and page turns in vertical comics. Set stick scrolling speed from 0.5× to 4×. In page mode, long pages advance one screen at a time.",
+            "ja": "縦読み漫画で連続スクロールとページめくりを切り替えられます。スティックのスクロール速度は0.5～4倍に調整でき、長いページは1画面ずつめくれます。",
+            "es": "En cómics verticales, elige entre desplazamiento continuo y lectura por páginas. Ajusta la velocidad del joystick de 0,5× a 4×. Las páginas largas avanzan una pantalla cada vez.",
+            "ko": "세로 만화에서 연속 스크롤과 페이지 넘기기를 전환하고 스틱 스크롤 속도를 0.5~4배로 조절할 수 있습니다. 긴 페이지는 한 화면씩 넘깁니다.",
+            "de": "Wechsle bei vertikalen Comics zwischen fortlaufendem Scrollen und Blättern. Die Scrollgeschwindigkeit des Sticks ist von 0,5× bis 4× einstellbar. Lange Seiten blätterst du bildschirmweise durch."
+          }
+        },
+        {
+          "id": "danmaku",
+          "text": {
+            "zh": "弹幕搜索或加载期间切换影片不易卡住。密集弹幕更流畅，弹幕和播放菜单文字更清晰。",
+            "zh_Hant": "搜尋或載入彈幕時切換影片較不易卡住。密集彈幕更流暢，彈幕和播放選單文字更清晰。",
+            "en": "Switching videos is less likely to stall while searching for or loading on-screen comments. Dense comments scroll more smoothly, and comments and playback menus are easier to read.",
+            "ja": "弾幕の検索・読み込み中に動画を切り替えても固まりにくくなりました。大量の弾幕が滑らかに流れ、弾幕と再生メニューの文字も読みやすくなりました。",
+            "es": "Cambiar de video durante la búsqueda o carga de comentarios en pantalla provoca menos bloqueos. Los comentarios se desplazan con más fluidez y tanto estos como el menú de reproducción se leen mejor.",
+            "ko": "화면 댓글을 검색하거나 불러오는 중에 동영상을 바꿔도 멈추는 현상이 줄었습니다. 댓글이 많아도 더 부드럽게 흐르며 댓글과 재생 메뉴의 글자가 더 선명해졌습니다.",
+            "de": "Beim Suchen oder Laden von Bildschirmkommentaren stockt der Videowechsel seltener. Auch viele Kommentare laufen flüssiger. Kommentare und Wiedergabemenüs sind besser lesbar."
+          }
+        },
+        {
+          "id": "airplay-captions",
+          "text": {
+            "zh": "AirPlay 屏幕镜像的实时听写改用 TinyASR，按需下载普通话、英语或日语模型。影片听写和其他投屏方式保持不变。",
+            "zh_Hant": "AirPlay 螢幕鏡像的即時聽寫改用 TinyASR，可按需下載國語、英語或日語模型。影片聽寫和其他投放方式維持不變。",
+            "en": "Live captions for AirPlay screen mirroring now use TinyASR. Download the Mandarin, English or Japanese model as needed. Transcription for videos and other casting modes is unchanged.",
+            "ja": "AirPlayの画面ミラーリングでリアルタイム字幕にTinyASRを使用します。中国語（普通話）、英語、日本語のモデルを必要に応じてダウンロードできます。動画や他のキャスト方式の文字起こしは従来どおりです。",
+            "es": "Los subtítulos en directo al duplicar la pantalla con AirPlay usan TinyASR. Descarga el modelo de mandarín, inglés o japonés que necesites. La transcripción de videos y otras formas de transmisión no cambia.",
+            "ko": "AirPlay 화면 미러링 실시간 자막에 TinyASR을 사용합니다. 필요한 중국어(표준어), 영어 또는 일본어 모델을 다운로드하세요. 동영상과 다른 전송 방식의 받아쓰기는 그대로입니다.",
+            "de": "Live-Untertitel bei der AirPlay-Bildschirmsynchronisierung nutzen jetzt TinyASR. Lade das Modell für Mandarin, Englisch oder Japanisch nach Bedarf herunter. Die Transkription bei Videos und anderen Übertragungsarten bleibt unverändert."
+          }
+        },
+        {
+          "id": "web-keyboard",
+          "text": {
+            "zh": "自带键盘打开时也可点击网页。修复收起键盘后又自动弹出的问题。",
+            "zh_Hant": "開啟內建鍵盤時也可點選網頁。修正收起鍵盤後又自動彈出的問題。",
+            "en": "You can click web pages while the built-in keyboard is open. Fixed the keyboard popping back up after dismissal.",
+            "ja": "内蔵キーボードを開いたままウェブページを操作できます。閉じたキーボードが勝手に開く問題も修正しました。",
+            "es": "Puedes pulsar en la página web con el teclado integrado abierto. Se corrigió un problema que hacía que volviera a abrirse al cerrarlo.",
+            "ko": "내장 키보드가 열려 있어도 웹 페이지를 클릭할 수 있습니다. 닫은 키보드가 다시 나타나는 문제도 수정했습니다.",
+            "de": "Du kannst Webseiten bei geöffneter Bildschirmtastatur anklicken. Die Tastatur öffnet sich nach dem Schließen nicht mehr von selbst."
+          }
+        },
+        {
+          "id": "cinema-cleaner-surfaces",
+          "text": {
+            "zh": "影院墙面、天花板和地毯画面更干净。",
+            "zh_Hant": "影院牆面、天花板和地毯畫面更乾淨。",
+            "en": "Cinema walls, ceilings and carpets now look cleaner.",
+            "ja": "シアターの壁、天井、カーペットがよりきれいに見えるようになりました。",
+            "es": "Las paredes, el techo y la alfombra del cine ahora se ven más limpios.",
+            "ko": "영화관의 벽과 천장, 카펫이 이제 더 깨끗하게 보입니다.",
+            "de": "Wände, Decke und Teppich im Kino sehen jetzt sauberer aus."
+          }
+        },
+        {
+          "id": "seat-carry",
+          "text": {
+            "zh": "在影院换座、走动或用摇杆转身时，网页、画中画、投屏小窗和书本会一起移动。空间锁定的控制条仍留在原处。",
+            "zh_Hant": "在影院換座、走動或用搖桿轉身時，網頁、子母畫面、投放小視窗和書本會一起移動。空間鎖定的控制列仍留在原處。",
+            "en": "Web pages, picture-in-picture, small casting windows and books move with you when you change seats, walk or turn with the stick in a cinema. Spatially locked controls stay in place.",
+            "ja": "シアターで席を替えたり、移動したり、スティックで向きを変えたりすると、ウェブページ、ピクチャーインピクチャー、キャスト小窓、本も一緒に移動します。空間に固定した操作バーは動きません。",
+            "es": "Al cambiar de asiento, caminar o girar con el joystick en el cine, las páginas web, la imagen en imagen, las ventanas de transmisión y los libros te acompañan. Los controles fijados en el espacio no se mueven.",
+            "ko": "영화관에서 자리를 옮기거나 걷거나 스틱으로 방향을 바꾸면 웹 페이지, 화면 속 화면, 전송 창과 책도 함께 이동합니다. 공간에 고정한 조작 막대는 그대로 유지됩니다.",
+            "de": "Beim Sitzwechsel, Gehen oder Drehen mit dem Stick im Kino bewegen sich Webseiten, Bild-in-Bild, kleine Übertragungsfenster und Bücher mit dir. Im Raum fixierte Bedienelemente bleiben an ihrem Platz."
+          }
+        },
+        {
+          "id": "concert",
+          "text": {
+            "zh": "修复演唱会场景中按下握持键后应援棒不再出现，以及电脑串流时无法使用应援棒和控制台的问题。",
+            "zh_Hant": "修正演唱會場景中按下握持鍵後螢光棒不再出現，以及電腦串流時無法使用螢光棒和控制台的問題。",
+            "en": "Fixed concert light sticks disappearing after a grip press. Light sticks and the control panel also work during PC streaming.",
+            "ja": "ライブ会場でグリップを押した後にペンライトが戻らない問題と、PCストリーミング中にペンライトや操作パネルが使えない問題を修正しました。",
+            "es": "En el concierto, las barras luminosas vuelven a aparecer tras pulsar el botón de agarre. Las barras y el panel de control también funcionan al transmitir desde un PC.",
+            "ko": "콘서트에서 그립 버튼을 누른 후 응원봉이 사라지거나 PC 스트리밍 중 응원봉과 제어판을 사용할 수 없던 문제를 수정했습니다.",
+            "de": "Im Konzert erscheinen die Leuchtstäbe nach dem Drücken der Grifftaste wieder. Leuchtstäbe und Bedienpult funktionieren auch beim PC-Streaming."
+          }
+        },
+        {
+          "id": "pico-controller",
+          "text": {
+            "zh": "修复 PICO Space Pro 仅连接一只手柄时，未连接的另一只手柄可能显示在眼前的问题。",
+            "zh_Hant": "修正 PICO Space Pro 僅連接一支控制器時，未連接的另一支控制器可能出現在眼前的問題。",
+            "en": "Fixed a disconnected controller appearing in front of you on PICO Space Pro when only one controller was connected.",
+            "ja": "PICO Space Proでコントローラーを1台だけ接続した際、未接続のもう1台が目の前に表示される問題を修正しました。",
+            "es": "En PICO Space Pro, al conectar un solo mando, el otro podía aparecer delante de ti aunque estuviera desconectado. Se corrigió este problema.",
+            "ko": "PICO Space Pro에서 컨트롤러를 하나만 연결했을 때 연결하지 않은 컨트롤러가 눈앞에 나타나던 문제를 수정했습니다.",
+            "de": "Auf PICO Space Pro konnte bei nur einem verbundenen Controller der zweite direkt vor dir erscheinen. Dieser Fehler wurde behoben."
+          },
+          "scope": [
+            "pico"
+          ]
+        },
+        {
+          "id": "save-recordings",
+          "text": {
+            "zh": "修复部分录像和需要重新编码的片段无法保存的问题。",
+            "zh_Hant": "修正部分錄影和需要重新編碼的片段無法儲存的問題。",
+            "en": "Fixed an issue that prevented some recordings and re-encoded clips from being saved.",
+            "ja": "一部の録画や再エンコードが必要なクリップを保存できない問題を修正しました。",
+            "es": "Se corrigió un problema que impedía guardar algunas grabaciones y clips que requerían recodificación.",
+            "ko": "일부 녹화 영상과 재인코딩이 필요한 클립을 저장할 수 없던 문제를 수정했습니다.",
+            "de": "Ein Fehler beim Speichern bestimmter Aufnahmen und neu kodierter Clips wurde behoben."
+          }
+        },
+        {
+          "id": "cloud-reopen",
+          "text": {
+            "zh": "改善 115 网盘整片听写期间重新打开同一影片的稳定性，读取迟迟无响应时会另开连接重试。修复网盘同名文件可能播放错误的问题。",
+            "zh_Hant": "改善 115 網碟整片聽寫期間重新開啟同一影片的穩定性，讀取遲遲無回應時會另開連線重試。修正雲端同名檔案可能播錯的問題。",
+            "en": "Reopening a video on 115 during full transcription is more reliable. Stalled reads retry over another connection. Fixed playback of the wrong cloud file when names match.",
+            "ja": "115で動画全体の文字起こし中に同じ動画を開き直す際の安定性を改善しました。読み込みが止まると別の接続で再試行します。クラウドで同名の別ファイルが再生される問題も修正しました。",
+            "es": "Se mejoró la reapertura de videos en 115 durante la transcripción completa. Si la lectura se atasca, se reintenta con otra conexión. Se corrigió la reproducción del archivo equivocado cuando dos archivos en la nube tenían el mismo nombre.",
+            "ko": "115에서 전체 받아쓰기 중 같은 동영상을 더 안정적으로 다시 열 수 있습니다. 읽기 응답이 지연되면 다른 연결로 재시도합니다. 클라우드에서 이름이 같은 다른 파일이 재생되던 문제도 수정했습니다.",
+            "de": "Videos auf 115 lassen sich während der vollständigen Transkription zuverlässiger erneut öffnen. Stockt das Lesen, wird eine weitere Verbindung genutzt. Bei gleichnamigen Cloud-Dateien wird jetzt die ausgewählte abgespielt."
+          }
+        },
+        {
+          "id": "dlna-covers",
+          "text": {
+            "zh": "减少 DLNA 封面尚未加载完就离开列表时的卡顿。",
+            "zh_Hant": "減少 DLNA 封面尚未載入完就離開清單時的停頓。",
+            "en": "Leaving a DLNA list while covers are still loading is less likely to cause a freeze.",
+            "ja": "DLNAのカバー画像を読み込み中に一覧を閉じたときの引っかかりを軽減しました。",
+            "es": "Se redujeron los bloqueos al salir de una lista DLNA mientras se cargan las portadas.",
+            "ko": "DLNA 표지를 불러오는 중에 목록을 나갈 때 발생하는 멈춤 현상을 줄였습니다.",
+            "de": "Beim Verlassen einer DLNA-Liste stockt die Wiedergabeoberfläche seltener, wenn Cover noch geladen werden."
+          }
+        },
+        {
+          "id": "usb-access",
+          "text": {
+            "zh": "打开尚未授权的 U 盘影片时会请求读取权限。U 盘未连接、读取失败或头显连错网络时，提示更明确。",
+            "zh_Hant": "開啟尚未授權的 USB 隨身碟影片時會要求讀取權限。隨身碟未連接、讀取失敗或頭戴裝置連錯網路時，提示更明確。",
+            "en": "Opening a video on a USB drive now prompts for read access when needed. Messages distinguish a disconnected drive, a read error and a headset on the wrong network.",
+            "ja": "USBドライブの動画を開く際、必要に応じて読み取り許可を求めます。未接続、読み取りエラー、ヘッドセットの接続先ネットワークの違いを区別して表示します。",
+            "es": "Al abrir un video en una unidad USB se solicita permiso de lectura si hace falta. Los avisos distinguen entre unidad desconectada, error de lectura y visor conectado a otra red.",
+            "ko": "USB 드라이브에서 동영상을 열 때 필요한 경우 읽기 권한을 요청합니다. 드라이브 연결 해제, 읽기 오류, 헤드셋의 네트워크 불일치를 구분해 안내합니다.",
+            "de": "Beim Öffnen eines Videos auf einem USB-Laufwerk wird bei Bedarf um Lesezugriff gebeten. Meldungen unterscheiden zwischen fehlendem Laufwerk, Lesefehler und einem Headset im falschen Netzwerk."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.16",
       "date": "2026-12-31",
       "title": {

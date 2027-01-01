@@ -32,6 +32,7 @@ type readTiming struct {
 	lookups, dials                              int
 	reused                                      bool
 	protocol                                    string
+	again, by                                   int // Connections asked beside a silent one, and which one answered.
 
 	first, last time.Time
 	writing     time.Duration
@@ -103,10 +104,42 @@ func (t *readTiming) observe(ctx context.Context) context.Context {
 		TLSHandshakeDone: func(state tls.ConnectionState, _ error) {
 			locked(func() { since(&t.tlsFrom, &t.tls); t.protocol = state.NegotiatedProtocol })
 		},
-		GotConn:              func(info httptrace.GotConnInfo) { locked(func() { t.reused = info.Reused }) },
-		WroteRequest:         func(httptrace.WroteRequestInfo) { locked(func() { t.asked, t.answered = time.Now(), time.Time{} }) },
-		GotFirstResponseByte: func() { locked(func() { t.answered = time.Now() }) },
+		GotConn: func(info httptrace.GotConnInfo) { locked(func() { t.reused = info.Reused }) },
+		WroteRequest: func(httptrace.WroteRequestInfo) {
+			locked(func() {
+				if t.again == 0 { // Else the wait goes on from the first question.
+					t.asked, t.answered = time.Now(), time.Time{}
+				}
+			})
+		},
+		GotFirstResponseByte: func() {
+			locked(func() {
+				if t.again == 0 {
+					t.answered = time.Now()
+				}
+			})
+		},
 	})
+}
+
+func (t *readTiming) askedAgain() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.again++
+}
+
+func (t *readTiming) answeredBy(number int) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.again > 0 {
+		t.answered, t.by = time.Now(), number
+	}
 }
 
 // wrote counts body bytes handed to the player and the time it took to accept them.
@@ -139,6 +172,9 @@ func (t *readTiming) finish(result string) {
 		now.UTC().Format(time.RFC3339Nano), t.fields, t.link.Milliseconds(), t.lookups, t.dns.Milliseconds(), t.dials, t.dial.Milliseconds(), t.tls.Milliseconds(),
 		t.reused, cmp.Or(t.protocol, "none"), wait, t.bytes, body, t.writing.Milliseconds(), t.status, cmp.Or(t.reason, "none"), cmp.Or(t.refusal, "none"),
 		result, now.Sub(t.started).Milliseconds(), t.links.kept.Load(), t.parts)
+	if t.again > 0 {
+		line += fmt.Sprintf(" again=%d by=%d", t.again, t.by)
+	}
 	t.mu.Unlock()
 	cloudTrace.Lock()
 	if !cloudTrace.enabled {

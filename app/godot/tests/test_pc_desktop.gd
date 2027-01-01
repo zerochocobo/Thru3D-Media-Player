@@ -79,6 +79,11 @@ class Host extends Node3D:
 	var mode := "controller"
 	func pc_input_mode(_hand := "") -> String: return mode
 	func _gripless(_hand: String) -> bool: return mode != "controller"
+	var rumbles := 0
+	func ps5_rumble(token: int) -> int:
+		assert(token==epoch)
+		rumbles += 1
+		return 0
 	var stick := Vector2.ZERO
 	var focused := true
 	func _input_focused() -> bool: return focused
@@ -290,6 +295,7 @@ func _run() -> void:
 	host.data = {"epoch":host.epoch,"state":"idle"}
 	pc._poll(5)
 	assert(not pc.active and host.returned)
+	_check_rest_mode(host,pc)
 	host.queue_free()
 	await process_frame
 	print("PC toolbox tests passed")
@@ -557,6 +563,17 @@ func _check_meter(pc) -> void:
 	assert(before == pc._readouts.rate and before.text==pc.info.values.rate)
 	assert(pc.info.sample(2100,next,null))
 	assert(pc.info.values.peak.contains("10.0 Mbps") and pc.info.values.rate.contains("0 kbps"))
+	# Lost packets: of a PS5 only, and of the last second, not of the whole stream.
+	assert(not pc.info.values.has("loss") and not PC.Info.rows(1,false).has(PC.Info.LOSS[0]) and PC.Info.rows(1,true).has(PC.Info.LOSS[0]))
+	var meter: RefCounted = PC.Info.new()
+	var seen := func(now: int, sent: int, lost: int) -> String:
+		var stats := next.duplicate()
+		stats.resize(23)
+		stats.fill(0)
+		assert(meter.sample(now,stats+[sent,lost],null))
+		return str(meter.values.get("loss",""))
+	assert(seen.call(1000,0,0)=="" and seen.call(2000,1000,100)=="10.0 %" and meter.overlay.ends_with("丢包率 10.0 %"))
+	assert(seen.call(3000,3000,103)=="0.1 %" and seen.call(4000,3000,103)=="—" and seen.call(5000,4000,103)=="0.0 %")
 
 func _check_selection(host,pc,view) -> void:
 	const RIGHT := "right_hand"
@@ -942,7 +959,7 @@ func _check_pc_players(host,pc,view) -> void:
 			host.inputs.clear()
 			pc.press_action(hand,"trigger_click")
 			pc.release_action(hand,"trigger_click")
-			assert(pc.state=="live" and host.inputs==[[host.epoch,13,key[1],0]],"One key and nothing else")
+			assert(pc.state=="live" and host.inputs==[[host.epoch,13,key[1],1],[host.epoch,13,key[1],0]],"One key and nothing else")
 	host.rays.clear()
 	# The panel holds the game back but leaves the gamepad plugged in, and offers the vibration switch.
 	host.inputs.clear()
@@ -1092,6 +1109,7 @@ func _check_vr_triggers(triggers: RefCounted) -> void:
 			assert(rig.pads.back()[1]==entry[1][i],"Layout %d key %d" % [entry[0],i])
 			tracker.set_input(action,false)
 			triggers.update(rig,rig,5,2,0)
+	_check_auto_run(rig,trackers,triggers)
 	trackers[0].set_input("trigger",.5)
 	trackers[1].set_input("trigger",1.0)
 	triggers.update(rig,rig,5,3,0)
@@ -1356,12 +1374,199 @@ func _check_ps5_gamepad(host,pc) -> void:
 	host.data.gamepad = PC.Pad.REMOTE
 	pc._poll(80)
 	assert(pc.state=="live" and pc._pad==PC.Pad.REMOTE and pc.ps_player==PC.Player.PAD)
+	# The plugin shakes it, asked about twenty times a second, unless vibration is switched off.
+	var looks := func(ms: int) -> int:
+		pc.ps_triggers._rumble_due = 0
+		var before: int = host.rumbles
+		for i in ms/10: pc.ps_triggers.shake_gamepad(host,host.epoch,1000+i*10)
+		return host.rumbles-before
+	assert(looks.call(1000)==20)
+	pc.state = "" # the picture has no decoder here
+	for on in [true,false]:
+		pc.ps_feedback = on
+		pc.ps_triggers._rumble_due = 0
+		var before: int = host.rumbles
+		pc.tick(.01)
+		assert(host.rumbles-before==int(on))
+	pc.ps_feedback = true
+	pc.state = "live"
+	pc._activate(75)
+	assert(says.call("The game's vibration is played on the gamepad."))
+	assert(not says.call("Auto run"),"A gamepad's stick is easy to click")
+	host.data.gamepad_motors = 0
+	pc._poll(80)
+	assert(pc._pad_motors==0 and says.call("This gamepad does not vibrate when connected to this headset."))
+	host.data.gamepad_motors = 2
+	pc._poll(80)
+	assert(pc._pad_motors==2 and says.call("The game's vibration is played on the gamepad."))
 	pc._controls()
 	pc._activate(438)
 	host.data.gamepad = PC.Pad.ABSENT
 	pc._poll(81)
 	host.data = original
 	host.inputs.clear()
+
+## A key lasts as long as its trigger. The touchpad has sides, and a drag over it is a swipe.
+func _check_held_keys(host, pc, button: Node3D, hand: String) -> void:
+	var before: Variant = host.rays.get(hand)
+	var node := func(target: int) -> Node3D: return button._buttons.filter(func(b): return b.target==target)[0].node
+	var aim := func(target: int, at := Vector2(.5,.5)) -> void:
+		var face: Node3D = node.call(target)
+		var size: Vector2 = face.mesh.size
+		host.rays[hand] = [Vector3.ZERO,face.to_global(Vector3((at.x-.5)*size.x,(.5-at.y)*size.y,0)).normalized()]
+	var only := func(kind: int) -> Array: return host.inputs.filter(func(e): return e[1]==kind).map(func(e): return [e[2],e[3]])
+	for player in [PC.Player.NONE,PC.Player.VR]:
+		pc.ps_player = player
+		aim.call(button.PS)
+		pc._point(.01)
+		host.inputs.clear()
+		pc.press_action(hand,"trigger_click")
+		for i in 4: pc._follow_keys(Time.get_ticks_msec()+1000*i)
+		assert(only.call(13)==[[15,1]],"Held for as long as the trigger")
+		# The ray may leave the key meanwhile: a thumb on a button does not slide off it either.
+		aim.call(button.LEFT)
+		pc._follow_keys(Time.get_ticks_msec()+5000)
+		assert(only.call(13)==[[15,1]] and button.visible)
+		pc.release_action(hand,"trigger_click")
+		assert(only.call(13)==[[15,1],[15,0]] and only.call(15).is_empty())
+		# Another panel takes over: nothing stays down.
+		aim.call(button.CREATE)
+		pc._point(.01)
+		host.inputs.clear()
+		pc.press_action(hand,"trigger_click")
+		pc._release_all()
+		assert(only.call(13)==[[13,1],[13,0]])
+		pc.release_action(hand,"trigger_click")
+		assert(only.call(13).size()==2)
+		aim.call(button.PS)
+		pc._point(.01)
+		# The touchpad: a short pull presses the side it points at.
+		for side in [[.2,384],[.8,1535]]:
+			aim.call(button.TOUCHPAD,Vector2(side[0],.5))
+			pc._point(.01)
+			assert(button.pointed(hand)==button.TOUCHPAD)
+			host.inputs.clear()
+			pc.press_action(hand,"trigger_click")
+			assert(host.inputs.is_empty(),"Press or swipe is not known yet")
+			pc.release_action(hand,"trigger_click")
+			assert(host.inputs==[[host.epoch,15,side[1],539],[host.epoch,13,14,1],[host.epoch,13,14,0],[host.epoch,15,-1,0]],str(host.inputs))
+		# A longer one holds it, an unsteady hand included.
+		host.inputs.clear()
+		var start := Time.get_ticks_msec()
+		pc.press_action(hand,"trigger_click")
+		aim.call(button.TOUCHPAD,Vector2(.84,.56))
+		pc._follow_keys(start+120)
+		assert(host.inputs.is_empty())
+		pc._follow_keys(start+1000)
+		pc._follow_keys(start+2000)
+		assert(only.call(13)==[[14,1]] and only.call(15)==[[1535,539]],str(host.inputs))
+		pc.release_action(hand,"trigger_click")
+		assert(only.call(13)==[[14,1],[14,0]] and only.call(15).back()==[-1,0])
+		# Dragged only after that, the finger goes along from where it presses, and the press stays.
+		aim.call(button.TOUCHPAD,Vector2(.2,.5))
+		pc._point(.01)
+		host.inputs.clear()
+		start = Time.get_ticks_msec()
+		pc.press_action(hand,"trigger_click")
+		pc._follow_keys(start+70)
+		pc._follow_keys(start+400)
+		for i in 11:
+			aim.call(button.TOUCHPAD,Vector2(.2+.05*i,.5))
+			for again in 3: pc._follow_keys(start+500+i*40+again)
+		var slid: Array = only.call(15)
+		assert(only.call(13)==[[14,1]] and slid.front()==[384,539] and slid.back()[0] > 900,str(slid))
+		for i in slid.size()-1: assert(slid[i+1][0] > slid[i][0],"Each place once, in order: %s" % [slid])
+		pc.release_action(hand,"trigger_click")
+		assert(only.call(13)==[[14,1],[14,0]] and only.call(15).back()==[-1,0])
+		# A drag is a swipe: the finger moves, nothing is pressed, and it goes on past the edge.
+		for way in [Vector2(-1,0),Vector2(1,0),Vector2(0,-1),Vector2(0,1)]:
+			aim.call(button.TOUCHPAD,Vector2(.5,.5)+way*.4)
+			pc._point(.01)
+			host.inputs.clear()
+			start = Time.get_ticks_msec()
+			pc.press_action(hand,"trigger_click")
+			for i in 9:
+				aim.call(button.TOUCHPAD,Vector2(.5,.5)+way*(.4+.1*i))
+				pc._follow_keys(start+70+i*12)
+			pc.release_action(hand,"trigger_click")
+			var path: Array = only.call(15)
+			assert(only.call(13).is_empty() and path.size() >= 4 and path.back()==[-1,0],"%s: %s" % [way,path])
+			path.pop_back()
+			var gone := Vector2(path.back()[0]-path.front()[0],path.back()[1]-path.front()[1])
+			assert(gone.dot(way) > 300 and absf(gone.cross(way)) < 2,"Starting at the edge, it still goes far enough: %s" % gone)
+			assert(path.all(func(p): return p[0] >= 0 and p[0] <= 1919 and p[1] >= 0 and p[1] <= 1078))
+	pc.ps_player = PC.Player.NONE
+	# The two keys of the stream menu work the same way, for hands too.
+	pc._controls()
+	for key in [[430,15],[431,14]]:
+		host.inputs.clear()
+		pc._activate(key[0])
+		pc.release_action(pc._menu_hand,"trigger_click")
+		assert(only.call(13)==[[key[1],1],[key[1],0]],str(host.inputs))
+	pc._live()
+	if before == null: host.rays.erase(hand)
+	else: host.rays[hand] = before
+	pc._point(.01)
+	host.inputs.clear()
+
+## Rest mode is asked about first, then told along with the stop; the list of consoles follows.
+## A fully pushed left stick presses the chosen key: one click of L3 for each push, others while it is pushed.
+func _check_auto_run(rig, trackers: Array, triggers) -> void:
+	# Each step: the stick, how long it stays so, and when the key [bit] is down in that time.
+	var play := func(key: String, steps: Array) -> Array:
+		triggers.run = key
+		var now := 0
+		var downs := []
+		var down := false
+		for step in steps:
+			trackers[0].set_input("primary",step[0])
+			var end: int = now+step[1]
+			while now < end:
+				triggers.update(rig,rig,5,now,0)
+				if down != (triggers._last_buttons != 0):
+					down = not down
+					downs.append([now,triggers._last_buttons])
+				now += 10
+		trackers[0].set_input("primary",Vector2.ZERO)
+		triggers.reset(rig,5)
+		triggers.update(rig,rig,5,now,0)
+		return downs
+	var full := Vector2(0,1)
+	var still := Vector2.ZERO
+	assert(play.call("off",[[full,1000]])==[])
+	assert(play.call("stick",[[still,100],[full,1000],[Vector2(.5,.75),500],[still,100],[full,500]])==[[350,1024],[470,0],[1950,1024],[2070,0]],"One click for each push")
+	assert(play.call("stick",[[full,200],[still,500]])==[],"A flick does not run")
+	assert(play.call("stick",[[Vector2(0,.8),1000]])==[],"Walking does not run")
+	assert(play.call("circle",[[full,1000],[still,300]])==[[250,2],[1000,0]])
+	assert(play.call("circle",[[full,300],[still,900]])==[[250,2],[850,0]],"Never so short that it is a dodge")
+	assert(play.call("shoulder",[[full,1000],[still,300]])==[[250,256],[1000,0]])
+	triggers.pc = true
+	assert(play.call("stick",[[full,500]])==[[250,0x40],[370,0]] and play.call("circle",[[full,900]])[0]==[250,0x2000])
+	triggers.pc = false
+	triggers.run = "off"
+
+func _check_rest_mode(host, pc) -> void:
+	pc.active = true
+	pc.ps5 = true
+	pc.epoch = host.epoch
+	pc._controls()
+	var tile: Array = pc._buttons.filter(func(b): return b.target==pc.REST_BUTTON)
+	assert(tile.size()==1 and tile[0].enabled)
+	pc._activate(pc.REST_BUTTON)
+	assert(pc.state=="quit_stream" and [1,71].all(func(t): return pc._buttons.any(func(b): return b.target==t and b.enabled)))
+	pc._activate(1)
+	assert(pc.state=="controls","Cancel goes back to the stream")
+	host.command = ""
+	pc._activate(67)
+	assert(host.command=="stop" and not host.args.get("rest",false),"Disconnect leaves the console on")
+	pc._closing = ""
+	pc._controls()
+	pc._activate(pc.REST_BUTTON)
+	pc._activate(71)
+	assert(host.command=="stop" and host.args=={"rest":true} and pc._closing=="rest" and pc.state=="checking")
+	host.data = {"epoch":host.epoch,"state":"idle"}
+	pc._poll(90)
+	assert(host.command=="ps5_scan" and pc._closing.is_empty())
 
 func _check_map_labels(pc, expected: int) -> void:
 	# The words lie on top of the drawing, so every language must fit between its lines.
@@ -1424,6 +1629,27 @@ func _check_ps5_window(host,pc,view) -> void:
 	host.inputs.clear()
 	pc._activate(439)
 	assert(pc.state=="controls" and pc.ps_vr_remote,"VR game input must be explicitly selected")
+	pc._activate(75)
+	assert(pc.find_children("*","Label3D",true,false).any(func(n): return not n.is_queued_for_deletion() and n.text==pc.I18n.t("Auto run")))
+	# Each of its keys is a button that can be pressed: nothing on these pages draws the list of a drop-down.
+	for key in ["stick","circle","shoulder","off","circle"]:
+		var choices: Array = pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")=="run_key")
+		assert(choices.size()==4)
+		var wanted: Array = choices.filter(func(b): return pc.fields.targets[b.target].get("value")==key)
+		assert(wanted.size()==1 and wanted[0].enabled and pc.fields.action(wanted[0].target))
+		assert(pc.ps_triggers.run==key and host.settings.get_value("ps5","run_key")==key)
+	for page in [0,1,2,3,4]:
+		pc.tab = page
+		pc.refresh()
+		assert(not pc.fields.targets.values().any(func(row): return row.kind=="open"),"A drop-down on page %d has nothing to draw its list" % page)
+	pc.tab = 0
+	pc.refresh()
+	pc._setting("run_key","nonsense")
+	assert(pc.ps_triggers.run=="circle" and host.settings.get_value("ps5","run_key")=="circle")
+	pc._setting("run_key","off")
+	for i in pc._buttons.size():
+		for j in i: assert(not pc._buttons[i].rect.grow(-.001).intersects(pc._buttons[j].rect),"Buttons overlap: %d %d" % [pc._buttons[i].target,pc._buttons[j].target])
+	pc._controls()
 	pc._activate(439)
 	# The map of both controllers: opened by itself the first time only, and from its button.
 	pc._activate(pc.KEYS_BUTTON)
@@ -1502,6 +1728,10 @@ func _check_ps5_window(host,pc,view) -> void:
 		assert(button.visible and button._buttons.map(func(b): return b.target) == [button.MENU,button.LEFT,button.UP,button.DOWN,button.RIGHT,button.CREATE,button.TOUCHPAD,button.PS,button.OPTIONS])
 		var places: Array = button._buttons.map(func(b): return b.node.position.x)
 		assert(places.slice(1,5).all(func(x): return x < 0) and places.slice(5).all(func(x): return x > 0),"D-pad left of the menu key, the other four right of it")
+		var across: Array = button._buttons.duplicate()
+		across.sort_custom(func(a,b): return a.rect.position.x < b.rect.position.x)
+		for i in across.size()-1: assert(not across[i].rect.grow(-.001).intersects(across[i+1].rect),"The wide touchpad leaves its neighbours room")
+		_check_held_keys(host,pc,button,hand)
 		# Below the picture but on no key, where the ray of a hand held low lies: that is no pointing. It would
 		# keep the trigger from the game and the motion sensors still.
 		host.aim_local(view,view.position_at(Vector2(.97,1.04)),hand)
@@ -1520,7 +1750,11 @@ func _check_ps5_window(host,pc,view) -> void:
 				host.inputs.clear()
 				pc.press_action(hand,"trigger_click")
 				pc.release_action(hand,"trigger_click")
-				assert(pc.state=="live" and host.inputs==[[host.epoch,13,key[1],0]],"One key, and nothing else for the console")
+				var sent := [[host.epoch,13,key[1],1],[host.epoch,13,key[1],0]]
+				if key[0] == button.TOUCHPAD:
+					sent.push_front([host.epoch,15,960,539])
+					sent.append([host.epoch,15,-1,0])
+				assert(pc.state=="live" and host.inputs==sent,"One key, and nothing else for the console: %s" % [host.inputs])
 			# A shot that is already under way is not a key press.
 			host.inputs.clear()
 			triggers.last.fill(200)
@@ -1539,7 +1773,7 @@ func _check_ps5_window(host,pc,view) -> void:
 			host.inputs.clear()
 			pc.press_action(hand,"trigger_click")
 			pc.release_action(hand,"trigger_click")
-			assert(host.inputs==[[host.epoch,13,key[1],0]])
+			assert(host.inputs.filter(func(e): return e[1]==13)==[[host.epoch,13,key[1],1],[host.epoch,13,key[1],0]])
 		pc.ps_player = PC.Player.NONE
 		host.rays[hand] = [Vector3.ZERO,button.global_position.normalized()]
 		pc._point(.01)

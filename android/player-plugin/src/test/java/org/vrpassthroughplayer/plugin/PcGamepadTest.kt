@@ -8,7 +8,9 @@ import org.junit.Test
 class PcGamepadTest {
     private val frames = mutableListOf<List<Int>>()
     private var fail = -1
-    private val pad = PcGamepad { op, buttons, lt, rt, x, y, rx, ry ->
+    private val shakes = mutableListOf<List<Int>>()
+    private var motors: PadMotors? = null
+    private val pad = PcGamepad({ motors }) { op, buttons, lt, rt, x, y, rx, ry ->
         frames.add(listOf(op,buttons,lt,rt,x,y,rx,ry))
         if (connecting) PcGamepad.NOT_YET else if (op == fail) -1 else 0
     }
@@ -139,5 +141,75 @@ class PcGamepadTest {
         assertEquals(listOf(1,2,0),frames.map { it.first() })
         assertEquals(PcGamepad.LOCAL,pad.poll(10))
         assertFalse(pad.key(11,KeyEvent.KEYCODE_BUTTON_B,true,11))
+    }
+
+    private fun plugMotors() {
+        motors = object : PadMotors {
+            override val count = 2
+            override fun run(heavy: Int, light: Int, ms: Long) { shakes.add(listOf(heavy,light,ms.toInt())) }
+            override fun stop() { shakes.add(emptyList()) }
+        }
+    }
+
+    @Test fun theGamesVibrationGoesToTheLentGamepad() {
+        plugMotors()
+        assertFalse("Nobody to shake yet",pad.shake(0xff00,0))
+        pad.device(11,true)
+        assertFalse(pad.shake(0xff00,0))
+        pad.request(true)
+        assertEquals(PcGamepad.REMOTE,pad.poll(0))
+        assertEquals("The computer learns that it can vibrate",1,frames.single()[1])
+        assertEquals(2,pad.motorCount())
+        assertTrue(pad.shake(0,10))
+        assertTrue(shakes.isEmpty())
+        pad.shake(0xff40,20)
+        pad.shake(0xff40,70)
+        assertEquals(listOf(listOf(255,64,500)),shakes)
+        // Bit 16 marks a wave for each grip; the strengths are in the same places.
+        pad.shake(0x1ff40,120)
+        assertEquals(1,shakes.size)
+        pad.shake(0xff40,370)
+        assertEquals("Goes on without a gap",2,shakes.size)
+        pad.shake(0x0040,420)
+        assertEquals(listOf(0,64,500),shakes.last())
+        pad.shake(0,470)
+        pad.shake(0,520)
+        assertEquals(listOf(emptyList<Int>()),shakes.drop(3))
+    }
+
+    @Test fun aGamepadGivenBackOrLostStopsShaking() {
+        plugMotors()
+        attach()
+        pad.shake(0x8080,0)
+        pad.request(false)
+        assertEquals(emptyList<Int>(),shakes.last())
+        assertEquals(-1,pad.motorCount())
+        assertFalse(pad.shake(0x8080,50))
+        pad.request(true)
+        pad.poll(60)
+        pad.shake(0x8080,70)
+        assertEquals(listOf(128,128,500),shakes.last())
+        pad.device(11,false)
+        assertEquals(emptyList<Int>(),shakes.last())
+        assertFalse(pad.shake(0x8080,90))
+    }
+
+    @Test fun aGamepadWithoutMotorsStillPlays() {
+        attach()
+        assertEquals(0,frames.single()[1])
+        assertEquals(0,pad.motorCount())
+        assertTrue("The VR controllers lie aside, they stay still",pad.shake(0xffff,0))
+    }
+
+    @Test fun oneMotorWithoutStrengthsIsPulsed() {
+        assertEquals(1,PadMotors.together(0,1))
+        assertEquals(255,PadMotors.together(255,255))
+        assertEquals(204,PadMotors.together(255,0))
+        assertArrayEquals(longArrayOf(0,500),PadMotors.pulses(255,500))
+        val half = PadMotors.pulses(128,500)
+        assertEquals(50,half.size)
+        assertEquals(listOf(0L,10L,10L,10L),half.take(4))
+        assertEquals(1L,PadMotors.pulses(3,500)[1])
+        for (strength in 1..255) assertTrue(PadMotors.pulses(strength,500).sum() in 480..500)
     }
 }

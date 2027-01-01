@@ -42,7 +42,7 @@ internal data class WindowSubtitle(val id: Int, val title: String, val language:
 internal object WindowSubtitles {
     val PICTURES = setOf("hdmv_pgs_subtitle", "dvd_subtitle")
     private val texts = setOf("subrip", "ass", "ssa", "webvtt", "mov_text", "text", "sami", "microdvd", "subviewer", "ttml")
-    private val extensions = listOf("srt", "ass", "ssa", "vtt", "smi", "sami", "sub")
+    private val extensions = listOf("srt", "ass", "ssa", "vtt", "smi", "sami", "sub", "ttml", "sbv")
     private val simplified = setOf("chs", "hans", "sc", "cn", "sg", "zh-hans", "zh-cn", "zh-sg", "简体", "简中", "简体中文", "simplified chinese", "chinese (simplified)", "simplified")
     private val traditional = setOf("cht", "hant", "tc", "tw", "hk", "mo", "zh-hant", "zh-tw", "zh-hk", "zh-mo", "繁体", "繁體", "繁中", "繁體中文", "繁体中文", "traditional chinese", "chinese (traditional)", "traditional")
     private val tags = mapOf("zh" to "zh", "chi" to "zh", "zho" to "zh", "chinese" to "zh", "中文" to "zh", "en" to "en", "eng" to "en", "english" to "en",
@@ -128,9 +128,9 @@ internal object WindowSubtitles {
 
 /** The subtitle files of one video, as UTF-8 for mpv. */
 internal class WindowSubtitleFiles(private val context: Context, private val video: File?, private val carried: WindowSubtitleChoice?,
-                                   private val beside: () -> List<SidecarSubtitles.Track> = { video?.let(SidecarSubtitles::forLocal).orEmpty() }, private val used: (String) -> Unit = {}) {
+                                   private val beside: () -> List<SidecarSubtitles.Track> = { video?.let { film -> SidecarSubtitles.forLocal(film).ifEmpty { SidecarSubtitles.localPictures(film) } }.orEmpty() }, private val used: (String) -> Unit = {}) {
     class Added(val location: String, val title: String)
-    private val texts = SubtitleTextSources(SubtitleCharsetDetector::detect).apply { useDescriptors { NativeSubtitleFile.open(context.cacheDir, it) } }
+    private val texts = SubtitleTextSources(SubtitleCharsetDetector::detect).apply { useDescriptors { NativeSubtitleFile.open(context.cacheDir, it) }; usePictures(NativeSubtitleFile.pictures(context.cacheDir)) }
     private val known = HashMap<String, String>() // location -> source
     val sources: Map<String, String> get() = synchronized(known) { HashMap(known) }
 
@@ -143,7 +143,10 @@ internal class WindowSubtitleFiles(private val context: Context, private val vid
         return found.mapNotNull { (name, track) ->
             if (name in sources.values) return@mapNotNull null
             runCatching {
-                var ready = texts.prepare(track)
+                var ready = texts.prepare(track) { extension ->
+                    val path = track.location.takeIf { "://" !in it }?.substringBeforeLast('.') ?: return@prepare null
+                    listOf(extension, extension.uppercase()).map { File("$path.$it") }.firstOrNull { it.isFile && it.canRead() }?.let { SidecarSubtitles.Track(it.path, it.name) }
+                }
                 if (name == source && encoding != "auto") runCatching { texts.recode(ready.location, encoding) }.getOrNull()?.let {
                     texts.release(ready.location)
                     ready = it

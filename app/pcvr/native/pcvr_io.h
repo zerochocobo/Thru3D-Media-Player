@@ -52,7 +52,7 @@ public:
     godot::Dictionary folder_dates(godot::String path);
     godot::Dictionary folder_plan(godot::String path,godot::String expected,godot::String bin);
     godot::String delete_folder(godot::String path,godot::String expected,godot::String plan);
-    godot::Array bitmap_file(godot::String path);
+    godot::Array bitmap_file(godot::String path,int stream);
     godot::PackedByteArray style_bitmap(godot::PackedByteArray packed,int bytes,int color,int opacity);
     godot::Dictionary decode_photo(godot::PackedByteArray bytes);
     godot::Dictionary speaker(double requested_percent);

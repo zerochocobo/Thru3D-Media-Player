@@ -62,13 +62,18 @@ func play(uri: String) -> void:
 	while (beside.call().is_empty() or player.subtitles.requested_track<=0) and Time.get_ticks_msec()<due: await process_frame
 	var titles: Array = beside.call().map(func(t): return t.title)
 	var film := uri.get_file().uri_decode().get_basename()
-	check(titles==([film+".zh.srt",film+".fr.ass"] if uri.begins_with("cloud://") else ["zh · SRT"] if uri.begins_with("dlna://") else ["Chinese","English"]),"Subtitles beside the film "+str(titles))
+	check(titles==([film+".zh.srt",film+".fr.ass"] if uri.begins_with("cloud://") else ["zh · SRT"] if uri.begins_with("dlna://") else ["Chinese","English"] if net._saved[uri.get_slice("/",2)].provider=="fnos" else ["Chinese","English","Sample.chi.sup"]),"Subtitles beside the film "+str(titles))
 	check(player.subtitles.requested_track>0 and player._captions.loaded(player.subtitles.requested_track),"The first one is on")
-	if titles.size()==2:
+	if titles.size()>=2:
 		var second: int = beside.call()[1].id
 		check(player.set_subtitle_track(second),"Another one can be chosen")
 		while not player._captions.loaded(second) and Time.get_ticks_msec()<due and (uri.begins_with("medialib://")): await process_frame
 		check(not uri.begins_with("medialib://") or player.subtitles.requested_track==second and player._captions.loaded(second),"The other one is on")
+	if titles.size()==3:
+		var drawn: int = beside.call()[2].id
+		check(not player._captions.loaded(drawn) and player.set_subtitle_track(drawn),"Pictures are fetched once they are wanted")
+		while not player._captions.loaded(drawn) and Time.get_ticks_msec()<due+6000: await process_frame
+		check(player.subtitles.requested_track==drawn and player._captions.bitmap(drawn,2000,0xffffff,100).get("width")==64,"The server's SUP is on "+str(player.subtitle_file_error))
 	if uri.begins_with("cloud://"):
 		# The second time the remembered sound file takes over while these are being read.
 		due = Time.get_ticks_msec()+12000
@@ -82,6 +87,22 @@ func play(uri: String) -> void:
 	check(not player.control.in_flight and absf(player._desktop_texture.get_meta("pcvr_pts_ms",-1) - 4300) < 150,"Seek range PTS")
 	player.close_video()
 	await process_frame
+
+## A film of a drive with nothing but an IDX and its SUB, two languages in them.
+func drawn(uri: String) -> void:
+	check(player.open_library(uri,"reel.mp4",{},true),"Open the film with pictures")
+	var beside := func() -> Array: return player._captions.tracks.filter(func(t): return t.get("external",false))
+	var on := func() -> bool: return player.subtitles.requested_track>0 and player._captions.loaded(player.subtitles.requested_track)
+	var due := Time.get_ticks_msec()+15000
+	while not (beside.call().size()==2 and on.call()) and Time.get_ticks_msec()<due: await process_frame
+	check(beside.call().map(func(t): return t.get("language"))==["en","zh"] and on.call(),"Its languages are listed and one is on "+str(beside.call()))
+	if beside.call().size()==2:
+		for row in beside.call():
+			if row.id!=player.subtitles.requested_track: check(player.set_subtitle_track(row.id),"The other language")
+			while not player._captions.loaded(row.id) and Time.get_ticks_msec()<due: await process_frame
+			check(player.subtitles.requested_track==row.id and [2000,6000].map(func(ms): return not player._captions.bitmap(row.id,ms,0xffffff,100).is_empty())==[row.language=="en",row.language=="zh"],"Pictures of "+row.language)
+	check(not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("user://picture-subtitles")),"No copy is left")
+	player.close_video()
 
 ## The sound file a server keeps beside the film takes the place of the film's own.
 func sound() -> void:
@@ -447,6 +468,7 @@ func run() -> void:
 			var uri: String = folder.entries[0].uri
 			check(uri.ends_with("clip%20%2B%20%2520.mp4"),"WebDAV name encoding")
 			await play(uri)
+			await drawn("cloud://"+cloud+"/pictures/reel.mp4")
 			var odd: Array = folder.entries.filter(func(row): return row.title=='Who? "Me": 1*2.strm')
 			check(odd.size()==1 and player.open_library(odd[0].uri,odd[0].title,{},true),"A name Windows would not allow")
 			var opened := Time.get_ticks_msec()+8000

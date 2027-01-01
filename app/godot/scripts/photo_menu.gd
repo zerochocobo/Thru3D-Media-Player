@@ -136,6 +136,9 @@ const PHOTO_WRAP_CANCEL := 986127
 const PHOTO_WRAP_DONE := 986128
 const PHOTO_WRAP_HEIGHT := 986129
 const PHOTO_WRAP_WIDTH := 986130
+const PHOTO_WRAP_SCROLL := 986131
+const PHOTO_WRAP_PAGED := 986132
+const STRIP_MOVES := [[PHOTO_WRAP_SCROLL, "Continuous", "The stick scrolls without stopping"], [PHOTO_WRAP_PAGED, "Page by page", "The stick moves on by one page, a long one screen by screen"]]
 const NOT_IN_WRAP := "Not available in this layout. Switch to Single image or Magazine / Comics."
 var _wrap_open := false
 const PHOTO_WALL_ROWS := 490
@@ -554,7 +557,7 @@ func _wrapping() -> bool: return not str(_state.get("wrap", {}).get("kind", ""))
 ## What a redraw depends on.
 static func _wrap_shape(state: Dictionary) -> Array:
 	var wrap: Dictionary = state.get("wrap", {})
-	return [wrap.get("kind", ""), roundi(float(wrap.get("span", 0))), wrap.get("fit", ""), wrap.get("long", false)]
+	return [wrap.get("kind", ""), roundi(float(wrap.get("span", 0))), wrap.get("fit", ""), wrap.get("long", false), wrap.get("paged", false)]
 
 func _wrap_presets() -> Array: return Photo.Wrap.PRESETS[int(_state.get("layout", 5))]
 func _at_preset(degrees: float) -> bool: return absf(float(_state.wrap.get("span", 0)) - degrees) < 0.5
@@ -567,7 +570,12 @@ func _draw_wrap_choices() -> void:
 		_button(PHOTO_WRAP_PRESET + index, "%d°" % presets[index], Vector2(-0.4375 + index * 0.185, 0.46), Vector2(0.17, 0.13))
 		if _at_preset(presets[index]): _buttons.back().base_color = SELECTED
 	_button(PHOTO_WRAP_ADJUST, I18n.t("Adjust layout"), Vector2(0.3875, 0.46), Vector2(0.275, 0.13), true, "adjust")
-	if not ring: return
+	if not ring:
+		for index in 2:
+			_button(STRIP_MOVES[index][0], I18n.t(STRIP_MOVES[index][1]), Vector2((index - 0.5) * 0.29, 0.605), Vector2(0.275, 0.13), true, ["comic_strip", "magazine"][index])
+			_tips[STRIP_MOVES[index][0]] = I18n.t(STRIP_MOVES[index][2])
+			if bool(index) == bool(_state.wrap.get("paged", false)): _check_choice()
+		return
 	for direction in 2:
 		_button(PHOTO_MAGAZINE_ORDER + direction, I18n.t("Left to right" if direction == 0 else "Right to left"), Vector2((direction - 0.5) * 0.29, 0.605), Vector2(0.275, 0.13), true, "magazine")
 		if bool(direction) == bool(_state.get("magazine_rtl", false)): _check_choice()
@@ -594,13 +602,17 @@ func _draw_wrap_page() -> void:
 		rows = [[func(y: float) -> void: _photo_choices("Coverage", presets, 0.33, y), 2],
 			[func(y: float) -> void: _photo_choices("Fit", [[PHOTO_WRAP_HEIGHT, "Height", "Pages are equally high", _state.wrap.fit == "height"],
 				[PHOTO_WRAP_WIDTH, "Width", "Pages are equally wide", _state.wrap.fit == "width"]], 0.27, y), 2]]
-	else: rows = [[func(y: float) -> void: _photo_choices("Coverage", presets, 0.60, y), 1]]
+	else:
+		var moves := STRIP_MOVES.map(func(one: Array) -> Array: return one + [(one[0] == PHOTO_WRAP_PAGED) == bool(_state.wrap.get("paged", false))])
+		rows = [[func(y: float) -> void: _photo_choices("Coverage", presets, 0.33, y), 2],
+			[func(y: float) -> void: _photo_choices("Movement", moves, 0.33, y), 2]]
 	var sizes: Vector2 = Photo.Wrap.SIZES[int(_state.layout)]; var far: Vector2 = Photo.Wrap.DISTANCES[int(_state.layout)]
 	var most := 350.0 if ring else 90.0
 	var sliders := [["wrap_before", "Left edge" if ring else "Upper edge", Vector3(5, most, 1)], ["wrap_after", "Right edge" if ring else "Lower edge", Vector3(5, most, 1)],
 		["wrap_turn", "Rotation" if ring else "Tilt", Vector3(-180, 180, 1) if ring else Vector3(-60, 60, 1)],
 		["wrap_size", "Page size" if ring else "Strip width", Vector3(sizes.x, sizes.y, 1)], ["wrap_distance", "Distance", Vector3(far.x, far.y, 0.1)]]
 	if ring: sliders.append(["wrap_gap", "Page gap", Vector3(Photo.Wrap.GAPS.x, Photo.Wrap.GAPS.y, 0.002)])
+	elif not _state.wrap.get("paged", false): sliders.append(["wrap_speed", "Stick scroll speed", Vector3(Photo.Wrap.SPEEDS.x, Photo.Wrap.SPEEDS.y, 0.1)])
 	for index in sliders.size():
 		var slider: Array = sliders[index]
 		rows.append([func(y: float) -> void: _adjustment_row(450 + index, slider[0], slider[1], slider[2], y), 1])
@@ -633,6 +645,8 @@ func _activate_wrap(target: int) -> bool:
 		_magazine_order_open = false; _wall_rows_open = false
 		if int(_state.get("layout", 0)) != layout: action_requested.emit("photo_layout_%d" % layout)
 		_wrap_open = true; refresh(); return true
+	if target in [PHOTO_WRAP_SCROLL, PHOTO_WRAP_PAGED]:
+		action_requested.emit("comic_wrap_scroll" if target == PHOTO_WRAP_SCROLL else "comic_wrap_paged"); refresh(); return true
 	if _adjustment != "comic_wrap": return false
 	_finish_adjustment()
 	match target:
@@ -663,7 +677,7 @@ func _adjustment_row(target: int, key: String, title: String, span: Vector3, y: 
 func _adjustment_default(key: String) -> Variant:
 	if _adjustment == "comic_wrap":
 		var usual: Dictionary = Photo.Wrap.DEFAULTS[int(_state.get("layout", 5))]
-		return {"wrap_before": -usual.from, "wrap_after": usual.to, "wrap_turn": 0.0, "wrap_size": usual.size, "wrap_distance": usual.distance, "wrap_gap": usual.gap}.get(key)
+		return {"wrap_before": -usual.from, "wrap_after": usual.to, "wrap_turn": 0.0, "wrap_size": usual.size, "wrap_distance": usual.distance, "wrap_gap": usual.gap, "wrap_speed": 1.0}.get(key)
 	if _adjustment != "photo_view": return super._adjustment_default(key)
 	if key == "gallery_distance": return Photo.Gallery.DEFAULT_DISTANCES[clampi(int(_state.get("layout", 0)), 0, 6)]
 	return {"screen_distance": Photo.DEFAULT_DISTANCE, "screen_scale": 1.0,
@@ -796,7 +810,7 @@ func _refresh_adjustments() -> void:
 		var fraction := clampf((value - row.span.x) / (row.span.y - row.span.x), 0.0, 1.0)
 		if row.key in ["screen_distance", "screen_scale"]: fraction = ScreenPresets.slider_fraction(value, row.span)
 		row.label.text = "%.1f m" % value if row.key in ["screen_distance", "gallery_distance"] else ("%d%%" % roundi(value * 100) if row.key in ["screen_scale", "gallery_scale", "edge_feather_strength"] else "%.1f×" % value)
-		if not wrap.is_empty(): row.label.text = "%.1f m" % value if wrap == "distance" else "%.1f%%" % (value * 100) if wrap == "gap" else "%d°" % roundi(value)
+		if not wrap.is_empty(): row.label.text = "%.1f m" % value if wrap == "distance" else "%.1f%%" % (value * 100) if wrap == "gap" else "%.1f×" % value if wrap == "speed" else "%d°" % roundi(value)
 		row.fill.visible = fraction > 0
 		row.fill.mesh.size.x = maxf(0.001, fraction * float(row.width))
 		row.fill.position.x = float(row.left) + fraction * float(row.width) * 0.5

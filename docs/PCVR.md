@@ -57,3 +57,5 @@ Windows shares the surround filters and scene settings with standalone headsets.
 P512, P640 and P768 use square inputs of 512, 640 and 768 pixels respectively. Supply the weights separately. See `tools/pcvr/inference.py` for file names and checksums.
 
 New screenshots, recordings and loop clips go to `user_data/Captures`. Existing files stay where they are. Mounted drives such as CloudDrive2 support previews and full-length transcription and translation. Saving subtitles alongside a video creates a new file and never overwrites an existing one.
+
+Saved A–B clips start at point A. Clips from stereo or 180°/360° videos include format metadata so other players can recognize the layout.

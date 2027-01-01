@@ -40,8 +40,25 @@ def vobsub(root):
         index.write(f"id: en, index: 0\ntimestamp: 00:00:01:000, filepos: {packets[0]:09x}\n")
 
 
+def two_languages(root):
+    """synthetic-two.idx: the rectangle in English from 1s, and again in Chinese, as a stream of its own, from 3s."""
+    sub, index = (root / ("synthetic-vob" + kind) for kind in (".sub", ".idx"))
+    data, text = sub.read_bytes(), index.read_text("ascii")
+    at = int(text.split("filepos: ")[1], 16)
+    pack = bytearray(data[at:at+2048])
+    packet = pack.index(b"\0\0\x01\xbd")
+    number = packet + 9 + pack[packet+8]
+    if pack[number] != 0x20:
+        raise ValueError("Expected the first subtitle stream")
+    pack[number] = 0x21
+    (root / "synthetic-two.sub").write_bytes(data + pack)
+    (root / "synthetic-two.idx").write_text(text + f"id: zh, index: 1\ntimestamp: 00:00:03:000, filepos: {len(data):09x}\n"
+        "id: de, index: 2\n", "ascii")
+
+
 def audit_samples(root):
     vobsub(root)
+    two_languages(root)
     def make(source, *args):
         subprocess.run(["ffmpeg","-nostdin","-n","-loglevel","error","-f","lavfi","-i",source,*args],
                        cwd=root, check=True, timeout=120)

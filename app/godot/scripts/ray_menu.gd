@@ -134,6 +134,11 @@ static func ui_bold_font() -> Font:
 		_bold_font = _make_font(700)
 	return _bold_font
 
+## Text seen in the eye buffer needs its smaller copies, or it shimmers as the head moves. On layers
+## of their own (MenuComposition) menus are drawn head-on and stay still, and the copies only soften
+## them: on a low-end headset small text kept 74% of its edge contrast, 88% without.
+static var text_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
 static func set_label_size(label: Label3D, logical_size: int) -> void:
 	label.font_size = logical_size * TEXT_RASTER_SCALE
 	label.pixel_size = TEXT_PIXEL_SIZE
@@ -1559,7 +1564,7 @@ func _label(text: String, location: Vector3, size: int, parent: Node = self) -> 
 	label.font = ui_font()
 	label.language = I18n.language
 	set_label_size(label, size)
-	label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	label.texture_filter = text_filter
 	label.position = location
 	label.no_depth_test = false
 	label.render_priority = 12

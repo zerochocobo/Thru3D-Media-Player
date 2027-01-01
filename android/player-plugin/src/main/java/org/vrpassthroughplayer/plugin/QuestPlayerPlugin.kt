@@ -498,7 +498,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun mpv_danmaku_segment(id: Int, segment: Int): String = mpv.danmakuSegment(id, segment)
     private val mpv: MpvVideoBridge = MpvVideoBridge({ activity?.applicationContext }, {
         check(controlledRenderTasks.offer(it)) { "Player render task capacity exhausted" }
-    }, { name, id, json -> if (!closed.get()) emitSignal(name, id, json) }, sources::playable, sources::sidecarAudio,
+    }, { name, id, json -> if (!closed.get()) emitSignal(name, id, json) }, sources::filmSource, sources::sidecarAudio,
         sources::releaseMediaStream, sources::sidecarSubtitles, sources::streamProgress, sources::streamFailure,
         sources::subtitleFiles, sources::openSubtitleFile, sources::subtitleIdentity, sources::enableInterleaveCache,
         sources::finishIsoPreflight, sources::voiceReference, sources::openSubtitleUri, sources::playbackView, sources::prepareListening, sources::retainListeningAudio, sources::listeningInput,
@@ -1176,6 +1176,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun media_file_rename(json: String): Int = if (closed.get()) -1 else sources.renameFile(json, false)
     @UsedByGodot fun media_file_delete_prepare(json: String): Int = if (closed.get()) -1 else sources.deleteFile(json, prepare = true)
     @UsedByGodot fun media_file_delete_status(json: String): Int = if (closed.get()) -1 else sources.deleteFile(json, true)
+    /** Which of several files of one name the viewer chose: their addresses are the same. Called before the film is opened. */
+    @UsedByGodot fun media_cloud_choose(uri: String, objectId: String) { if (!closed.get()) CloudLibrary.choose(uri, objectId) }
     @UsedByGodot fun media_cloud_cancel(id: Int) { if (!closed.get()) sources.cloudCancel(id) }
     @UsedByGodot fun account_open(kind: String, provider: String, id: String, json: String): Int = if (closed.get()) -1 else accounts.open(kind, provider, id, json)
     @UsedByGodot fun account_list(kind: String): String = if (closed.get()) "null" else accounts.accounts(kind)
@@ -1260,11 +1262,6 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun set_depth_model(own: Boolean) {
         if (DepthNative.own != own) android.util.Log.i("QuestDepth", "video depth model ${if (own) "thru3d" else "zipdepth"}")
         DepthNative.own = own
-    }
-    /** Test builds: the new way of holding depth maps from frame to frame, or the released one (depth_steady.gd). */
-    @UsedByGodot fun set_depth_steady(grow: Boolean) {
-        if (DepthNative.grow != grow) android.util.Log.i("QuestDepth", "video depth steadying ${if (grow) "new" else "old"}")
-        DepthNative.grow = grow
     }
     /** Where the matting model of AI portrait passthrough runs (matte_backend.gd): CPU threads, or the GPU.
      * Video and web sessions started afterwards use it; a running one keeps its own. */

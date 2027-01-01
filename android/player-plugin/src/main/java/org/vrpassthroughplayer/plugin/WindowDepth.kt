@@ -234,6 +234,7 @@ internal class WindowDepth(private val context: Context, private val output: Sur
         if (closed) return false
         val id = pair.getLong("frame_id")
         val frame = Frame(id, pair.getLong("token"), left, right, pair.getBoolean("depth_ran"), pair.getJSONObject("depth_kernel").getLong("near_frame_id") == id)
+        if (frame.ran) RenderBridgeNative.prepareNear(renderer, left) // outside the lock the players share
         synchronized(finished) { finished.addLast(frame) }
         return gl.post { waiting--; pump() }
     }

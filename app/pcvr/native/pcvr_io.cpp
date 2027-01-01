@@ -51,7 +51,7 @@ using std::wstring;
 #include "pcvr_identity.h"
 
 void PcvrStorage::_bind_methods() {
-    ClassDB::bind_method(D_METHOD("bitmap_file","path"),&PcvrStorage::bitmap_file);
+    ClassDB::bind_method(D_METHOD("bitmap_file","path","stream"),&PcvrStorage::bitmap_file,DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("style_bitmap","packed","bytes","color","opacity"),&PcvrStorage::style_bitmap);
     ClassDB::bind_method(D_METHOD("browser_pixels","window","child","width","height","epoch"),&PcvrStorage::browser_pixels);
     ClassDB::bind_method(D_METHOD("page_prepare","width","height"),&PcvrStorage::page_prepare);

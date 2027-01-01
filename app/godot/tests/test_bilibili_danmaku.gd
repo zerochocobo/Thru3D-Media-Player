@@ -37,6 +37,72 @@ func _comment(space: Node3D, time: int) -> Dictionary:
 		if int(comment.time) == time: return comment
 	return {}
 
+## The characters of new comments are drawn on a thread first. Then the next frames lay them out.
+func _inked(space: Node3D) -> void:
+	while space.inking(): OS.delay_msec(1)
+
+func _glyph_count(space: Node3D) -> int:
+	var server := TextServerManager.get_primary_interface()
+	var rid: RID = space._glyphs(space._font, "一")[0].font_rid
+	return server.font_get_glyph_list(rid, Vector2i(space.font_size, 0)).size() + server.font_get_glyph_list(rid, Vector2i(space.font_size, space.outline_size)).size()
+
+## A busy film: forty comments stamped with the same second, and more characters than small pages hold.
+func _busy_film(video: Node3D) -> void:
+	var danmaku: Node3D = video.danmaku
+	var space: Node3D = danmaku._space
+	danmaku.close()
+	var items := []
+	for index in range(1200):
+		var text := ""
+		for letter in 8: text += char(0x4E00 + (index * 8 + letter) % 1500)
+		items.append([(index / 40) * 1000, text, 0xffffff])
+	danmaku._use_api({1: items})
+	_check(space.inking() and space.active_count() == 0, "The characters are drawn away from the frame")
+	_inked(space)
+	var server := TextServerManager.get_primary_interface()
+	var rid: RID = space._glyphs(space._font, "一")[0].font_rid
+	for outline in [0, space.outline_size]:
+		var sizes := range(server.font_get_texture_count(rid, Vector2i(space.font_size, outline))).map(func(page):
+			return server.font_get_texture_image(rid, Vector2i(space.font_size, outline), page).get_width())
+		_check(space.PAGE in sizes and sizes.size() < 12, "One large page takes most characters: %s" % [sizes])
+	var glyphs := _glyph_count(space)
+	danmaku._clock = 5000.0
+	danmaku._restart_feed()
+	_check(space.prepare(video, null, true), "The busy film has lanes")
+	for frame in 200: danmaku._feed()
+	_check(_glyph_count(space) == glyphs, "Comments draw no character in the frame: %d, then %d" % [glyphs, _glyph_count(space)])
+	# One more second comes into reach. Its forty comments take several frames.
+	var before: int = danmaku._feed_index
+	danmaku._clock += 1000.0
+	var frames := 0
+	var longest := 0
+	while danmaku._feed_index < before + 40 and frames < 60:
+		var start := Time.get_ticks_usec()
+		danmaku._feed()
+		longest = maxi(longest, Time.get_ticks_usec() - start)
+		frames += 1
+	print("Danmaku burst of 40: %d frames, longest %.1f ms" % [frames, longest / 1000.0])
+	_check(danmaku._feed_index >= before + 40 and frames < 60, "The burst is through within a second: %d frames" % frames)
+	# All comments share a few draws, and the room of those that have gone is used again.
+	var letters: Node3D = space._letters
+	var sheets: Array = letters._pages.values().reduce(func(all: Array, some: Array) -> Array: return all + some, [])
+	var used := func() -> int: return sheets.reduce(func(sum: int, sheet: RefCounted) -> int: return sum + sheet.used - sheet.spare.size(), 0)
+	_check(space.active_count() > 60 and letters.get_child_count() == sheets.size() and sheets.size() < 12,
+		"%d comments take %d draws" % [space.active_count(), sheets.size()])
+	_check(used.call() == space._comments.size() * 8 * 2, "Each character is drawn once with its outline: %d" % used.call())
+	for frame in 20: space.advance(danmaku._clock + 60000.0)
+	_check(space.active_count() == 0 and used.call() == 0 and letters._free.size() == letters.COMMENTS, "Comments that have gone leave nothing behind: %d, %d" % [space.active_count(), used.call()])
+	space.clear()
+	_check(space.feed([60000, "一二三", 0xffffff], 60000) and used.call() == 6, "A cleared view starts over: %d" % used.call())
+	for frame in 3: space.advance(60000.0)
+	_check(letters._image.get_pixel(space._comments[0].id, 0).a > 0.0, "A shown comment has a size in the table")
+	# Leaving the film while characters are being drawn neither waits nor draws on.
+	danmaku._use_api({1: range(3000).map(func(index): return [index, char(0x3400 + index), 0xffffff])})
+	var start := Time.get_ticks_msec()
+	danmaku.close()
+	_check(Time.get_ticks_msec() - start < 100, "Closing waited %d ms" % (Time.get_ticks_msec() - start))
+	_inked(space)
+
 func _ring_positions(video: Node3D, state: ConfigFile) -> void:
 	var danmaku: Node3D = video.danmaku
 	var space: Node3D = danmaku._space
@@ -65,7 +131,7 @@ func _ring_positions(video: Node3D, state: ConfigFile) -> void:
 		var bottom := lanes.filter(func(angle): return angle < lower - 0.04)
 		_check(top.size() + bottom.size() == lanes.size() and top.is_empty() == (placement == "below")
 			and bottom.is_empty() == (placement == "above"), "Only requested bands for %s: %s" % [placement, lanes])
-		_check(space._comments.any(func(c): return c.label.visible), "Paused placement refills from cache: " + placement)
+		_check(space._comments.any(func(c): return c.shown), "Paused placement refills from cache: " + placement)
 		_check(space._comments.all(func(c):
 			return not space._blocked(space.point(c, c.time), space._axis(c, c.time), space._thickness() * c.size)),
 			"Comments clear the picture at their timestamp: " + placement)
@@ -74,11 +140,11 @@ func _ring_positions(video: Node3D, state: ConfigFile) -> void:
 	_check(space.active_count() == count, "Reselecting a side keeps in-flight comments")
 	video.panel.global_position = Vector3(0, 0, -0.03)
 	danmaku.tick(video, 0.0)
-	_check(space._lanes.is_empty() and space._comments.all(func(c): return not c.label.visible),
+	_check(space._lanes.is_empty() and not space.has_visible_comment(),
 		"No opposite-side fallback when the lower edge reaches the floor")
 	video.panel.global_transform = pose
 	for frame in 8: danmaku.tick(video, 0.0)
-	_check(space._lanes[-1] < 0 and space._comments.any(func(c): return c.label.visible),
+	_check(space._lanes[-1] < 0 and space._comments.any(func(c): return c.shown),
 		"Moving the screen back recovers lower comments even on pause")
 	danmaku.setting("danmaku_cover_screen", true, state)
 	danmaku.restore(state)
@@ -115,6 +181,8 @@ func _run() -> void:
 	host.reply = JSON.stringify({"items": items})
 	video.control.observe(10120, 780000)
 	var space: Node3D = danmaku._space
+	danmaku.tick(video, 0.0)
+	_inked(space)
 	for frame in range(8): danmaku.tick(video, 0.0)
 	var red: Dictionary = _comment(space, 10500)
 	_check(not red.is_empty(), "A comment is laid out before its timestamp")
@@ -123,9 +191,10 @@ func _run() -> void:
 		_check(absf(front.x) < 0.01 and front.z < -2.5, "Ring crosses the picture direction at the comment time")
 		_check(space.point(red, 500).z > 2.5 and space.point(red, 20500).z > 2.5, "Ring enters and leaves behind the viewer")
 		_check(space.point(red, 9000).x > 0.4 and space.point(red, 12000).x < -0.4, "Ring moves right to left through the front")
-		var tint: Color = red.label.modulate
+		var tint: Color = red.color
 		_check(tint.r8 == 255 and tint.g8 == 32 and tint.b8 == 64, "Ring uses original source RGB")
-		_check(red.label.font_size * red.label.pixel_size > 0.1, "Text is large enough to read at ring distance")
+		_check(space.font_size * space._pixel > 0.1, "Text is large enough to read at ring distance")
+		_check("page : source_color, filter_linear," in space.Letters.SHADER and space.font_size in space.FONT_SIZES, "Text is drawn from its full raster")
 	# Confirmed positions arrive four times a second. Motion must stay continuous.
 	var steps: Array[float] = []
 	var shown: int = space.active_count()
@@ -141,7 +210,7 @@ func _run() -> void:
 	_check(lowest >= shown, "Sparse position reports never clear the comments")
 	_check(space.active_count() > 30, "Medium density keeps far more than a dozen comments: %d" % space.active_count())
 	var visible := 0
-	for comment: Dictionary in space._comments: visible += int(comment.label.visible)
+	for comment: Dictionary in space._comments: visible += int(comment.shown)
 	_check(visible > 0, "Comments in front of the viewer are visible")
 	var depths: Array = space._comments.map(func(comment: Dictionary) -> float: return comment.depth)
 	_check(depths.max() - depths.min() > 1.2, "Ring comments spread over distinct distances: %s" % str(depths.slice(0, 8)))
@@ -171,7 +240,7 @@ func _run() -> void:
 	video.control.observe(int(danmaku._clock), 780000)
 	danmaku.tick(video, 1.0 / 72.0)
 	danmaku.setting("danmaku_transparency", 40, state)
-	_check(space._comments.all(func(comment: Dictionary) -> bool: return is_equal_approx(comment.label.modulate.a, 0.6) and is_equal_approx(comment.label.outline_modulate.a, 0.6)),
+	_check(space._letters._pages.values().all(func(sheets: Array) -> bool: return sheets.all(func(sheet: RefCounted) -> bool: return is_equal_approx(sheet.material.get_shader_parameter("alpha"), 0.6))),
 		"Transparency fades text and outline of shown comments")
 	danmaku.setting("danmaku_transparency", 0, state)
 	var media_clock: float = danmaku._clock
@@ -189,7 +258,7 @@ func _run() -> void:
 	_check(space.active_count() == 0, "Changing mode lays the comments out again")
 	for frame in range(8): danmaku.tick(video, 0.0)
 	var drop: Dictionary = {} if space._comments.is_empty() else space._comments[0]
-	_check(not drop.is_empty() and "\n" in drop.label.text, "Rain stacks characters vertically")
+	_check(not drop.is_empty() and "\n" in drop.text, "Rain stacks characters vertically")
 	if not drop.is_empty():
 		var middle: Vector3 = space.point(drop, drop.time)
 		var later: Vector3 = space.point(drop, drop.time + 2000)
@@ -250,8 +319,7 @@ func _run() -> void:
 	space.configure(1, 1)
 	_check(space.prepare(video, null, true) and space.feed([10000, "黑色弹幕", 0], 10200), "Rain can show black comments")
 	if space.active_count() > 0:
-		var label: Label3D = space._comments[0].label
-		_check(label.modulate == Color.BLACK and label.outline_modulate == Color.WHITE, "Black fill is preserved with a legible contrasting outline")
+		_check(space._comments[0].color == Color.BLACK and space._comments[0].edge == Color.WHITE, "Black fill is preserved with a legible contrasting outline")
 	video.geometry = Geometry.Geometry.EQUIRECT_360
 	_check(not space.prepare(video, null, false), "360 video protects all directions with cover disabled")
 
@@ -317,6 +385,8 @@ func _run() -> void:
 	menu._activate(Menu.DANMAKU_OPEN)
 	menu._activate(Menu.DANMAKU_TOGGLE)
 	danmaku.tick(video, 0.0)
+	_inked(space)
+	danmaku.tick(video, 0.0)
 	_check(host.calls == [["file", 10, 1], ["file", 10, 2]] and not _comment(space, 362000).is_empty(),
 		"Starting just after an empty segment uses local comments without a CID")
 	video._on_state(10, '{"state":"playing","sidecar_danmaku":true}')
@@ -372,6 +442,7 @@ func _run() -> void:
 	danmaku.api._accept("manual", {"parts":{1:[],2:[[362000,"API",255]]}, "seconds":0})
 	danmaku.tick(video, 0.0)
 	_check(danmaku._segments.get(2, []) == [[362000,"API",255]], "Selected API replaces the local timeline")
+	_busy_film(video)
 	danmaku.close()
 	video.platform = null
 	video.free()

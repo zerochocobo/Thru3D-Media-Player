@@ -13,6 +13,11 @@ extern "C" __attribute__((visibility("default"))) void* thru3d_segmenter_create(
 extern "C" __attribute__((visibility("default"))) void thru3d_segmenter_destroy(void* handle) {
     delete static_cast<Handle*>(handle);
 }
+/** Begins anew; segments are split at [longest] samples. */
+extern "C" __attribute__((visibility("default"))) void thru3d_segmenter_restart(void* handle,int64_t longest) {
+    auto& segmenter=static_cast<Handle*>(handle)->segmenter;
+    segmenter.restart();segmenter.maxSpeech=longest;
+}
 /** Feeds 16 kHz mono samples; emit receives each finished segment (start sample, samples). */
 extern "C" __attribute__((visibility("default"))) int thru3d_segmenter_accept(void* handle,const float* samples,int64_t count,int finish,
         void (*emit)(void* context,int64_t start,const float* samples,int64_t count),void* context) {

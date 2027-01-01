@@ -10,8 +10,8 @@ internal object DepthNative {
     // Loads libquest_rvm on first use of this object.
     val unavailable: String? = RvmNative.unavailable
     /** Compiled-program cache of a GPU video model under [cacheDirectory] (a CPU session compiles nothing). */
-    fun cachePath(assets: AssetManager, cacheDirectory: String?, own: Boolean): String =
-        cachePathAsset(assets, cacheDirectory, VideoDepthProfiles.forBackend(cpu = false, own).asset)
+    fun cachePath(assets: AssetManager, cacheDirectory: String?, profile: VideoDepthProfiles.Profile): String =
+        cachePathAsset(assets, cacheDirectory, profile.asset)
     @JvmStatic private external fun cachePathAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String): String
     /** Builds the session: OpenCL/Vulkan (a cold cache compiles for tens of seconds), or [threads] > 0 CPU threads. */
     @JvmStatic private external fun createAsset(assets: AssetManager, cacheDirectory: String?, modelAsset: String, threads: Int): Long
@@ -24,12 +24,15 @@ internal object DepthNative {
     @JvmStatic external fun describe(handle: Long): String
     /** rgb float32 CHW [0,1] -> near float32 HxW [0,1] (1 = nearest). reset restarts the shot's depth band. */
     @JvmStatic external fun process(handle: Long, rgb: ByteBuffer, near: ByteBuffer, reset: Boolean, frameStep: Int): String
-    /** Pipelined [process], GPU stage: rgb -> raw relative inverse depth (float32 HxW). */
-    @JvmStatic external fun infer(handle: Long, rgb: ByteBuffer, raw: ByteBuffer): String
+    /** Pipelined [process], GPU stage, in source order: rgb -> raw relative inverse depth (float32 HxW). A model with a memory
+     * forgets at a [reset] and where it sees a new scene; the rest is for that and as in [stabilize]. "scene" goes there too. */
+    @JvmStatic external fun infer(handle: Long, rgb: ByteBuffer, raw: ByteBuffer, reset: Boolean, frameStep: Int,
+                                  x: Int, y: Int, width: Int, height: Int): String
     /** Pipelined [process], CPU stage, in source order; may overlap the next [infer] of the same handle.
-     * x/y/width/height: the picture inside a letterboxed input (model pixels); only it sets the near band. */
+     * x/y/width/height: the picture inside a letterboxed input (model pixels); only it sets the near band.
+     * scene: what [infer] said for this frame (-1: the cuts are found here). */
     @JvmStatic external fun stabilize(handle: Long, raw: ByteBuffer, rgb: ByteBuffer, near: ByteBuffer, reset: Boolean, frameStep: Int,
-                                      x: Int, y: Int, width: Int, height: Int): String
+                                      x: Int, y: Int, width: Int, height: Int, scene: Int): String
     /** No temporal history; padding outside the content rectangle never contributes to near depth. */
     @JvmStatic external fun processPhoto(handle: Long, rgb: ByteBuffer, near: ByteBuffer, x: Int, y: Int, width: Int, height: Int): String
     /** Video-model ROI without temporal history; distinct from the still-photo model entry point. */
@@ -69,11 +72,11 @@ internal object DepthNative {
      * loads <external files>/depth-mnn/late_420x238.mnn instead of the packaged model; its size comes from the
      * name. Read once per process; empty = packaged model. */
     val videoModelOverride: String? by lazy {
-        if (!BuildConfig.DEBUG) null else runCatching {
-            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-                .invoke(null, "debug.vrpp.depth.video_model") as String
-        }.getOrNull()?.takeIf { OVERRIDE.matches(it) }
+        debugProperty("debug.vrpp.depth.video_model")?.takeIf { OVERRIDE.matches(it) }
     }
+    private fun debugProperty(name: String): String? = if (!BuildConfig.DEBUG) null else runCatching {
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
+    }.getOrNull()
     fun videoModelFile(context: Context): File? =
         videoModelOverride?.let { File(context.getExternalFilesDir(null), "depth-mnn/$it") }
 
@@ -84,27 +87,39 @@ internal object DepthNative {
     @Volatile var cpu = false
     /** Which video model they use (set_depth_model): the Thru3D one, or ZipDepth when the user chose it. */
     @Volatile var own = true
-    /** How the Thru3D model's maps are held from frame to frame (set_depth_steady, test builds only): false is the way
-     * of every release. Running sessions change with their next frame. */
-    var grow = false
-        @Synchronized set(value) { field = value; if (unavailable == null) growMaps(value) }
-    @JvmStatic private external fun growMaps(enabled: Boolean)
+    /** Thru3D in videos, pages and animated pictures remembers the frames before (user, 2027-01-01: on every headset, on the
+     * GPU and the CPU). Where that graph does not run, every later session takes the one that sees each frame alone, held
+     * from frame to frame as before. */
+    val memory get() = memoryFailure == null && !memoryOff
+    @Volatile private var memoryFailure: String? = null
+    /** Debug A/B, read once per process: adb shell setprop debug.vrpp.depth.memory 0 */
+    private val memoryOff: Boolean by lazy { debugProperty("debug.vrpp.depth.memory") == "0" }
 
     /** The video graph of one session (multiples of 32 with aspect-preserving staging). Taken once per session, which sizes its buffers by it and creates its model
      * from it, so a setting changed meanwhile cannot leave the two apart. */
-    data class VideoModel(val shape: String, val threads: Int, private val asset: String, val own: Boolean) {
+    data class VideoModel(val shape: String, val threads: Int, private val asset: String, val own: Boolean, private val memory: Boolean = false) {
         val width = shape.substringBefore('x').toInt()
         val height = shape.substringAfter('x').toInt()
         /** For logs and reports: which model, its size and where it runs. */
-        val tag get() = (if (own) "thru3d:" else "zipdepth:") + shape + if (threads > 0) "@cpu$threads" else ""
+        val tag get() = (if (memory && memoryFailure == null) "thru3d-memory:" else if (own) "thru3d:" else "zipdepth:") + shape + if (threads > 0) "@cpu$threads" else ""
         /** Blocks: a GPU session with a cold cache compiles for tens of seconds. */
         fun create(context: Context): Long {
             val cache = DepthWarmup.cacheDirectory(context).absolutePath
-            return videoModelFile(context)?.let { createFromFile(it.path, cache, threads) } ?: createAsset(context.assets, cache, asset, threads)
+            videoModelFile(context)?.let { return createFromFile(it.path, cache, threads) }
+            if (!memory) return createAsset(context.assets, cache, asset, threads)
+            if (memoryFailure == null) try {
+                return createAsset(context.assets, cache, asset, threads)
+            } catch (failure: Throwable) {
+                memoryFailure = failure.message ?: failure.javaClass.simpleName
+                android.util.Log.w("QuestDepth", "the depth model with a memory does not run here, going on without: $memoryFailure")
+            }
+            return createAsset(context.assets, cache, VideoDepthProfiles.forBackend(threads > 0, own).asset, threads) // the same sizes
         }
     }
-    fun videoModel(onCpu: Boolean = cpu, ofOwn: Boolean = own): VideoModel {
-        val profile = VideoDepthProfiles.forBackend(onCpu, ofOwn)
-        return VideoModel(videoModelOverride?.let { OVERRIDE.find(it)?.groupValues?.get(1) } ?: profile.shape, profile.threads, profile.asset, ofOwn)
+    /** [video]: frames in order; a graph with a memory is of no use to single pictures. */
+    fun videoModel(onCpu: Boolean = cpu, ofOwn: Boolean = own, video: Boolean = true): VideoModel {
+        val remembers = video && ofOwn && memory
+        val profile = VideoDepthProfiles.forBackend(onCpu, ofOwn, remembers)
+        return VideoModel(videoModelOverride?.let { OVERRIDE.find(it)?.groupValues?.get(1) } ?: profile.shape, profile.threads, profile.asset, ofOwn, remembers)
     }
 }

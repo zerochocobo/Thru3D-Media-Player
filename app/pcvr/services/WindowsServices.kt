@@ -60,7 +60,11 @@ private class Session {
                     SubtitleEncoding.Guess(it, detected.getInt(it).coerceIn(0,100))
                 }.toList()
             }
-            JSONObject().put("text", result.bytes.toString(Charsets.UTF_8)).put("charset", result.charset)
+            val text = result.bytes.toString(Charsets.UTF_8)
+            // TTML and SBV come back as WebVTT, by the headset's own rules.
+            val format = q.optString("format")
+            JSONObject().put("text", if (format.isEmpty()) text else SubtitleConversion.webVtt("file.$format", text.removePrefix("\uFEFF")) ?: text)
+                .put("charset", result.charset)
         }
         "capture" -> WindowsCapture.plan(q)
         "capture_names" -> JSONObject().put("names", CaptureName.examples(q.getString("json")))

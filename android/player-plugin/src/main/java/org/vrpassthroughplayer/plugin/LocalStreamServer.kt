@@ -24,6 +24,8 @@ internal interface StreamSource : Closeable {
     fun retainAudio(spans: List<AudioReadSpan>) {}
     fun readSnapshot(): Map<String,Long> = emptyMap()
     val sharedReadAheadActive: Boolean get() = false
+    /** The player has left and someone else goes on reading here: connections nobody reads from go back to the drive. */
+    fun releaseIdle() {}
     /** An independent source for the same bytes (a playback view outlives its parent), or null. */
     fun fork(): StreamSource? = null
     /** Reopenable byte sources that can carry the read cache and a playback view. */
@@ -69,7 +71,10 @@ internal class LocalStreamServer : Closeable {
     }
     private val diagnostics = ConcurrentHashMap<String, Diagnostics>()
     private val traces = ConcurrentHashMap<String, ProxyRequestTrace>()
+    private val names = ConcurrentHashMap<String, String>()
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
+    /** Addresses of whoever reads along in the background; the other ones are the player's. */
+    private val guests = ConcurrentHashMap.newKeySet<String>()
     private val reverseViews = HashMap<String, String>() // address by the film's token; under this server's lock
     private val pool = Executors.newCachedThreadPool { Thread(it, "QuestStreamServer").apply { isDaemon = true } }
     private val random = SecureRandom()
@@ -98,7 +103,8 @@ internal class LocalStreamServer : Closeable {
             if (name.endsWith(".iso", true)) IsoReadCache(source, isoMemory) { meters[token]?.add(it) }
             else AdaptiveInterleaveSource(source, meters[token])
         } else source
-        return "http://127.0.0.1:${socket.localPort}/$token/${URLEncoder.encode(name, "UTF-8").replace("+", "%20")}"
+        names[token] = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        return "http://127.0.0.1:${socket.localPort}/$token/${names[token]}"
     }
 
     private fun token(url: String) = url.takeIf { it.startsWith("http://127.0.0.1:${socket.localPort}/") }
@@ -252,17 +258,26 @@ internal class LocalStreamServer : Closeable {
     }
     fun isoCacheStats(url: String): Map<String, Long>? = token(url)?.let { (sources[it] as? IsoReadCache)?.stats() }
     /** Retain the same read cache while the foreground player changes files. */
-    @Synchronized fun retain(url: String): String? {
-        val parent=token(url) ?: return null
+    @Synchronized fun retain(url: String): String? = lease(token(url) ?: return null, url.substringAfterLast('/'))?.also { guests.add(token(it)!!) }
+    /** The film [media] names (CloudStreamSource.mediaKey) for the player once more, where a whole-film task or a clip
+     * still reads it; [own] are the addresses the player is about to give up. A source of its own beside that one
+     * would need connections of its own, and 115 grants two: one request was refused 13 times by its own task. */
+    @Synchronized fun retainShared(media: String, own: Collection<String>): String? {
+        val leaving=own.mapNotNull(::token).toSet()
+        val held=sources.entries.firstOrNull { (key, source) -> key !in leaving && (source as? AdaptiveInterleaveSource)?.sharedMedia == media }?.key ?: return null
+        guests.add(held)
+        return lease(held, names[held] ?: return null)
+    }
+    private fun lease(parent: String, name: String): String? {
         val source=sources[parent] ?: return null
         if(closed)return null
         val key=ByteArray(16).also(random::nextBytes).joinToString(""){"%02x".format(it)}
-        sources[key]=source;meters[key]=meters[parent] ?: TransferMeter();diagnostics[key]=Diagnostics();traces[key]=ProxyRequestTrace()
-        return "http://127.0.0.1:${socket.localPort}/$key/${url.substringAfterLast('/')}"
+        sources[key]=source;meters[key]=meters[parent] ?: TransferMeter();diagnostics[key]=Diagnostics();traces[key]=ProxyRequestTrace();names[key]=name
+        return "http://127.0.0.1:${socket.localPort}/$key/$name"
     }
     @Synchronized fun revoke(url: String) { token(url)?.let { key ->
-        meters.remove(key);val source=sources.remove(key);diagnostics.remove(key);traces.remove(key)
-        if(source!=null && sources.values.none{it===source})source.close()
+        meters.remove(key);val source=sources.remove(key);diagnostics.remove(key);traces.remove(key);names.remove(key);val guest=guests.remove(key)
+        if(source!=null){if(sources.values.none{it===source})source.close() else if(!guest)source.releaseIdle()}
         reverseViews.remove(key)?.let(::revoke)
     } }
 

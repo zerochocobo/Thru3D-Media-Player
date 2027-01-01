@@ -94,7 +94,10 @@ func _begin(cover: Dictionary) -> void:
 	var http := HTTPRequest.new()
 	cover.merge({"started": Time.get_ticks_msec(), "http": http, "task": -1, "bytes": 0, "encoded": PackedByteArray()})
 	_active[cover.key] = cover
-	http.use_threads = true
+	# On its own thread, leaving the list or running out of time holds the whole player until the server
+	# answers (as danmaku_api once did).
+	http.use_threads = false
+	http.download_chunk_size = FILE_BYTE_LIMIT # all that has arrived, each frame; 64 KB took twice as long
 	http.body_size_limit = BYTE_LIMIT if cover.kind == "folder" else FILE_BYTE_LIMIT
 	http.max_redirects = 0
 	http.accept_gzip = false

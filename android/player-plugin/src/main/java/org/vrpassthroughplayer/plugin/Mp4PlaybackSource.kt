@@ -32,6 +32,7 @@ internal class Mp4PlaybackSource(private val origin: StreamSource, val layout: M
     override val size = layout.size
     override fun shareReadAhead(onRead: (Int) -> Unit) = origin.shareReadAhead(onRead)
     override val sharedReadAheadActive get() = origin.sharedReadAheadActive
+    override fun releaseIdle() = origin.releaseIdle()
     private val transport = InterleaveReadCache(origin, onRead = { if (!origin.sharedReadAheadActive) onRead(it) }, audioChunks = layout.audioChunks,
         maxForwardGapBytes = 1024 * 1024)
     @Volatile private var closed = false

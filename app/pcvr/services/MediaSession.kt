@@ -245,7 +245,8 @@ internal object MediaSession {
 
     /** The subtitle files a server keeps beside the film; those inside it are the reader's own. */
     private fun captions(client: MediaLibraryClient, scene: String, link: MediaStreamLink, account: MediaServerAccount) = JSONArray().apply {
-        for (caption in runCatching { client.subtitles(scene, link) }.getOrDefault(emptyList()).take(8))
+        // The pictures come after the text: a film starts with one of them only where there is no text.
+        for (caption in runCatching { client.subtitles(scene, link) }.getOrDefault(emptyList()).take(8) + link.pictures.take(8))
             if (account.accepts(caption.url)) put(JSONObject().put("url", caption.url.toASCIIString()).put("title", caption.title)
                 .put("language", caption.language).put("extension", caption.extension))
     }

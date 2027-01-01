@@ -45,9 +45,8 @@ vec4 colour(float x) {""")
 
     common = section("    GLuint ease_window_2d =", "    GpuTimer map_timer")
     # CPU gradient limiting must also work under Vulkan and without WGL.
-    index = common.index("    float near_limit_shift =")
-    (src / "pcvr_limit.inc").write_text(common[index:], encoding="utf8")
-    common = common[:index] + section("    void target(GLuint texture,", "    bool poll(Slot&")
+    (src / "pcvr_limit.inc").write_text(section("    float near_limit_shift =", "    // end of the shared near maps"), encoding="utf8")
+    common += section("    void target(GLuint texture,", "    bool poll(Slot&")
     draw = section("    GLuint ease_pair(Slot&", "    GLuint warp(jlong")
     # Godot owns the input, target and command stream. GLES external images,
     # cross-context sync and Android timers are not part of this path.

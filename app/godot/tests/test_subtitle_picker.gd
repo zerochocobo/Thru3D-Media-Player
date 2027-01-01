@@ -68,9 +68,9 @@ func load_reply(video: Node, request_id: int, track: int) -> void:
 func _initialize() -> void: call_deferred("run")
 
 func run() -> void:
-	for uri in ["file:///storage/emulated/0/Subtitles/字幕.srt", "smb://saved/share/Film%20%40SBS.ass", "cloud://saved/Subtitles/film.vtt", "content://com.android.externalstorage.documents/tree/ABCD%3A/document/ABCD%3Afilm.srt"]:
+	for uri in ["file:///storage/emulated/0/Subtitles/字幕.srt", "smb://saved/share/Film%20%40SBS.ass", "cloud://saved/Subtitles/film.vtt", "content://com.android.externalstorage.documents/tree/ABCD%3A/document/ABCD%3Afilm.srt", "file:///storage/file.sup", "smb://saved/share/FILM.IDX"]:
 		check(Sources.valid_uri(uri), "Supported subtitle URI: " + uri)
-	for uri in ["https://server/file.srt", "smb://user:secret@server/file.srt", "cloud://saved/../file.srt", "cloud://saved/%2e%2e/file.srt", "cloud://saved/file.mp4", "file:///storage/file.sup", "cloud://saved/file.srt?token=secret", "cloud://saved", "content://foreign/file.srt"]:
+	for uri in ["https://server/file.srt", "smb://user:secret@server/file.srt", "cloud://saved/../file.srt", "cloud://saved/%2e%2e/file.srt", "cloud://saved/file.mp4", "file:///storage/file.pgs", "cloud://saved/file.srt?token=secret", "cloud://saved", "content://foreign/file.srt"]:
 		check(not Sources.valid_uri(uri), "Unsupported or unstable fixture source is rejected: " + uri)
 	check(Sources.filename("smb://saved/share/%e5%ad%97%e5%b9%95%20%231.srt") == "字幕 #1.srt", "Lowercase URI escapes retain Unicode, spaces and hash characters")
 	check(Sources.filename("smb://saved/share/clip+%252f%23%3f.srt") == "clip+%2f#?.srt", "Encoded subtitle selections retain literal plus and percent text")
@@ -97,7 +97,7 @@ func run() -> void:
 	reply(library, host, [{"id": "/storage/emulated/0/Subtitles", "title": "Subtitles", "container": true}])
 	click(library, Library.ROW_BASE)
 	var external_uri := "file:///storage/emulated/0/Subtitles/Film%20%40SBS.srt"
-	reply(library, host, [{"uri": external_uri, "title": "Film @SBS.srt", "container": false}, {"uri": "file:///storage/movie.mp4", "title": "movie.mp4"}, {"uri": "file:///storage/movie.sup", "title": "movie.sup"}])
+	reply(library, host, [{"uri": external_uri, "title": "Film @SBS.srt", "container": false}, {"uri": "file:///storage/movie.mp4", "title": "movie.mp4"}, {"uri": "file:///storage/movie.txt", "title": "movie.txt"}])
 	check(library.rows.size() == 1 and library.rows[0].kind == "subtitle", "Only supported subtitle files survive the picker filter")
 	click(library, Library.ROW_BASE)
 	check(host.loads.size() == 1 and host.loads[0][2] == external_uri and main.returns == 1 and not library.subtitle_picker_mode, "The ray trigger loads a subtitle and returns without opening a video")

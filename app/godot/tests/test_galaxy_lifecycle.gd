@@ -165,6 +165,8 @@ func _run() -> void:
 	_house_audio()
 	app._on_setting_changed("concert_lights", true)
 	_own_stick()
+	_grip_taps()
+	await _streaming()
 	app._on_setting_changed("concert_wave", true)
 	_controller_axes()
 	_hands(false)
@@ -308,6 +310,152 @@ func _own_stick() -> void:
 	app.left_grip.invalidate_pose(&"grip")
 	app.grip.invalidate_pose(&"grip")
 	host.suspend()
+
+func _raise(hand: String) -> void:
+	var tracker := app.left_grip if hand == "left_hand" else app.grip
+	var p := app.xr_camera.position + Vector3(-.3 if hand == "left_hand" else .3, -.14, -.39)
+	tracker.set_pose(&"grip", Transform3D(Basis.looking_at(Vector3.UP, Vector3.FORWARD), p), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+
+func _frames(count: int) -> void:
+	for i in count:
+		app._update_concert_hands(1. / 72.)
+		app._update_controller_feedback(1. / 72.)
+
+func _tap(action: String, hand: String) -> void:
+	app._on_controller_button(action, hand)
+	_frames(1)
+	app._on_controller_release(action, hand)
+	_frames(1)
+
+# A grip over a film shows the ray in the stick's place, and the next grip has to bring the stick back
+# (user, 2027-01-01: gone at the first grip, and gripping again never returned it).
+func _grip_taps() -> void:
+	_close_menus()
+	host.suspend()
+	var video: Node3D = app.video
+	var uri: String = video.local_uri
+	video.local_uri = "file:///concert-grip.mp4"
+	var eye := app.xr_camera.global_position
+	for hand in ["left_hand", "right_hand"]:
+		var stick: Node3D = host.sticks.get_child(0 if hand == "left_hand" else 1)
+		app.desk_rays[hand] = [eye, Vector3.UP]
+		_raise(hand)
+		_frames(2)
+		check(stick.visible and app._ray_reveal_allowed(), hand + " holds a stick over a film")
+		for turn in 2:
+			_tap("grip_click", hand)
+			check(not stick.visible and app._ray_reveal.has(hand), hand + " grip shows the ray instead")
+			_tap("grip_click", hand)
+			check(stick.visible and not app._ray_reveal.has(hand), hand + " next grip brings the stick back")
+		_tap("grip_click", hand)
+		app._on_setting_changed("concert_lights", false)
+		_tap("grip_click", hand)
+		check(app._ray_reveal.has(hand), hand + " keeps the ray where no stick waits")
+		app._ray_reveal.clear()
+		app._on_setting_changed("concert_lights", true)
+	app.interface_move.cancel()
+	app.controller_bindings.reset_inputs()
+	app.desk_rays.clear()
+	video.local_uri = uri
+	host.suspend()
+
+class Stream extends RefCounted:
+	var sent := []
+	func pc_input(_id: int, kind: int, x: int, y: int, _text: String) -> void: sent.append([kind, x, y])
+
+# A computer on the big screen leaves the sticks and the desk to the hands that are not aiming at it
+# (user, 2027-01-01: neither worked while connected to a PC).
+func _streaming() -> void:
+	_close_menus()
+	host.suspend()
+	app._late.need("pc")
+	var pc: Node3D = app.pc_desktop
+	var screen: Node3D = pc.screen
+	var link := Stream.new()
+	pc.platform = link
+	pc.active = true
+	pc._poll_due = Time.get_ticks_msec() + 600000
+	screen.pixels = Vector2i(1920, 1080)
+	screen.desktop = preload("res://scripts/web_browser_page.gd").new()
+	screen.ready_for_input = true
+	screen.show()
+	pc._project()
+	pc._live()
+	check(app._active_menu() == null and pc.leaves_scene(), "A live stream is on the concert screen")
+	var eye := app.xr_camera.global_position
+	var picture := [eye, eye.direction_to(screen.global_position)]
+	var away := [eye, Vector3.UP]
+	var bank: Node3D = host._model.show_fx
+	bank.clear()
+	check(screen.hit(picture).is_finite() and not screen.hit(away).is_finite(), "One ray on the picture, one off it")
+	for hand in ["left_hand", "right_hand"]: _raise(hand)
+	var left: Node3D = host.sticks.get_child(0)
+	var right: Node3D = host.sticks.get_child(1)
+	app.desk_rays = {"left_hand": away, "right_hand": picture}
+	_frames(40)
+	check(left.visible and not right.visible, "The hand off the picture holds a stick, the mouse hand none")
+	app.desk_rays.left_hand = picture
+	_frames(10)
+	check(left.visible, "A stick waved across the picture stays in the hand")
+	_frames(20)
+	check(not left.visible, "A hand that stays on the picture works the computer")
+	app.desk_rays = {"left_hand": away, "right_hand": away}
+	_frames(40)
+	check(left.visible and right.visible, "Both sticks return")
+	for i in 4:
+		link.sent.clear()
+		_aim("right_hand", i)
+		_frames(2)
+		check(host.console_hover.get("right_hand", -1) == i and not right.visible, "Desk key %d is pointed at" % i)
+		app._on_controller_button("trigger_click", "right_hand")
+		app._on_controller_release("trigger_click", "right_hand")
+		check(bank.remaining(i) == 1. and pc.state == "live" and app._active_menu() == null, "Desk key %d fires over a stream" % i)
+		check(not link.sent.any(func(event): return event[0] == 1), "Desk key %d clicks nothing on the computer" % i)
+	bank.clear()
+	# The computer keeps its own clicks, and a key held from the desk cannot fire over the picture.
+	app.desk_rays.right_hand = picture
+	link.sent.clear()
+	app._on_controller_button("trigger_click", "right_hand")
+	app._on_controller_release("trigger_click", "right_hand")
+	check(link.sent.filter(func(event): return event[0] == 1).size() == 2 and host.console_presses.is_empty(), "A click on the picture is the computer's")
+	_aim("right_hand", 1)
+	app._on_controller_button("trigger_click", "right_hand")
+	app.desk_rays.right_hand = picture
+	app._on_controller_release("trigger_click", "right_hand")
+	check(bank.remaining(1) == 0. and host.console_presses.is_empty() and pc._buttons_down.is_empty(), "Sliding onto the picture cancels the key")
+	# A window floating before the desk takes the press meant for it.
+	_aim("right_hand", 2)
+	var ray: Array = app.desk_rays.right_hand
+	screen.cinema = {}
+	screen.global_transform = Transform3D(Basis.looking_at(ray[1], Vector3.UP), ray[0] + ray[1] * .3)
+	check(app._concert_key("right_hand", ray).is_empty() == screen.hit(ray).is_finite() and screen.hit(ray).is_finite(), "A window in front covers the desk")
+	pc._project()
+	# The whole frame, as the player runs it while streaming.
+	app.desk_rays = {"left_hand": away, "right_hand": away}
+	pc._aiming.clear()
+	for i in 40: app._process(1. / 72.)
+	check(pc.state == "live" and left.visible and right.visible, "Sticks stay up through the streaming frame, state " + str(pc.state))
+	pc.ps_player = pc.Player.VR
+	_frames(1)
+	check(not left.visible and not right.visible and app._concert_key("right_hand", ray).is_empty(), "Controllers playing the game hold no sticks")
+	pc.ps_player = pc.Player.NONE
+	pc._controls()
+	_frames(40)
+	check(not left.visible and not right.visible and app._concert_key("right_hand", ray).is_empty(), "The stream's page owns the hands")
+	pc.dismiss()
+	pc.state = "list"
+	pc.active = false
+	screen.cinema = {}
+	screen.desktop = null
+	screen.hide()
+	app.desk_rays.clear()
+	app.left_grip.invalidate_pose(&"grip")
+	app.grip.invalidate_pose(&"grip")
+	app.controller_bindings.reset_inputs()
+	bank.clear()
+	host.cancel_console()
+	host.suspend()
+	await process_frame
 
 func _controller_axes() -> void:
 	_close_menus()

@@ -9,6 +9,7 @@ import kotlin.math.roundToInt
 /** One physical gamepad, local until the user explicitly lends it to this stream.
  * Window callbacks and the render thread share the same lock, also used before native stop. */
 internal class PcGamepad(
+    private val motors: (Int) -> PadMotors? = PadMotors.Companion::of,
     private val send: (Int, Int, Int, Int, Int, Int, Int, Int) -> Int =
         { op, buttons, lt, rt, x, y, rx, ry -> PcNative.gamepad(op,buttons,lt,rt,x,y,rx,ry) }
 ) {
@@ -23,6 +24,11 @@ internal class PcGamepad(
         const val NOT_YET = -100
         private const val BOTH_STICKS = 0xc0
         private const val RETURN_MS = 1000L
+        /** The game's vibration is asked for many times a second. An effect outlasts a few missed looks and
+         * then ends by itself; an unchanged one is started again shortly before that. */
+        private const val SHAKE_MS = 500L
+        private const val AGAIN_MS = 350L
+        private const val CAN_VIBRATE = 1
         private const val LT = 0x10000
         private const val RT = 0x20000
 
@@ -70,6 +76,9 @@ internal class PcGamepad(
     private var rx = 0
     private var ry = 0
     private var returnAt = 0L
+    private var shaker: PadMotors? = null
+    private var felt = 0
+    private var feltAt = 0L
 
     // A single Android device may also present as a keyboard or mouse. The
     // activity must not pass those aliases to the headset's local bindings.
@@ -98,6 +107,8 @@ internal class PcGamepad(
             if (mode == LOCAL || mode == FAILED) mode = WAITING
         } else {
             if (mode == REMOTE) send(0,0,0,0,0,0,0,0)
+            still()
+            shaker = null
             returnAt = 0
             mode = if (devices.isEmpty()) ABSENT else LOCAL
         }
@@ -108,10 +119,37 @@ internal class PcGamepad(
         // selecting trigger here until it is safe to send the first PC frame.
         if (mode == WAITING && keys == 0 && hat == 0 && lt < 24 && rt < 24 &&
             abs(x) < 6500 && abs(y) < 6500 && abs(rx) < 6500 && abs(ry) < 6500) {
-            mode = when (send(1,0,0,0,0,0,0,0)) { 0 -> REMOTE; NOT_YET -> WAITING; else -> FAILED }
+            if (shaker == null) shaker = devices.firstOrNull()?.let(motors)
+            mode = when (send(1,if (shaker != null) CAN_VIBRATE else 0,0,0,0,0,0,0)) {
+                0 -> REMOTE
+                NOT_YET -> WAITING
+                else -> FAILED
+            }
         }
         if (mode == REMOTE && returnAt != 0L && now >= returnAt) request(false)
         return mode
+    }
+
+    /** How many motors the lent gamepad has that this headset can reach, -1 while none is lent. */
+    @Synchronized fun motorCount(): Int = if (mode == REMOTE) shaker?.count ?: 0 else -1
+
+    /** The game's vibration, as from [Ps5Native.rumble]: the left grip or heavy motor << 8 | the right one.
+     * False when there is no gamepad for it. */
+    @Synchronized fun shake(value: Int, now: Long): Boolean {
+        if (mode != REMOTE) return false
+        val next = value and 0xffff
+        if (next == 0) still()
+        else if (next != felt || now - feltAt >= AGAIN_MS) {
+            felt = next
+            feltAt = now
+            shaker?.run(next shr 8,next and 255,SHAKE_MS)
+        }
+        return true
+    }
+
+    private fun still() {
+        if (felt != 0) shaker?.stop()
+        felt = 0
     }
 
     @Synchronized fun key(id: Int, code: Int, down: Boolean, now: Long, analog: Boolean = false): Boolean {

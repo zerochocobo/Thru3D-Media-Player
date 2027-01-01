@@ -10,6 +10,8 @@ const RIGHT_HAND := preload("res://models/hands/RightHandHumanoid.gltf")
 ## wrist watch (28+) and pointers still draw afterwards.
 const MODEL_PRIORITY := 26
 var use_runtime_models := true
+## controller_presence.gd: knows a controller that is reported but not there.
+var presence: RefCounted
 var hands := {}
 var _material: ShaderMaterial
 var _diagnostics_enabled := false
@@ -92,12 +94,14 @@ func update_visibility(focused: bool, controller_opacity: Dictionary = {}, inter
 		# Space Pro keeps a valid grip on the hand profile even when its joints disappear.
 		var controller := XRServer.get_tracker(hand) as XRPositionalTracker
 		var hand_profile := HandInput.is_hand_profile(controller)
+		var absent: bool = presence != null and presence.absent(hand)
+		entry["absent"] = absent
 		entry["focused"] = focused
 		entry["interaction_visible"] = interaction_visible
 		entry["optical"] = optical
 		entry["opacity_visible"] = float(controller_opacity.get(hand, 1.0)) > 0.0
 		entry.hand_gate.visible = focused and (interaction_visible or hands_in_use) and optical and not hidden_hands.get(hand, false) and show_hand_models
-		entry.controller_gate.visible = focused and interaction_visible and not optical and not hand_profile \
+		entry.controller_gate.visible = focused and interaction_visible and not optical and not hand_profile and not absent \
 			and _pose_tracked(entry.grip) and entry.opacity_visible and not hidden_hands.get(hand, false)
 		# A runtime container may exist before its drawable model, or retain hidden
 		# meshes. Neither condition may suppress the bundled controller fallback.
@@ -145,6 +149,12 @@ func _update_pico_model(entry: Dictionary, id: String, left: bool, needed: bool)
 	entry.grip.add_child(model)
 	entry.pico = model
 
+## Which hands the runtime itself supplies a drawable controller model for.
+func model_ready() -> Dictionary:
+	var result := {}
+	for hand in hands: result[hand] = bool(hands[hand].get("ext_ready", false))
+	return result
+
 func snapshot() -> Dictionary:
 	var result := {}
 	for hand in hands:
@@ -156,6 +166,7 @@ func snapshot() -> Dictionary:
 		elif not entry.get("interaction_visible", false): reason = "interaction_hidden"
 		elif entry.get("optical", false): reason = "optical_hand"
 		elif HandInput.is_hand_profile(controller): reason = "hand_profile"
+		elif entry.get("absent", false): reason = "controller_absent"
 		elif not _pose_tracked(entry.grip): reason = "grip_untracked"
 		elif not entry.get("opacity_visible", false): reason = "feedback_hidden"
 		elif not entry.grip.is_visible_in_tree(): reason = "ancestor_hidden"
@@ -177,6 +188,7 @@ func snapshot() -> Dictionary:
 static func _pose_snapshot(tracker: XRPositionalTracker, name: String) -> Dictionary:
 	var pose := tracker.get_pose(name) if tracker != null and tracker.has_pose(name) else null
 	return {"present": pose != null, "tracked": pose.has_tracking_data if pose else false,
+		"finite": pose.transform.is_finite() if pose else false,
 		"confidence": int(pose.tracking_confidence) if pose else 0}
 
 static func _pose_tracked(node: XRNode3D) -> bool:

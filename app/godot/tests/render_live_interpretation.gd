@@ -13,6 +13,10 @@ static func speech(language: String, sense: String, builtin: String, percent := 
 			"removable": row[1] == "ready", "problem": "Download failed" if row[1] == "failed" else ""})
 	return {"language": language, "versions": cards, "needed": sense == "missing", "busy": sense == "loading",
 		"languages": ["ja", "en", "zh", "ko", "yue", "de", "es", "ar"].map(func(value): return {"value": value, "ready": sense == "current" and value in ["ja", "en", "zh", "ko", "yue"]})}
+## Screen mirroring: three languages and one card, which is the language itself.
+static func mirror(shown: String, used: bool) -> Dictionary:
+	return {"language": shown, "needed": not used, "busy": false, "languages": ["ja", "en", "zh"].map(func(value): return {"value": value, "ready": value == "en"}),
+		"versions": [{"id": "tinyasr", "state": "current" if used else "missing", "bytes": 33396182 if used else 38779388, "percent": 0, "recommended": false, "removable": used, "problem": ""}]}
 func _initialize() -> void: run.call_deferred()
 func run() -> void:
 	var output := ProjectSettings.globalize_path("res://../../build/output/live-interpretation/ui")
@@ -31,7 +35,9 @@ func run() -> void:
 	camera.add_child(menu); menu.position.y = -.35; menu.toggle(); menu.set_process(false)
 	for locale in I18n.ids():
 		I18n.use(locale)
-		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine", "speech-new", "speech-loading", "speech-ready", "speech-failed", "speech-remove", "speech-one"]:
+		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine", "speech-new", "speech-loading", "speech-ready", "speech-failed", "speech-remove", "speech-one", "speech-mirror", "speech-mirror-used"]:
+			# "only:speech-mirror" draws the states whose name begins so.
+			if not Array(OS.get_cmdline_user_args()).all(func(word): return not word.begins_with("only:") or mode.begins_with(word.trim_prefix("only:"))): continue
 			state.clear(); state.merge(baseline.duplicate(true))
 			var cast: bool = str(mode).begins_with("cast-")
 			var unavailable: bool = mode in ["cast-unseekable", "cast-waiting"]
@@ -47,6 +53,7 @@ func run() -> void:
 			state.listening_model = "sensevoice" if mode == "sense" else "moonshine"
 			state.listening_speech = {"speech-new": speech("ja", "missing", "missing"), "speech-loading": speech("ja", "loading", "missing"), "speech-ready": speech("ja", "current", "ready"),
 				"speech-failed": speech("ja", "failed", "missing"), "speech-remove": speech("ja", "current", "remove"), "speech-one": speech("de", "", "missing"),
+				"speech-mirror": mirror("ja", false), "speech-mirror-used": mirror("en", true),
 				"download": speech("ja", "missing", "missing"), "progress": speech("ja", "loading", "missing")}.get(mode, speech("ko" if mode == "sense" else "ja", "current", ""))
 			if mode == "bilingual": state.listening_translation_only = false
 			if mode == "sense":

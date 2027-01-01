@@ -64,6 +64,43 @@ func _sample_xr(tracker: XRControllerTracker, side: int, sticks: Array) -> int:
 	sticks[side] = point
 	return bits & ~int(_blocked_buttons[side])
 
+## The left stick pushed all the way presses a key for the player: clicking a VR controller's stick while
+## pushing it is awkward. Most games start running with a click of the stick; others while a key is held.
+const RUN_KEYS := ["off","stick","circle","shoulder"]
+const RUN_FULL := .95
+const RUN_KEEP := .8
+const RUN_AFTER_MS := 250 # a flick of the stick is not a run
+const RUN_CLICK_MS := 120
+const RUN_HOLD_MS := 600 # a key let go of sooner counts as a tap, which is a dodge in many games
+var run := "off"
+var _full_since := -1
+var _run_since := -1
+
+func _run_bit() -> int:
+	match run:
+		"stick": return key_bit(0,3)
+		"shoulder": return key_bit(0,2)
+		"circle": return (PC_FACE if pc else 1) << 1
+	return 0
+
+func _run_key(left: Vector2i, now: int) -> int:
+	var reach := Vector2(left).length()/32767.0
+	if reach < RUN_KEEP: _full_since = -1
+	elif reach >= RUN_FULL and _full_since < 0: _full_since = now
+	if _run_since < 0:
+		if _full_since < 0 or now-_full_since < RUN_AFTER_MS: return 0
+		_run_since = now
+	var pressed := now-_run_since
+	if run == "stick":
+		# One click for each push. The stick has to come back before the next one.
+		if pressed >= RUN_CLICK_MS:
+			if _full_since < 0: _run_since = -1
+			return 0
+	elif _full_since < 0 and pressed >= RUN_HOLD_MS:
+		_run_since = -1
+		return 0
+	return _run_bit()
+
 var last := [0,0]
 var armed := [false,false]
 ## This hand points at the keys under the picture: a pull that starts there presses a key, not L2 or R2.
@@ -85,6 +122,12 @@ static func rumble_strength(motors: int, side: int) -> float:
 	var share := 0.0 if motors & WAVE else .6
 	var felt := maxf(heavy,light*share) if side == 0 else maxf(light,heavy*share)
 	return 0.0 if felt <= 0.0 else .12 + .88*pow(felt,.75)
+
+## The gamepad connected to the headset vibrates by itself: the plugin only has to be asked often enough.
+func shake_gamepad(platform: Object, epoch: int, now: int) -> void:
+	if now < _rumble_due or not Methods.supports(platform,"ps5_rumble"): return
+	_rumble_due = now + RUMBLE_MS
+	platform.ps5_rumble(epoch)
 
 func _shake(devices: Array, platform: Object, epoch: int, now: int, gain: float) -> void:
 	if gain <= 0.0 or now < _rumble_due or not Methods.supports(platform,"ps5_rumble"): return
@@ -132,6 +175,8 @@ func reset(platform: Object, epoch: int) -> void:
 		if epoch >= 0 and Methods.supports(platform,"ps5_triggers"):
 			platform.ps5_triggers(epoch,0,0)
 	_sent = false
+	_full_since = -1
+	_run_since = -1
 	_rumble_due = 0
 	for i in 2:
 		armed[i] = false
@@ -165,6 +210,7 @@ func update(app: Node, platform: Object, epoch: int, now: int, gain: float) -> v
 		if value is float and level <= RELEASE: armed[i] = true
 		if pointing[i] and last[i] == 0: armed[i] = false
 		last[i] = level if armed[i] else 0
+	if run != "off": mask |= _run_key(sticks[0],now)
 	_publish_xr(platform,epoch,mask,Vector4i(sticks[0].x,sticks[0].y,sticks[1].x,sticks[1].y))
 	_shake(devices,platform,epoch,now,gain)
 	if last[0] == 0 and last[1] == 0 and not _sent: return

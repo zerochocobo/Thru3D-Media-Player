@@ -39,7 +39,8 @@ static func draw(menu: Node3D, left: float, right: float, top: float, speech: Di
 	var span := (right - left - GAP * (versions.size() - 1)) / versions.size()
 	for index in versions.size():
 		var view: Dictionary = versions[index].duplicate()
-		view.title = Live.version_name(view.id)
+		# Screen mirroring has one version, so its card is the language itself.
+		view.title = Live.language_name(speech.language) if view.id == Live.LIVE else Live.version_name(view.id)
 		if view.id == Live.SENSE:
 			view.hint = I18n.t("One download for %s") % Live.name_list(Live.languages(Live.SENSE))
 		Card.draw(menu, Rect2(left + index * (span + GAP), under - CARD * 0.5, span, CARD), view, "listening_model")

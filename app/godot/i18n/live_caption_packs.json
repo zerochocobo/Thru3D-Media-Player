@@ -1,0 +1,35 @@
+{
+  "en": {
+    "file": "tinyasr-en-ru-uk-539bd5dd10b0.zip",
+    "bytes": 33396182,
+    "sha256": "539bd5dd10b0c341f03f0c07da2920822f7dd102ac7729e60d09fe1bedf26b4e",
+    "files": {
+      "en-ru-uk.tzf": {
+        "bytes": 38257705,
+        "sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
+      }
+    }
+  },
+  "ja": {
+    "file": "tinyasr-ja-6adbca4eefcb.zip",
+    "bytes": 38779388,
+    "sha256": "6adbca4eefcb46d65141559993e4e6e023025f268e5d34d87d8b0bb0ba2c4d0a",
+    "files": {
+      "ja.tzf": {
+        "bytes": 43302166,
+        "sha256": "a26b9d0a81371d26fd8bb53feff6488051496d9843da86a74f5838dc560b6da8"
+      }
+    }
+  },
+  "zh": {
+    "file": "tinyasr-zh-b0de4026681b.zip",
+    "bytes": 37250066,
+    "sha256": "b0de4026681b6cb372bfe00bfa242a9b8cb2b3de3c3088f0efec754bd160684b",
+    "files": {
+      "zh.tzf": {
+        "bytes": 49852403,
+        "sha256": "77e634e6b16298862169df056b9f279dc9d4fd13f982eccc4f690c86a35e1bdd"
+      }
+    }
+  }
+}

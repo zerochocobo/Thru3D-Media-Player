@@ -7,14 +7,18 @@ import java.io.StringReader
 import javax.xml.parsers.SAXParserFactory
 import kotlin.math.roundToInt
 
-/** Collect names during subtitle discovery. Open only matching files, on the companion worker. */
+/** Collect names during subtitle discovery. Open only matching files, on the companion worker.
+ *  Every source shows it the names beside the film, so it also notes the picture subtitles among them. */
 internal class SidecarDanmaku {
     private val candidates = mutableListOf<() -> String?>()
     val pending get() = candidates.isNotEmpty()
+    var pictures: List<String> = emptyList()
+        private set
 
     fun discover(video: String, names: Collection<String>, open: (String) -> String?) {
         val stem = video.substringBeforeLast('.')
         if (stem.isBlank() || stem.any { it == '/' || it == '\\' || it.code < 32 }) return
+        pictures = SidecarSubtitles.pictures(video, names)
         val xml = names.filter { it.endsWith(".xml", ignoreCase = true) && it.startsWith(stem, ignoreCase = true) }
         if (xml.isEmpty()) return
         for (suffix in listOf(".xml", ".danmaku.xml", ".danmu.xml", ".弹幕.xml", ".彈幕.xml")) {

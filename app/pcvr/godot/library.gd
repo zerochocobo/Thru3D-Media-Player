@@ -15,7 +15,7 @@ func _bar_span() -> Vector2: return Vector2(Controls.TOP + 0.05, Controls.LINES 
 func _visible_media_row(row: Dictionary) -> bool:
 	if subtitle_picker_mode and not row.get("folder",false) and row.get("kind")=="subtitle" \
 			and str(row.get("title","")).get_extension().to_lower() in preload("res://pcvr/captions.gd").BITMAP:
-		return not pc_secondary_picker and section==Section.LOCAL and SubtitleSources.valid_uri(row.get("uri"))
+		return not pc_secondary_picker and SubtitleSources.valid_uri(row.get("uri"))
 	return super._visible_media_row(row)
 
 func _navigation_items() -> Array:

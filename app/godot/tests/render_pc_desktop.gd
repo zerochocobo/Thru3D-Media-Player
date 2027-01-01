@@ -85,7 +85,7 @@ func _render() -> void:
 	if players_only: ps5_only = true
 	# Only some languages: -- lang=zh,de
 	var wanted := ""
-	# One page of those: -- ps5 only=ps5-settings
+	# Some pages of those: -- ps5 only=ps5-settings,ps5-map
 	var one_state := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("lang="): wanted = arg.trim_prefix("lang=")
@@ -110,11 +110,11 @@ func _render() -> void:
 		camera.position.y = 0
 		camera.size = .94
 		pc.dismiss()
-		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","sbs","picture","sbs-controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"] if not ps5_only else ["play-mouse","play-vr","play-pad","play-settings","play-map","play-map-pair","play-keys"] if players_only else ["ps5-none","ps5-vr","ps5-pad","ps5-pair","ps5-settings","ps5-map","ps5-map-pair","ps5-keys","ps5-keys-pad"]:
-			if one_state and state != one_state: continue
+		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","sbs","picture","sbs-controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"] if not ps5_only else ["play-mouse","play-vr","play-pad","play-settings","play-pad-settings","play-map","play-map-pair","play-keys"] if players_only else ["ps5-none","ps5-vr","ps5-pad","ps5-pair","ps5-settings","ps5-map","ps5-map-pair","ps5-keys","ps5-keys-pad","ps5-touchpad","ps5-rest","ps5-info"]:
+			if one_state and state not in one_state.split(","): continue
 			pc.ps5 = state.begins_with("ps5")
 			pc._takes_vr = state.begins_with("play")
-			pc.ps_player = Desktop.Player.VR if state=="ps5-vr" or pc._takes_vr and state not in ["play-mouse","play-pad"] else Desktop.Player.PAD if state=="play-pad" else Desktop.Player.PAD if state in ["ps5-pad","ps5-pair","ps5-keys-pad"] else Desktop.Player.NONE
+			pc.ps_player = Desktop.Player.VR if state=="ps5-vr" or pc._takes_vr and state not in ["play-mouse","play-pad","play-pad-settings"] else Desktop.Player.PAD if state in ["play-pad","play-pad-settings"] else Desktop.Player.PAD if state in ["ps5-pad","ps5-pair","ps5-keys-pad"] else Desktop.Player.NONE
 			pc.profile = 4
 			pc.playing_profile = 4
 			pc.screen.sbs = Desktop.Screen.SBS.FULL if state in ["sbs","sbs-controls"] else Desktop.Screen.SBS.OFF
@@ -157,6 +157,23 @@ func _render() -> void:
 				camera.ray = [start,(button.global_position-start).normalized()]
 				pc._screen_hover(110,false)
 				assert(button._hover.right_hand==1)
+			elif state == "ps5-rest":
+				pc._panel("quit_stream")
+			elif state == "ps5-touchpad":
+				# The ray on the touchpad: its tip, and the finger of a swipe over it.
+				_sample(pc)
+				pc._input_help("controller")
+				pc._live()
+				camera.size = 1.2
+				camera.v_offset = -.42
+				var start := Vector3(.36,-.46,-.15)
+				var row: Node3D = pc.screen.menu_shortcut
+				camera.ray = [start,(pc.screen.to_global(pc.screen.position_at(Vector2(.5,1.04)))-start).normalized()]
+				pc._screen_hover(100,false)
+				var pad: Node3D = row._buttons.filter(func(b): return b.target==row.TOUCHPAD)[0].node
+				camera.ray = [start,(pad.to_global(Vector3(-.043,0,0))-start).normalized()]
+				pc._screen_hover(110,false)
+				row.show_finger(Vector2(.72,.4))
 			elif state == "eye-window":
 				pc._input_help("eye")
 				pc.screen.legend(pc.I18n.t(pc._mouse_hint())+"\n"+pc._window_hint(),pc.ui_font())
@@ -175,7 +192,7 @@ func _render() -> void:
 				pc.screen.project({"width":2.2,"height":1.24,"viewer":Vector3.ZERO,"anchor":Transform3D(Basis.IDENTITY,Vector3(0,0,-1)),
 					"beach":true,"free":false,"arc":30.0,"limit":120.0,"reach":1.0},{})
 				pc._panel("settings")
-			elif state in ["general","general-ax","general-qiyu","window","depth","matte","info"]:
+			elif state in ["general","general-ax","general-qiyu","window","depth","matte","info","ps5-info"]:
 				Desktop.QiyuController.runtime = state=="general-qiyu"
 				pc._input_help("controller")
 				if not pc.screen.cinema.is_empty():
@@ -183,10 +200,10 @@ func _render() -> void:
 					pc.screen.curve = 0.0
 					pc.screen.resize()
 				pc.screen.window_curve = 60.0 if state=="window" else 0.0
-				pc.tab = 0 if state in ["general-ax","general-qiyu"] else ["general","depth","matte","info","window"].find(state)
+				pc.tab = 0 if state in ["general-ax","general-qiyu"] else ["general","depth","matte","info","window"].find(state.trim_prefix("ps5-"))
 				var stream: Vector2i = Desktop.Screen.RESOLUTIONS[pc.playing_profile]
 				pc.info.values = {"size":"%d × %d" % [stream.x,stream.y],"codec":"HEVC","fps":"60 fps","frames":"59.9 / 59.8 fps",
-					"bitrate":"%.1f Mbps" % pc.bitrate(pc.playing_profile),"rate":"12.5 Mbps (1.6 MB/s)","peak":"18.1 Mbps (2.3 MB/s)","rtt":"4 ms",
+					"bitrate":"%.1f Mbps" % pc.bitrate(pc.playing_profile),"rate":"12.5 Mbps (1.6 MB/s)","peak":"18.1 Mbps (2.3 MB/s)","rtt":"4 ms","loss":"0.3 %",
 					"link":Desktop.Info.Network.link_text({"transport":"wifi","band":"5","rx_mbps":1200,"rssi_dbm":-49})}
 				pc._panel("settings")
 			elif state == "select":
@@ -218,11 +235,11 @@ func _render() -> void:
 				pc.ps_triggers.layout = 1 if state.ends_with("pair") else 0
 				camera.size = 1.61
 				pc._panel("settings")
-			elif state in ["ps5-settings","play-settings"]:
+			elif state in ["ps5-settings","play-settings","play-pad-settings"]:
 				pc.tab = 0
 				camera.size = 1.3
 				pc._panel("settings")
-			elif state not in ["live","stats","controls","pad-local","pad-remote","ps5-none","ps5-vr","ps5-pad","ps5-pair","play-mouse","play-vr","play-pad"]: pc._panel("list" if state=="empty" else "controls" if state=="crop" else state)
+			elif state not in ["live","stats","controls","pad-local","pad-remote","ps5-none","ps5-vr","ps5-pad","ps5-pair","play-mouse","play-vr","play-pad","ps5-touchpad"]: pc._panel("list" if state=="empty" else "controls" if state=="crop" else state)
 			if state == "stats":
 				pc._input_help("controller")
 				camera.size = 1.78
@@ -231,6 +248,7 @@ func _render() -> void:
 			await RenderingServer.frame_post_draw
 			await RenderingServer.frame_post_draw
 			if viewport.get_texture().get_image().save_png(path.path_join("pc-%s-%s.png" % [language,state])) != OK: quit(1); return
+			camera.v_offset = 0
 			if state in ["menu-window","menu-cinema","ps5-keys","ps5-keys-pad","play-keys"]:
 				# A closer look at the same geometry, including its gap below the taskbar.
 				var shortcut: Node3D = pc.screen.menu_shortcut

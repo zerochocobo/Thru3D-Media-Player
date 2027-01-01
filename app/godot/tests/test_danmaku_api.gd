@@ -67,6 +67,26 @@ class Service:
 		for index in show.titles.size(): episodes.append({"episodeId": first + at + index, "episodeTitle": show.titles[index]})
 		return {"animeTitle": show.animeTitle, "episodes": episodes}
 
+## Takes the question and says nothing for [hold] ms, as a service does while it asks every site. On a
+## thread of its own: a player that waits for it must not stop it from answering in the end.
+class Silent:
+	var thread := Thread.new()
+	var asked := 0
+	func start(port: int, hold: int) -> void: thread.start(_run.bind(port, hold))
+	func _run(port: int, hold: int) -> void:
+		var server := TCPServer.new()
+		server.listen(port, "127.0.0.1")
+		var peers := []
+		var until := Time.get_ticks_msec() + hold
+		while Time.get_ticks_msec() < until:
+			if server.is_connection_available(): peers.append(server.take_connection())
+			for peer: StreamPeerTCP in peers:
+				peer.poll()
+				if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED and peer.get_available_bytes() > 0:
+					peer.get_data(peer.get_available_bytes())
+					asked += 1
+			OS.delay_msec(2)
+
 var errors := 0
 var api: Node
 var service := Service.new()
@@ -108,6 +128,7 @@ func run() -> void:
 	await matching()
 	await sites()
 	await series()
+	await silence()
 	await troubles()
 	await privacy()
 	await testing()
@@ -115,6 +136,45 @@ func run() -> void:
 	api.queue_free()
 	print("Danmaku API: %d failures" % errors)
 	quit(int(errors != 0))
+
+## Giving up on a service that has not answered yet, whichever way, never holds the player up.
+func silence() -> void:
+	var silent := Silent.new()
+	silent.start(PORT + 1, 2500)
+	var address: String = api.address
+	api.address = "http://127.0.0.1:%d/tok" % (PORT + 1)
+	film("Slow.S01E01.mkv")
+	var steps := {"another search": func(): api.search("second"), "an episode": func(): api.choose({"id": 5, "show": "a", "name": "a", "from": "", "year": 0, "episode": 1, "title": "1"}),
+		"cancel": func(): api.cancel(), "the next film": func(): film("Other.S01E01.mkv"), "a new address": func(): api.end_test()}
+	for step in steps:
+		var before := silent.asked
+		if step == "a new address": api.test(api.address)
+		else: api.search("first")
+		var until := Time.get_ticks_msec() + 1000
+		while silent.asked == before and Time.get_ticks_msec() < until: await process_frame
+		check(silent.asked > before, "The silent service was asked before " + step)
+		var start := Time.get_ticks_msec()
+		steps[step].call()
+		check(Time.get_ticks_msec() - start < 200, "%s waited %d ms for a silent service" % [step, Time.get_ticks_msec() - start])
+	# Its time running out is the same.
+	api.cancel()
+	var out := []
+	var http: HTTPRequest = Api._request(api, api.address, "/search/episodes?anime=x", {}, func(result, _code, _headers, _body): out.append(result))
+	http.cancel_request()
+	http.timeout = 0.3
+	http.request(api.address)
+	var longest := 0
+	var last_frame := Time.get_ticks_msec()
+	var until := last_frame + 1200
+	while out.is_empty() and Time.get_ticks_msec() < until:
+		await process_frame
+		longest = maxi(longest, Time.get_ticks_msec() - last_frame)
+		last_frame = Time.get_ticks_msec()
+	check(out == [HTTPRequest.RESULT_TIMEOUT] and longest < 250, "Timing out held a frame for %d ms: %s" % [longest, out])
+	http.queue_free()
+	silent.thread.wait_to_finish()
+	api.reset()
+	api.address = address
 
 func addresses() -> void:
 	for row in [["https://example.org/token/api/v2/", "https://example.org/token"], ["https://user:pass@host", ""], ["http://nas:9321/tok", "http://nas:9321/tok"],

@@ -6,12 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CloudSearchTest {
-    @Test fun subtitleSearchAndOrdinaryListingsRecognizeTheSameTextFormats() {
+    @Test fun subtitleSearchAndOrdinaryListingsRecognizeTheSameFormats() {
         val names = listOf("Film.zh.SRT", "Film.en.ass", "Film.ssa", "Film.vtt", "Film.smi", "Film.sami", "Film.sub", "Film.sup", ".Film.srt", "Film.mp4", "Film.nfo")
         val directory = Directory(names.mapIndexed { index, name -> CloudFile(name, false, 128, "$index") } + CloudFile("Film", true, 0, "folder"))
         val search = CloudDirectorySearch()
         val result = search.search("a", "id", directory, "/media", "film", "subtitle", "", false)
-        assertEquals(7, result.getJSONArray("content").length())
+        assertEquals(8, result.getJSONArray("content").length())
         for (index in 0 until result.getJSONArray("content").length()) {
             val item = result.getJSONArray("content").getJSONObject(index)
             val entry = CloudLibrary.searchEntry(item, "/a/media", "subtitle")!!
@@ -21,8 +21,8 @@ class CloudSearchTest {
             assertEquals("subtitle", CloudLibrary.searchEntry(item, "/a/media", "all")!!.getString("kind"))
         }
         val normal = search.search("a", "id", directory, "/media", "film", "all", "", false).getJSONArray("content")
-        assertEquals(9, normal.length()) // video, folder and seven text subtitles
-        for (name in listOf("Film.mp4", "Film.sup", ".Film.srt", "Film\u0001.srt")) {
+        assertEquals(10, normal.length()) // video, folder and eight subtitles
+        for (name in listOf("Film.mp4", "Film.nfo", ".Film.srt", "Film\u0001.srt")) {
             assertNull(CloudLibrary.searchEntry(JSONObject().put("name", name).put("is_dir", false).put("token", "bad"), "/a/media", "subtitle"))
         }
     }

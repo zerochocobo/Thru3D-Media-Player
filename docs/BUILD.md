@@ -158,7 +158,7 @@ Complete 0.13.5 builds also require two size/hash-pinned PP-OCRv6 Small files un
 
 ## Live subtitle runtime
 
-`Prepare-Listening.ps1` prepares the Moonshine runtime. `Assert-ListeningPackaged.ps1` checks the runtime and pack metadata. All six Moonshine language packs are downloads. See [live subtitles](LIVE_SUBTITLES.md).
+`Prepare-Listening.ps1` prepares the Moonshine runtime and builds TinyASR, which needs Rust 1.91.0. The Android standard library for Rust is fetched once into `build/live-captions`. `Assert-ListeningPackaged.ps1` checks the runtime and pack metadata. All six Moonshine language packs are downloads. See [live subtitles](LIVE_SUBTITLES.md).
 
 0.14.1 also stages the externally obtained Kuromoji/IPADIC 0.9.0 reader/dictionary and validates its exact resources/notices with Assert-ComicJapanesePackaged.ps1. Three OCR model files are now required. See [comic resources](COMIC_READING.md).
 

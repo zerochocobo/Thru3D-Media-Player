@@ -15,6 +15,10 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
     -I"$repo/native/mpv/include/ffmpeg" "$repo/native/mpv/live/live_capture_host.cpp" \
     -L"$work/libavformat" -L"$work/libavcodec" -L"$work/libavutil" -lavformat -lavcodec -lavutil \
     -Wl,-rpath,"$work/libavformat:$work/libavcodec:$work/libavutil" -o "$out/live-host"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I"$repo/native/mpv/include/ffmpeg" \
+    "$repo/tests/native/capture_output_test.cpp" -L"$work/libavformat" -L"$work/libavcodec" -L"$work/libavutil" \
+    -lavformat -lavcodec -lavutil -Wl,-rpath,"$work/libavformat:$work/libavcodec:$work/libavutil" -o "$out/capture-output-test"
+"$out/capture-output-test"
 for fixture in avc hdr; do
     mkdir -p "$out/$fixture"
     cp "$repo/build/output/original-capture/$fixture.mp4" "$out/$fixture/live-input.mp4"

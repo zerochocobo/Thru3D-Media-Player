@@ -35,6 +35,8 @@ internal object UsbClaimPolicy {
     const val RECONNECT = "USB drive changed; open it again from Local files"
     /** The same while the headset lists no USB drive whatever. */
     const val ABSENT = "No USB drive detected"
+    /** The drive is there and the system has not let this app read it. */
+    const val DENIED = "USB access denied"
     fun unmatched(drives: Int) = if (drives == 0) ABSENT else RECONNECT
     /** Whether failed work may bring the disk back. A reader that was told to stop fails like a lost disk, but the
      *  connection is fine and others read on it; connecting again on its thread would only end it for them. */
@@ -53,6 +55,8 @@ internal object UsbClaimPolicy {
     }
 }
 
+/** The request number of a question that no folder listing waits for. */
+private const val ASK=Int.MIN_VALUE
 /** A disk that could not be connected again is left alone this long, so waiting readers do not queue up on it. */
 private const val RECONNECT_REST_MS=5000L
 
@@ -103,6 +107,7 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             if(intent.action==action) {
                 val requests=synchronized(this@UsbStorage) { waiting.remove(device.deviceName).orEmpty().toList() }
                 for((id,path,subtitlesOnly) in requests) {
+                    if(id==ASK) continue // A film was waiting, not a folder: it is played again by its viewer.
                     // Query the authoritative grant; immutable PendingIntents need no fill-in extras.
                     if(runCatching { manager().hasPermission(device) }.getOrDefault(false)) browse(id,path,subtitlesOnly)
                     else emit(id,JSONObject().put("source","local").put("state","error").put("path",path).put("error","USB access denied").toString())
@@ -164,7 +169,15 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
         require(parsed.scheme=="usb" && parsed.query==null && parsed.fragment==null && parsed.userInfo==null)
         return sessions.values.firstOrNull { it.token==parsed.authority } ?: throw IOException("USB storage unavailable")
     }
-    private class AccessNeeded(val session: Session): IOException("USB access denied")
+    private class AccessNeeded(val session: Session): IOException(UsbClaimPolicy.DENIED)
+    /** A film opened from the history never passed a folder, where the system's question is asked. It failed with
+     *  the question unasked, every time. Only the viewer's own opening calls this: covers and the
+     *  preparation of neighbouring files must not raise a system window. */
+    fun askAccess(error: Throwable) {
+        val needed=generateSequence(error) { it.cause }.take(8).filterIsInstance<AccessNeeded>().firstOrNull() ?: return
+        val asked=runCatching { request(ASK,"",needed.session,needed.session.generation.get(),false) }.isSuccess
+        if(PlaybackPrivacy.diagnostics) android.util.Log.i("ThruUsb", "permission asked for a film asked=$asked")
+    }
     /** "old token/partition" -> the live session and partition key that now carry that volume. */
     private val relocated=mutableMapOf<String,Pair<Session,String>>()
     /**
@@ -312,7 +325,7 @@ internal class UsbStorage(private val host: () -> Activity?, private val emit: (
             }
         }
     }
-    private fun replyError(id: Int,path: String,error: String) = emit(id,JSONObject().put("source","local").put("state","error").put("path",path).put("error",error).toString())
+    private fun replyError(id: Int,path: String,error: String) = if(id==ASK) Unit else emit(id,JSONObject().put("source","local").put("state","error").put("path",path).put("error",error).toString())
     internal class PartitionReader(val disk: UsbBlocks,val part: UsbPartitions.Partition,val alive: ()->Boolean) {
         private val cache=object:LinkedHashMap<Long,ByteArray>(64,0.75f,true) { override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Long,ByteArray>?)=size>64 }
         val length=part.count*disk.sectorSize

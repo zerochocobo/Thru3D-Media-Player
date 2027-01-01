@@ -5,7 +5,9 @@ never filters a previously installed map. The sharp tiling scans, seat maps
 and mesh UVs are deliberately left alone.
 """
 import shutil
+import subprocess
 import time
+from pathlib import Path
 
 import bpy
 import numpy as np
@@ -124,6 +126,10 @@ def install_light_maps(staging, destination):
             image.filepath_raw = str(ready)
             image.file_format = 'JPEG'
             image.save(quality=99)
+            if grand and name == 'cinema_light.jpg':
+                # Dots too close together for _without_specks, on the wall cloth of two corners.
+                subprocess.run([shutil.which('python') or shutil.which('python3'), str(Path(__file__).with_name('clean_wall_specks.py')),
+                                str(staging / 'cinema.glb'), str(ready)], check=True)
             place(ready, dst)
         finally:
             bpy.data.images.remove(image)

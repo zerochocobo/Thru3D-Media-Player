@@ -1,6 +1,7 @@
 extends "res://tests/test_live_interpretation.gd"
 ## Models that come after the install: the archives, and the language and version they serve.
 const Packs := preload("res://scripts/listening_packs.gd")
+const LivePacks := preload("res://scripts/live_caption_packs.gd")
 const Downloads := preload("res://scripts/model_packs.gd")
 const Tasks := preload("res://scripts/subtitle_tasks.gd")
 
@@ -12,7 +13,7 @@ class Store extends Downloads:
 	func _init(folder: String, packs: Dictionary) -> void: _setup(folder, packs)
 
 func settle(item: RefCounted) -> void:
-	while item.packs.busy(): await process_frame
+	while item.packs.busy() or item.live_packs.busy(): await process_frame
 	check(item.poll_download(), "Download completion notified")
 
 func wait(store: Node) -> void:
@@ -23,6 +24,51 @@ static func erase(path: String) -> void:
 	for name in DirAccess.get_directories_at(path): erase(path.path_join(name))
 	for name in DirAccess.get_files_at(path): DirAccess.remove_absolute(path.path_join(name))
 	DirAccess.remove_absolute(path)
+
+## Screen mirroring fetches, uses and removes recognizers of its own.
+func check_mirror(item: RefCounted, video: Node, archive: PackedByteArray, spec: Dictionary) -> void:
+	var live: LivePacks = item.live_packs
+	# Use the local archive with a non-routable queue target, as for film packs.
+	live.sites = [["example.invalid", 443, true, "/models/"]]
+	var card := func() -> Dictionary: return item.speech_state().versions[0]
+	check(LivePacks.catalog.keys() == ["en", "ja", "zh"] and LivePacks.catalog.values().all(func(row): return row.files.size() == 1 and row.bytes > 30000000), "One file for each mirrored language")
+	check(live.directory.get_file() == "listening_live" and live.directory.get_base_dir() == item.packs.directory.get_base_dir(), "Beside the film languages, not among them")
+	var original := {}
+	for code in LivePacks.catalog:
+		original[code] = LivePacks.catalog[code]
+		LivePacks.catalog[code] = spec.duplicate(true); live.row(code).tiers.all = LivePacks.catalog[code]
+	DirAccess.make_dir_recursive_absolute(live.directory)
+	item._versions.erase("ja"); item.set_option("listening_source", "ja")
+	video.cast_token = 21
+	item.reset_source("https://example.invalid/live")
+	check(item.backend() == "moonshine", "A cast that can be read ahead keeps the films' recognizer")
+	video.cast_token = 22
+	item.reset_source("airplayvideo://22")
+	check(item.backend() == "tinyasr" and item.source == "ja" and item._missing(), "Mirroring asks for its own, whatever films have")
+	var speech: Dictionary = item.speech_state()
+	check(speech.languages.map(func(row): return [row.value, row.ready]) == [["ja", false], ["en", false], ["zh", false]] and speech.versions.size() == 1, "Three languages, one version")
+	check(card.call().id == "tinyasr" and card.call().state == "missing" and not card.call().removable, "And nothing of it is here yet")
+	check(not item.set_option("listening_model", "moonshine") and not item.set_option("listening_model", "sensevoice"), "The films' versions are not offered")
+	check(Listening.speech_label({"listening_source": "ja", "listening_model_available": true, "listening_model": "tinyasr"}) == Listening.language_name("ja"), "Its button names the language alone")
+	FileAccess.open(live.directory.path_join("fixture.zip"), FileAccess.WRITE).store_buffer(archive)
+	check(item.set_option("listening_model", "tinyasr") and live.busy() and not item.packs.busy() and item.downloading(), "One press fetches it")
+	await settle(item)
+	check(live.installed("ja") and not item._missing() and card.call().state == "current" and not item.enabled, "Ready to use, captions still off")
+	check(item._versions.get("ja") == null and not item.supports_language("tinyasr", "ja"), "Films do not learn of it")
+	check(item.set_option("listening_source", "en") and item.source == "ja" and item.speech_state().language == "en" and card.call().state == "missing", "Another language is another download")
+	item.set_option("listening_model", "dismiss")
+	item.enabled = true
+	check(not card.call().removable and not item.set_option("listening_model", "remove_tinyasr"), "Not removed while it is listening")
+	item.enabled = false
+	check(card.call().removable and item.set_option("listening_model", "remove_tinyasr") and card.call().state == "remove", "Removing asks first")
+	check(item.set_option("listening_model", "erase") and not live.has_files("ja") and card.call().state == "missing", "Removed")
+	item._failed_packs["tinyasrja"] = true
+	check(item.packs.installed("ja") == item._downloaded.has("ja"), "A damaged one says nothing about the films' file")
+	item._failed_packs.clear()
+	video.cast_token = 0
+	item.reset_source()
+	check(item.backend() != "tinyasr" and item.speech_state().versions.all(func(v): return v.id != "tinyasr"), "Films never see it")
+	for code in original: LivePacks.catalog[code] = original[code]
 
 static func pack(path: String, members: Dictionary) -> void:
 	var zip := ZIPPacker.new()
@@ -191,6 +237,7 @@ func run() -> void:
 	item.set_option("listening_model", "moonshine")
 	await settle(item)
 	check(item.source == "de", "Retry succeeds")
+	await check_mirror(item, video, archive, spec)
 	for code in original: Packs.catalog[code] = original[code]
 	erase(dir)
 	video.queue_free()

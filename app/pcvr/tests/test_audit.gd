@@ -153,7 +153,7 @@ func run() -> void:
 	v.close_video()
 	var sidecar := preload("res://pcvr/captions.gd").new()
 	var sup := sample.path_join("synthetic-pgs.sup")
-	check(menu.SubtitleSources.valid_uri(sidecar.source_uri(sample.path_join("different.idx"))) and not menu.SubtitleSources.valid_uri("smb://server/dir/different.idx") and not menu.SubtitleSources.valid_uri("file:////server/dir/different.sup"),"Restrict bitmap captions to local drives")
+	check(menu.SubtitleSources.valid_uri(sidecar.source_uri(sample.path_join("different.idx"))) and menu.SubtitleSources.valid_uri("smb://server/dir/different.idx") and not menu.SubtitleSources.valid_uri("file:////server/dir/different.sup"),"Restrict bitmap captions to local drives")
 	check(v.open_local(uri,"Test",0,false) and await wait_for(func():return v._frame_ready),"Video for external bitmap picker")
 	app.settings.set_value("subtitles","browse_location",{"source":"local","local":[{"id":sample.substr(0,3),"title":"Root"},{"id":sample,"title":"Sample"}]})
 	app._begin_subtitle_browse()

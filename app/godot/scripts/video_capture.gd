@@ -126,6 +126,8 @@ func export_loop(segment: Dictionary) -> bool:
 			audio.audio_index = -2 # Auto: let the independent reader discover the source audio.
 	var request := {"kind": "clip", "uri": video.local_uri, "mode": mode(true), "loop_id": str(segment.id),
 		"start_us": int(segment.a_ms) * 1000, "end_us": int(segment.b_ms) * 1000}
+	# The file's own picture is not laid out as the film is shown: other players must not be told it is.
+	if View.eyes_apart(video) or video.get("youtube_eac") == true: request["unmarked"] = true
 	request.merge(audio)
 	request.merge(_naming(name_rule))
 	_add_view(request)
@@ -265,6 +267,7 @@ func tick() -> void:
 			if int(recording.get("id", 0)) == int(id): recording.clear()
 		if result.has("progress") and (jobs[id].has("loop_id") or jobs[id].get("saving", false)):
 			jobs[id].progress = maxi(int(jobs[id].get("progress", 0)), clampi(int(result.progress), 0, 99))
+		jobs[id]["publishing"] = bool(result.get("publishing", false))
 		if result.get("state", "saving") not in ["saved", "exists", "error", "cancelled"]: continue
 		var loop_export: bool = jobs[id].has("loop_id")
 		var whole: bool = result.get("both_eyes", false) or result.get("other_eye", false) or jobs[id].get("refused", false)
@@ -303,16 +306,17 @@ func _sample_pip(now: int) -> void:
 ## The persistent HUD needs only local state, never native capability or frame-readiness queries.
 func status() -> Dictionary:
 	var active := not recording.is_empty()
-	var exports := {}; var progress := -1; var cancelling := false
+	var exports := {}; var progress := -1; var cancelling := false; var publishing := false
 	for job in jobs.values():
 		if job.has("loop_id") or job.get("saving", false):
 			progress = int(job.get("progress", 0))
 			if job.has("loop_id"): exports[job.loop_id] = progress
 			cancelling = bool(job.get("cancelling", false))
+			publishing = bool(job.get("publishing", false)) # written already: nothing left to call off
 	return {"recording": active, "paused": active and not _playing(),
 		"duration_ms": maxi(0, (int(recording.get("end_us", 0)) - int(recording.get("start_us", 0))) / 1000),
 		"picture_busy": busy("screenshot"), "clip_busy": busy("clip"), "notice": notice, "loop_exports": exports, "export_progress": progress,
-		"export_cancellable": progress >= 0, "export_cancelling": cancelling}
+		"export_cancellable": progress >= 0 and not publishing, "export_cancelling": cancelling}
 
 func snapshot() -> Dictionary:
 	var value := status()

@@ -14,6 +14,7 @@ namespace ps5 {
 // Open, read and close on one thread, or in turn.
 class Echo {
     int fd = -1;
+    bool v6 = false;                    // the same message with other numbers
     uint16_t sequence = 0;
     int64_t sent = 0, answered = 0;     // microseconds
     double average = -1;
@@ -30,7 +31,7 @@ class Echo {
             message.msg_control = extra;
             message.msg_controllen = sizeof(extra);
             if (recvmsg(fd, &message, MSG_DONTWAIT) < static_cast<ssize_t>(sizeof(reply))) return;
-            if (reply.type != ICMP_ECHOREPLY || ntohs(reply.un.echo.sequence) != sequence) continue;
+            if (reply.type != (v6 ? 129 : ICMP_ECHOREPLY) || ntohs(reply.un.echo.sequence) != sequence) continue;
             for (auto* item = CMSG_FIRSTHDR(&message); item; item = CMSG_NXTHDR(&message, item)) {
                 if (item->cmsg_level != SOL_SOCKET || item->cmsg_type != SCM_TIMESTAMP) continue;
                 timeval at{};
@@ -50,13 +51,17 @@ public:
     }
     void open(const char* address) {
         close();
-        sockaddr_in to{};
-        to.sin_family = AF_INET;
-        if (inet_pton(AF_INET, address, &to.sin_addr) != 1) return;
-        fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_ICMP);
+        sockaddr_in to4{};
+        sockaddr_in6 to6{};
+        to4.sin_family = AF_INET;
+        to6.sin6_family = AF_INET6;
+        v6 = inet_pton(AF_INET6, address, &to6.sin6_addr) == 1;
+        if (!v6 && inet_pton(AF_INET, address, &to4.sin_addr) != 1) return;
+        const auto to = v6 ? reinterpret_cast<sockaddr*>(&to6) : reinterpret_cast<sockaddr*>(&to4);
+        fd = socket(to->sa_family, SOCK_DGRAM | SOCK_CLOEXEC, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP);
         const int on = 1;
         if (fd >= 0 && (setsockopt(fd, SOL_SOCKET, SO_TIMESTAMP, &on, sizeof(on)) ||
-                connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)))) close();
+                connect(fd, to, v6 ? sizeof(to6) : sizeof(to4)))) close();
     }
     // -1 until the console has answered, and again once it has been silent for five seconds.
     int milliseconds() {
@@ -65,7 +70,7 @@ public:
         const auto at = now();
         if (at - sent >= 1000000 || at < sent) {
             icmphdr ask{};
-            ask.type = ICMP_ECHO;
+            ask.type = v6 ? 128 : ICMP_ECHO;
             ask.un.echo.sequence = htons(++sequence);
             sent = at;
             send(fd, &ask, sizeof(ask), MSG_DONTWAIT);

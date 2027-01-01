@@ -95,6 +95,31 @@ func cutouts(person: String) -> void:
 	check(photo._pc_cut_grid(Vector2(8192,4096),0,true)==Vector2i(2,1) and photo._pc_cut_grid(Vector2(4096,4096),2,true)==Vector2i(2,2)
 		and photo._pc_cut_grid(Vector2(8192,4096),1,true)==Vector2i(2,1) and photo._pc_cut_grid(Vector2(3000,1000),0,false)==Vector2i(1,1),"Shares of a wide eye")
 
+## Edge stretching: a near map for each eye, side by side, and turned with the picture.
+func stretched() -> void:
+	var source := Image.create_empty(960,540,false,Image.FORMAT_RGB8)
+	for y in 540:
+		for x in 960: source.set_pixel(x,y,Color(0.25+0.1*((x/24+y/24)%2),0.35,0.45))
+	source.fill_rect(Rect2i(360,120,240,420),Color(0.85,0.7,0.55))
+	check(await open(save(source,"stretched.png")),"Open a still to stretch")
+	photo.set_fill_mode("stretch")
+	check(photo.set_depth(true) and await wait(func(): return photo.depth_enabled and photo._pc_id==0),"Depth of the stretched still")
+	var side: int = photo._pc_model_size.x
+	for turned in 2:
+		if turned:
+			photo.rotate_clockwise()
+			check(await wait(func(): return photo.depth_enabled and not photo._rotation_preview),"Depth of the turned still")
+			for i in 5: await process_frame
+		var near: Texture2D = photo.material.get_shader_parameter("depth_texture")
+		check(near!=null and Vector2i(near.get_size())==Vector2i(side*2,side) and photo._pc_depth.pair.output==null,"A map for each eye, turned %d"%turned)
+		if near==null: return
+		var both := near.get_image()
+		check(both.get_region(Rect2i(0,0,side,side)).get_data()!=both.get_region(Rect2i(side,0,side,side)).get_data(),"The eyes' maps differ, turned %d"%turned)
+		check(photo.material.get_shader_parameter("depth_shift_axis")==(Vector2.UP if turned else Vector2.RIGHT),"The eyes separate across the turned picture %d"%turned)
+		check(photo._display_depth_data.image.get_size()==Vector2i(side,side),"One map for the 3D scene, turned %d"%turned)
+	await shot("stretched")
+	photo.set_depth(false)
+
 func run() -> void:
 	if not OS.get_user_data_dir().contains("Thru3D-PCVR-Test"):
 		quit(2)
@@ -113,6 +138,7 @@ func run() -> void:
 	current_scene = app
 	photo = app.photo
 	await cutouts(person)
+	await stretched()
 	photo.close_image()
 	app.queue_free()
 	await process_frame

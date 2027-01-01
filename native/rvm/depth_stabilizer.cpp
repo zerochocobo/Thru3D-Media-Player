@@ -314,16 +314,21 @@ void DepthStabilizer::band(const float* inv, int frame_step) {
     // No depth in this frame: keep the shot's band (process() repeats the previous map).
     if (!(phi - plo > kFlatBand * span)) { flat_ = true; return; }
     const float jump = std::max(std::fabs(plo - lo_), std::fabs(phi - hi_)) / span;
-    if (jump >= kNormReset) {
+    if (jump >= kNormReset && !ruler_) {
         // Relative model outputs can change scale/bias without a change of shot. Rebase the
         // normalization immediately, but keep the already normalized temporal/motion history.
         // Actual RGB scene cuts reset it in process(); a model range jump is not a scene cut.
         lo_ = plo; hi_ = phi;
         return;
     }
-    const float a = rate(std::min(1.f, kNormAlpha * speed_), frame_step);
-    lo_ = (1 - a) * lo_ + a * plo;
-    hi_ = (1 - a) * hi_ + a * phi;
+    const float a = ruler_ ? rate(kRulerDrift, frame_step) : rate(std::min(1.f, kNormAlpha * speed_), frame_step);
+    float low = a, high = a;
+    if (ruler_) { // wider soon, narrower slowly: what comes nearer than the shot has shown must not be cut flat
+        if (plo < lo_ - kRulerMargin * span) low = rate(kRulerWiden, frame_step);
+        if (phi > hi_ + kRulerMargin * span) high = rate(kRulerWiden, frame_step);
+    }
+    lo_ = (1 - low) * lo_ + low * plo;
+    hi_ = (1 - high) * hi_ + high * phi;
 }
 
 // The scene is the unit of depth: its first frame sets the scale, and every later frame of the
@@ -333,7 +338,7 @@ void DepthStabilizer::band(const float* inv, int frame_step) {
 bool DepthStabilizer::anchor(const float* inv, int frame_step) {
     const size_t n = static_cast<size_t>(w_) * h_;
     anchored_ = false;
-    if (!(still_hold_ > 0) || !initialized_ || held_.size() != n || !have_small_ || resid_small_.size() != small_cur_.size()) return false;
+    if (ruler_ || !(still_hold_ > 0) || !initialized_ || held_.size() != n || !have_small_ || resid_small_.size() != small_cur_.size()) return false;
     const float span = range();
     if (!(span > 1e-12f)) return false;
     const float s0 = 1.f / span, b0 = -lo_ * s0;
@@ -578,7 +583,7 @@ void DepthStabilizer::stabilize(int frame_step) {
         if (c > 0.02f && c < 0.98f && q > 0.02f && q < 0.98f) { count += 1; sc += c; sp += q; sc2 += c * c; sp2 += q * q; }
     }
     float scale = 1, bias = 0;
-    if (!anchored_ && count >= std::max(128.0, n * 0.05)) { // the anchor already fitted this frame to the scene
+    if (!ruler_ && !anchored_ && count >= std::max(128.0, n * 0.05)) { // the anchor already fitted this frame to the scene
         const double mc = sc / count, mp = sp / count;
         const double vc = std::max(sc2 / count - mc * mc, 0.0), vp = std::max(sp2 / count - mp * mp, 0.0);
         if (vc > 1e-6 && vp > 1e-6) {
@@ -697,6 +702,79 @@ void DepthStabilizer::hold_detail(const float* rgb, int frame_step, float* near)
     previous_rgb_.assign(rgb, rgb + 3*n);
 }
 
+bool DepthCuts::suspect(const float* rgb, int frame_step) {
+    step_ = std::max(1, frame_step);
+    eye_.look(rgb, step_);
+    return eye_.last_cut_;
+}
+
+std::vector<float> DepthCuts::small(const float* inv, float* spread) const {
+    std::vector<float> whole(inv, inv + static_cast<size_t>(eye_.w_) * eye_.h_), out;
+    for (auto& v : whole) if (!std::isfinite(v)) v = 0.f;
+    area(whole, eye_.w_, eye_.h_, out, kLayoutW, kLayoutH);
+    auto sorted = out;
+    const auto at = [&](float q) { const auto nth = sorted.begin() + static_cast<long>(q * (sorted.size() - 1)); std::nth_element(sorted.begin(), nth, sorted.end()); return *nth; };
+    const float low = at(0.05f);
+    *spread = at(0.95f) - low;
+    return out;
+}
+
+float DepthCuts::found_again() const {
+    constexpr int W = 96, H = 56, B = 8, R = 14; // blocks of 8 pixels, looked for up to 14 away
+    if (!eye_.have_small_ || eye_.small_prev_.size() != eye_.small_cur_.size()) return 0.f;
+    std::vector<float> was, now;
+    area(eye_.small_prev_, eye_.sw_, eye_.sh_, was, W, H);
+    area(eye_.small_cur_, eye_.sw_, eye_.sh_, now, W, H);
+    int blocks = 0, found = 0;
+    for (int by = 0; by + B <= H; by += B) for (int bx = 0; bx + B <= W; bx += B) {
+        float mean = 0, square = 0;
+        for (int y = 0; y < B; ++y) for (int x = 0; x < B; ++x) { const float v = was[(by + y) * W + bx + x]; mean += v; square += v * v; }
+        mean /= B * B;
+        const float dev = square - mean * mean * B * B;
+        if (dev < 9.f * B * B) continue; // no texture: it would be found anywhere
+        ++blocks;
+        bool hit = false;
+        for (int r = 0; r <= R && !hit; ++r) for (int dy = -r; dy <= r && !hit; ++dy)
+            for (int dx = -r; dx <= r; dx += dy == -r || dy == r || r == 0 ? 1 : 2 * r) { // the ring at distance r
+                const int y0 = by + dy, x0 = bx + dx;
+                if (y0 < 0 || x0 < 0 || y0 + B > H || x0 + B > W) continue;
+                float a = 0, aa = 0, ab = 0;
+                for (int y = 0; y < B; ++y) for (int x = 0; x < B; ++x) {
+                    const float u = now[(y0 + y) * W + x0 + x], v = was[(by + y) * W + bx + x];
+                    a += u; aa += u * u; ab += u * v;
+                }
+                const float other = aa - a * a / (B * B), both = ab - a * mean;
+                if (other > 0 && both > 0 && both * both > 0.64f * other * dev) { hit = true; break; } // correlation above 0.8
+            }
+        found += hit;
+    }
+    return blocks > 5 ? static_cast<float>(found) / blocks : 0.f;
+}
+
+bool DepthCuts::confirm(const float* alone) const {
+    if (layout_.empty()) return true;
+    float spread = 0;
+    const auto now = small(alone, &spread);
+    // A black or white frame has no depth and no scene of its own: the one before waits for what comes after it.
+    if (!(spread > DepthStabilizer::kFlatBand * spread_)) return false;
+    if (found_again() < kFoundAgain) return true;
+    double a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+    for (size_t i = 0; i < now.size(); ++i) { const double u = now[i], v = layout_[i]; a += u; b += v; aa += u * u; bb += v * v; ab += u * v; }
+    const double n = static_cast<double>(now.size()), va = aa - a * a / n, vb = bb - b * b / n;
+    return !(va > 0 && vb > 0 && ab - a * b / n > kSameLayout * std::sqrt(va * vb));
+}
+
+void DepthCuts::settle(bool cut, const float* inv) {
+    const bool suspected = eye_.last_cut_;
+    eye_.last_cut_ = cut;
+    eye_.settle(step_, suspected && !cut);
+    float spread = 0;
+    auto now = small(inv, &spread);
+    if (!cut && !layout_.empty() && !(spread > DepthStabilizer::kFlatBand * spread_)) return; // see confirm()
+    layout_.swap(now); spread_ = spread;
+    eye_.small_prev_ = eye_.small_cur_; eye_.have_small_ = true;
+}
+
 void DepthStabilizer::ease_far(float* near) const {
     if (!far_ease_ || !(floor_ > 0)) return;
     const float gain = std::clamp(depth_ / floor_, 0.f, 1.f);
@@ -704,13 +782,10 @@ void DepthStabilizer::ease_far(float* near) const {
     for (size_t p = 0; p < n; ++p) near[p] *= gain * (1.f - kFarPress * std::max(1.f - near[p] / kFarKnee, 0.f));
 }
 
-void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step, float* near) {
-    const size_t n = static_cast<size_t>(w_) * h_;
-    frame_step = std::max(1, frame_step);
-    timing_ = {};
-    auto started = Clock::now();
+void DepthStabilizer::look(const float* rgb, int frame_step) {
+    const auto started = Clock::now();
     const bool candidate = scene_cut(rgb, frame_step);
-    const bool compared = have_ref_ && hist_distance_ > 0;
+    compared_ = have_ref_ && hist_distance_ > 0;
     timing_.scene_ms = elapsed(started);
     motion(rgb);
     since_cut_ = std::min(since_cut_ + frame_step, 1 << 20);
@@ -726,10 +801,18 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
     // A scene whose picture has not changed has not ended: in a near-black shot hue and saturation are
     // noise, and the colour distance jumped with a gray change below 1 of 255.
     if (last_cut_ && have_small_ && mc_residual_ < kCutMinResidual) last_cut_ = false;
+}
+
+void DepthStabilizer::settle(int frame_step, bool denied) {
+    if (denied) { // the picture jumped, but the scene goes on: compare with how it looks now
+        last_cut_ = false; ref_hist_ = hist_; cooldown_left_ = 0; since_cut_ = 0; residual_level_ = mc_residual_;
+        previous_distance_ = 0.f;
+        return;
+    }
     // A cut re-seeds the reference; PTMediaServer then resets the detector (and its cooldown) and
     // steps it again on the same frame, so no cooldown follows a cut.
     if (last_cut_) { ref_hist_ = hist_; cooldown_left_ = 0; }
-    else if (compared) follow_reference(frame_step);
+    else if (compared_) follow_reference(frame_step);
     previous_distance_ = last_cut_ ? 0.f : hist_distance_;
     if (last_cut_) residual_level_ = 0;
     else if (mc_residual_ > 0) {
@@ -737,11 +820,26 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
         residual_level_ = residual_level_ > 0 ? residual_level_ * (1 - r) + mc_residual_ * r : mc_residual_;
     }
     if (last_cut_) since_cut_ = 0;
+}
+
+void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step, float* near) {
+    const size_t n = static_cast<size_t>(w_) * h_;
+    frame_step = std::max(1, frame_step);
+    timing_ = {};
+    const int known = known_cut_;
+    known_cut_ = -1;
+    if (known < 0) {
+        look(rgb, frame_step);
+        settle(frame_step);
+    } else {
+        motion(rgb);
+        last_cut_ = known > 0;
+    }
     if (last_cut_) { growth_.clear(); open_.clear(); }
     if (last_cut_) { have_band_ = false; initialized_ = false; have_small_ = false; have_scale_ = false; ++cuts_; }
     // A flat first estimate after a cut has no valid detail to repeat.
     if (last_cut_ && detail_hold_) { previous_rgb_.clear(); last_near_.clear(); }
-    started = Clock::now();
+    auto started = Clock::now();
     band(inv, frame_step);
     timing_.band_ms = elapsed(started);
     if (flat_ && last_near_.size() == n) {

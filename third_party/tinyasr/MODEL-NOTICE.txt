@@ -1,0 +1,14 @@
+TinyASR speech recognition models
+https://github.com/dkaraush/tinyasr
+
+Downloads for screen mirroring
+  English     en-ru-uk.tzf
+  Japanese    ja.tzf
+  Mandarin    zh.tzf
+
+Copyright of the TinyASR authors. The models and the library are licensed under the
+Apache License 2.0, whose text follows. The models are the published files, unchanged;
+the library in this player is modified (native/tinyasr).
+
+The models were trained primarily on YODAS v3 (ESPnet, CC BY 3.0,
+https://huggingface.co/datasets/espnet/yodas3), a corpus of Creative Commons-licensed audio.

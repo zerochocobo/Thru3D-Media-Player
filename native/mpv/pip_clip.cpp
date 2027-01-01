@@ -76,6 +76,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_vrpassthroughplayer_plugin_PipCli
         return !env->ExceptionCheck();
     }catch(...){return false;}
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNative_mux(JNIEnv* env,jclass,jstring video,jstring source,jstring output,jstring mode,jintArray eye,jboolean pip,jobject cancelled) {
-    try{quest::pipclip::mux(text(env,video),text(env,source),text(env,output),text(env,mode),cancel(env,cancelled),quest::capture::eye_cut(env,eye),pip==JNI_TRUE);return true;}catch(...){return false;}
+/** Empty once written, else why not (capture::save_failure). */
+extern "C" JNIEXPORT jstring JNICALL Java_org_vrpassthroughplayer_plugin_PipClipNative_mux(JNIEnv* env,jclass,jstring video,jstring source,jstring output,jstring mode,jintArray eye,jboolean pip,jobject cancelled) {
+    const char* stage="";std::string problem;
+    try{quest::pipclip::mux(text(env,video),text(env,source),text(env,output),text(env,mode),cancel(env,cancelled),quest::capture::eye_cut(env,eye),pip==JNI_TRUE,&stage);}
+    catch(const std::exception& error){problem=quest::capture::save_failure(error,stage);}
+    catch(...){problem="{\"state\":\"error\"}";}
+    return env->ExceptionCheck()?nullptr:env->NewStringUTF(problem.c_str());
 }

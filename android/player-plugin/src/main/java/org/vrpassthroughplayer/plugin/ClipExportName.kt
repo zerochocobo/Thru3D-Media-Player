@@ -3,8 +3,10 @@ package org.vrpassthroughplayer.plugin
 import java.io.File
 import java.util.Locale
 
-/** Stable source/range names; both lossless containers share one duplicate identity. */
+/** Stable source/range names; the lossless containers share one duplicate identity. */
 internal object ClipExportName {
+    /** What a clip can be saved as, in the order an existing one is looked for. */
+    val CONTAINERS = linkedMapOf("mp4" to "video/mp4", "mov" to "video/quicktime", "mkv" to "video/x-matroska")
     data class Existing(val name: String, val uri: String, val directory: String = "")
 
     fun base(sourceName: String, startUs: Long, endUs: Long): String {
@@ -28,7 +30,7 @@ internal object ClipExportName {
     }
 
     fun existing(directory: File, base: String, indexed: (String) -> Existing?): Existing? {
-        for (extension in listOf("mp4", "mkv")) {
+        for (extension in CONTAINERS.keys) {
             val name = "$base.$extension"
             indexed(name)?.let { return it }
             val file = File(directory, name)

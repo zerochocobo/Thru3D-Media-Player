@@ -3,6 +3,7 @@ extends Node3D
 const Geometry := preload("res://scripts/video_geometry.gd")
 const ProjectedSubtitles := preload("res://scripts/projected_subtitles.gd")
 const Menu := preload("res://scripts/ray_menu.gd")
+const Letters := preload("res://scripts/danmaku_letters.gd")
 const RING := 0
 const RAIN := 1
 # Text sizes are defined at RADIUS. Each comment gets its own distance, so stereo
@@ -14,11 +15,13 @@ const RAIN_NEAR := 2.3
 const RAIN_FAR := 5.4
 const RAIN_JITTER := 0.3
 const FALLOFF := 0.3
-# About 1.9° per em at RADIUS. The raster stays close to the eye-buffer size, so it
-# needs no mipmaps (font atlas uploads would have to rebuild them on every new glyph).
-const FONT_SIZE := 48
-const PIXEL_SIZE := 0.0023
-const OUTLINE_SIZE := 6
+# About 1.9° per em at RADIUS. The eye buffer shows an em at 15 to 40 pixels, so a smaller copy of the
+# glyphs (mipmaps) only softened them: a fifth of the edge contrast. Without one the raster must stay near
+# twice what is shown, or moving text shimmers: older headsets, with their smaller eye buffers, take the
+# small one. Both sizes are odd, which keeps this atlas apart from the menu's text.
+const EM := 0.1104
+const FONT_SIZES := [37, 49]
+const SMALL_EYE := 1700.0
 const GAP := 0.3
 const MAX_WIDTH := 2.4
 const RAIN_CHARACTERS := 14
@@ -44,6 +47,12 @@ const OUTSIDE_REACH := 0.35
 const LANES := [[12, 22, 32], [20, 36, 50]]
 const LIVE_LIMIT := [[200, 400, 700], [160, 320, 560]]
 const REACH_MARGIN := 0.55
+# Characters are drawn ahead on a thread, most used first, into one large atlas page for the text and one
+# for its outline. The engine's own pages hold under a hundred each, every page is a draw of its own, and
+# every new character held the frame up to draw it and send its page again.
+const PAGE := 2048
+const PAGE_LEAST := 200 # fewer characters than this are not worth a page
+const INK_LIMIT := 3000
 # The anchor eases after the viewer once they move or the picture turns beyond these
 # (metres, radians), and jumps with a scene change or a seat move.
 const FOLLOW_REACH := 0.35
@@ -61,7 +70,6 @@ var _density := 1
 var _lanes := PackedFloat32Array()
 var _tails: Array = []
 var _comments: Array[Dictionary] = []
-var _pool: Array[Label3D] = []
 var _eyes: Array[Vector3] = []
 # Five cone sides per guard, flattened for the per-frame test. Zero planes never separate.
 var _guard_eyes := PackedVector3Array()
@@ -70,16 +78,102 @@ var _guard_reach := PackedFloat32Array()
 var _guard_planes := PackedVector3Array()
 var _panorama_forward := Vector3.ZERO
 var _panorama_cos := 0.0
-var _pivot := Node3D.new()
+var _letters := Letters.new()
 var _font: Font
 var _line := 0.0
 var _frame := 0
 var _following := false
 var _alpha := 1.0
 var _placement := "around"
+# The atlas belongs to the font and outlives a film. Only the thread touches these while it runs.
+static var _inked := {}
+static var _inked_font: Font
+static var _inked_size := 0
+static var _paged := false
+static var font_size: int = FONT_SIZES[1]
+static var outline_size := 6
+var _pixel := EM / font_size
+var _ink_thread := Thread.new()
+var _ink_queue: Array = []
+var _ink_stop := false
 
 func _init() -> void:
-	add_child(_pivot)
+	add_child(_letters)
+
+func _exit_tree() -> void:
+	drop_ink()
+	if _ink_thread.is_started(): _ink_thread.wait_to_finish()
+
+## Draws the characters of these lists of comments ahead. Nothing may be fed while [inking].
+func ink(lists: Array) -> void:
+	_ink_queue.append_array(lists)
+	inking()
+
+func inking() -> bool:
+	if _ink_thread.is_started():
+		if _ink_thread.is_alive(): return true
+		_ink_thread.wait_to_finish()
+		_ink_stop = false
+	if _ink_queue.is_empty(): return false
+	_measure()
+	var lists := _ink_queue
+	_ink_queue = []
+	return _ink_thread.start(_draw_ink.bind(_font, lists), Thread.PRIORITY_LOW) == OK
+
+func drop_ink() -> void:
+	_ink_queue = []
+	_ink_stop = _ink_thread.is_started()
+
+func _draw_ink(font: Font, lists: Array) -> void:
+	if font != _inked_font or font_size != _inked_size:
+		_inked_size = font_size
+		_inked_font = font
+		_inked = {}
+		_paged = false
+	var used := {"…": 1, "︙": 1}
+	for items: Array in lists:
+		for item: Array in items:
+			if _ink_stop: return
+			for character in str(item[1]): used[character] = int(used.get(character, 0)) + 1
+	var order: Array = used.keys().filter(func(character: String) -> bool: return not _inked.has(character))
+	order.sort_custom(func(a: String, b: String) -> bool: return used[a] > used[b])
+	order.resize(mini(order.size(), maxi(0, INK_LIMIT - _inked.size())))
+	if not _paged: _add_pages(font, order)
+	var server := TextServerManager.get_primary_interface()
+	var drawn := []
+	for from in range(0, order.size(), 64):
+		if _ink_stop: break
+		var some := order.slice(from, from + 64)
+		for glyph: Dictionary in _glyphs(font, "".join(some)):
+			for outline in [0, outline_size]: server.font_render_glyph(glyph.font_rid, Vector2i(font_size, outline), glyph.index)
+			drawn.append(glyph)
+		for character in some: _inked[character] = true
+	# Asking for a glyph's texture sends its page, once now that the page is complete.
+	for glyph: Dictionary in drawn:
+		for outline in [0, outline_size]: server.font_get_glyph_texture_rid(glyph.font_rid, Vector2i(font_size, outline), glyph.index)
+
+static func _glyphs(font: Font, text: String) -> Array:
+	var line := TextLine.new()
+	line.add_string(text, font, font_size)
+	return TextServerManager.get_primary_interface().shaped_text_get_glyphs(line.get_rid()).filter(
+		func(glyph: Dictionary) -> bool: return glyph.font_rid.is_valid() and glyph.index != 0)
+
+## Large pages for the font that has the Chinese, Japanese or Korean characters, whichever that is here.
+static func _add_pages(font: Font, order: Array) -> void:
+	var wide := order.filter(func(character: String) -> bool: return character.unicode_at(0) >= 0x2E80 and character.unicode_at(0) < 0xE000)
+	if wide.size() < PAGE_LEAST: return
+	var found := _glyphs(font, wide[0])
+	if found.is_empty(): return
+	_paged = true
+	var server := TextServerManager.get_primary_interface()
+	var rid: RID = found[0].font_rid
+	for outline in [0, outline_size]:
+		var size := Vector2i(font_size, outline)
+		# The character just looked up has started a small page, and pages fill in order.
+		if server.font_get_glyph_list(rid, size).size() <= 2:
+			server.font_clear_glyphs(rid, size)
+			server.font_clear_textures(rid, size)
+		server.font_set_texture_image(rid, size, server.font_get_texture_count(rid, size), Image.create_empty(PAGE, PAGE, false, Image.FORMAT_LA8))
 
 func configure(mode: int, density: int, placement: String = "around") -> void:
 	if mode != _mode: clear()
@@ -90,10 +184,7 @@ func configure(mode: int, density: int, placement: String = "around") -> void:
 ## 0 is opaque. Text and outline fade together.
 func set_transparency(percent: float) -> void:
 	_alpha = 1.0 - clampf(percent, 0.0, 90.0) / 100.0
-	for comment in _comments:
-		var label: Label3D = comment.label
-		label.modulate.a = _alpha
-		label.outline_modulate.a = _alpha
+	_letters.fade(_alpha)
 
 func lead_ms() -> float:
 	if _mode == RING: return RING_PERIOD_MS * 0.5
@@ -101,9 +192,7 @@ func lead_ms() -> float:
 	return (RAIN_REACH * far / RADIUS + RAIN_CHARACTERS * _rain_height() * 0.5 * _size(far)) / RAIN_SPEED
 
 func has_visible_comment() -> bool:
-	for comment in _comments:
-		if comment.label.is_visible_in_tree(): return true
-	return false
+	return _letters.is_visible_in_tree() and _comments.any(func(comment: Dictionary) -> bool: return comment.shown)
 
 func active_count() -> int:
 	return _comments.size()
@@ -112,15 +201,12 @@ func recenter() -> void:
 	_anchored = false
 
 func clear() -> void:
-	for comment in _comments:
-		var label: Label3D = comment.label
-		label.hide()
-		_pool.append(label)
+	_letters.clear()
 	_comments.clear()
 	_tails.fill(null)
 
 func hide_labels() -> void:
-	for comment in _comments: comment.label.hide()
+	_letters.hide()
 
 func prepare(video: Node3D, menu: Node3D, cover: bool, delta: float = 0.0) -> bool:
 	var camera: Camera3D = video.view_camera
@@ -225,7 +311,7 @@ func _picture_range(pose: Transform3D, bounds: AABB) -> Vector2:
 ## interval. Comments pick among the free lanes at random, so they spread over the span.
 ## Text that crosses the picture while covering is off is hidden there.
 func _layout_lanes(intervals: Array[Vector2], step: float) -> void:
-	step = maxf(step, (_ring_height() * 1.12 if _mode == RING else FONT_SIZE * PIXEL_SIZE * 1.15) / RADIUS)
+	step = maxf(step, (_ring_height() * 1.12 if _mode == RING else EM * 1.15) / RADIUS)
 	var lanes := PackedFloat32Array()
 	for interval in intervals:
 		var count := int((interval.y - interval.x) / step + 0.001)
@@ -237,7 +323,7 @@ func _layout_lanes(intervals: Array[Vector2], step: float) -> void:
 	if _tails.size() < _lanes.size(): _tails.resize(_lanes.size())
 	for comment in _comments:
 		if comment.lane < _lanes.size(): _place(comment)
-		else: comment.label.hide()
+		else: _show(comment, false)
 
 func _exclude_subtitles(video: Node3D) -> void:
 	var material: ShaderMaterial = video.material
@@ -338,24 +424,25 @@ func advance(time: float) -> void:
 	else:
 		pivot.basis = Basis(Vector3.UP, -_heading).scaled(Vector3.ONE * _scale)
 		pivot.origin.y -= RAIN_SPEED * (time - _base) * _scale
-	_pivot.transform = pivot
+	_letters.transform = pivot
+	_letters.show()
 	var guarded := not _guard_eyes.is_empty() or _panorama_forward != Vector3.ZERO
 	var thickness := _thickness()
 	var rain := _mode == RAIN
-	# The pivot moves every label each frame. Lifetime and guard state are refreshed for a
+	# The pivot moves all text each frame. Lifetime and guard state are refreshed for a
 	# third of them per frame: text moves about 45 mm in three frames, inside the screen
 	# margin, and the late starts and ends happen outside the view.
 	_frame += 1
 	var index := _comments.size() - 1 - _frame % 3
 	while index >= 0:
 		var comment := _comments[index]
-		var label: Label3D = comment.label
 		if time >= comment.end:
-			label.hide(); _pool.append(label); _comments.remove_at(index)
+			_letters.remove(comment.id)
+			_comments.remove_at(index)
 		elif time < comment.start or comment.lane >= _lanes.size():
-			label.visible = false
+			_show(comment, false)
 		elif not guarded:
-			label.visible = true
+			_show(comment, true)
 		else:
 			var lane: float = _lanes[comment.lane]
 			var age: float = comment.time - time
@@ -365,8 +452,14 @@ func advance(time: float) -> void:
 			var across := Vector3(sin(angle), 0, -cos(angle))
 			var centre := _origin + (across * depth + Vector3(0, RAIN_SPEED * age if rain else depth * tan(lane), 0)) * _scale
 			var axis := Vector3(0, half, 0) if rain else Vector3(-across.z * half, 0, across.x * half)
-			label.visible = not _blocked(centre, axis, thickness * float(comment.size))
+			_show(comment, not _blocked(centre, axis, thickness * float(comment.size)))
 		index -= 3
+	_letters.flush()
+
+func _show(comment: Dictionary, shown: bool) -> void:
+	if comment.shown == shown: return
+	comment.shown = shown
+	_letters.show_comment(comment.id, shown)
 
 func _axis(comment: Dictionary, time: float) -> Vector3:
 	if _mode == RAIN: return Vector3(0, comment.half * _scale, 0)
@@ -374,7 +467,7 @@ func _axis(comment: Dictionary, time: float) -> Vector3:
 	return Vector3(cos(angle), 0, sin(angle)) * comment.half * _scale
 
 func _thickness() -> float:
-	return (_ring_height() if _mode == RING else FONT_SIZE * PIXEL_SIZE) * 0.5 * _scale
+	return (_ring_height() if _mode == RING else EM) * 0.5 * _scale
 
 ## Assign a time-ordered comment to a random lane where it keeps its gap to the previous
 ## one. Ring gaps are angles and rain gaps are metres, both constant in flight.
@@ -384,8 +477,12 @@ func feed(item: Array, time: float) -> bool:
 	var ring := _mode == RING
 	var speed := TURN if ring else RAIN_SPEED
 	var gap := GAP / RADIUS if ring else GAP
-	var free := range(_lanes.size()).any(func(lane: int) -> bool:
-		return _tails[lane] == null or (at - int(_tails[lane][0])) * speed >= float(_tails[lane][1]) + gap)
+	var free := false
+	for lane in range(_lanes.size()):
+		var tail: Variant = _tails[lane]
+		if tail == null or (at - int(tail[0])) * speed >= float(tail[1]) + gap:
+			free = true
+			break
 	if not free: return false
 	var text := _layout_text(str(item[1]))
 	var key := str(at) + str(item[1])
@@ -403,19 +500,16 @@ func feed(item: Array, time: float) -> bool:
 	var fit: Dictionary = fits[(hash(key + "lane") & 0x7fffffff) % fits.size()]
 	var window := RING_PERIOD_MS * 0.5 if ring else (RAIN_REACH * float(fit.depth) / RADIUS + float(fit.half)) / RAIN_SPEED
 	if at + window <= time: return false
-	_tails[fit.lane] = [at, fit.extent]
-	var label := _take_label()
-	label.text = text.text
-	label.line_spacing = text.spacing
 	var rgb := int(item[2])
 	var color := Color.from_rgba8((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
-	label.outline_modulate = Color(Color.WHITE if color.get_luminance() < 0.19 else Color.BLACK, _alpha)
-	label.modulate = Color(color, _alpha)
+	var edge := Color.WHITE if color.get_luminance() < 0.19 else Color.BLACK
+	var id := _letters.add(text.text.split("\n"), _rain_height() / _pixel, _font, font_size, outline_size, color, edge)
+	if id < 0: return false
+	_tails[fit.lane] = [at, fit.extent]
 	var comment := {"time": at, "lane": fit.lane, "half": fit.half, "depth": fit.depth, "size": fit.size,
-		"label": label, "start": at - window, "end": at + window}
+		"id": id, "text": text.text, "color": color, "edge": edge, "shown": false, "start": at - window, "end": at + window}
 	_comments.append(comment)
 	_place(comment)
-	label.visible = false
 	return true
 
 ## World scale of the text at a distance: nearly constant angular size, slightly smaller
@@ -441,8 +535,7 @@ func _layout_text(text: String) -> Dictionary:
 		if glyphs.size() > RAIN_CHARACTERS:
 			glyphs.resize(RAIN_CHARACTERS - 1)
 			glyphs.append("︙")
-		var spacing := _rain_height() / PIXEL_SIZE - _font.get_height(FONT_SIZE)
-		return {"text": "\n".join(glyphs), "half": glyphs.size() * _rain_height() * 0.5, "spacing": spacing}
+		return {"text": "\n".join(glyphs), "half": glyphs.size() * _rain_height() * 0.5}
 	var width := _text_width(text)
 	if width > MAX_WIDTH:
 		var left := 1
@@ -453,18 +546,24 @@ func _layout_text(text: String) -> Dictionary:
 			else: right = middle - 1
 		text = text.left(left) + "…"
 		width = _text_width(text)
-	return {"text": text, "half": width * 0.5, "spacing": 0.0}
+	return {"text": text, "half": width * 0.5}
 
 func _text_width(text: String) -> float:
-	return (_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x + OUTLINE_SIZE * 2) * PIXEL_SIZE
+	return (_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + outline_size * 2) * _pixel
 
 func _measure() -> void:
 	var font := Menu.ui_bold_font()
 	if font == _font: return
 	_font = font
-	_line = font.get_height(FONT_SIZE) * PIXEL_SIZE
-	for label in _pool: label.font = font
-	for comment in _comments: comment.label.font = font
+	var xr := XRServer.primary_interface
+	var width := xr.get_render_target_size().x if xr and xr.is_initialized() else 0.0
+	font_size = FONT_SIZES[0 if width > 0.0 and width < SMALL_EYE else 1]
+	outline_size = roundi(font_size / 8.0)
+	_pixel = EM / font_size
+	_line = font.get_height(font_size) * _pixel
+	_letters.forget(_pixel)
+	_comments.clear()
+	_tails.fill(null)
 
 func _ring_height() -> float:
 	_measure()
@@ -472,28 +571,11 @@ func _ring_height() -> float:
 
 ## Stacked characters use a tighter pitch than the font's line height.
 func _rain_height() -> float:
-	return FONT_SIZE * PIXEL_SIZE * 1.08
+	return EM * 1.08
 
 func _place(comment: Dictionary) -> void:
 	var lane: float = _lanes[comment.lane]
 	var depth: float = comment.depth
 	var angle: float = lane if _mode == RAIN else TURN * (comment.time - _base)
 	var height: float = RAIN_SPEED * (comment.time - _base) if _mode == RAIN else depth * tan(lane)
-	var label: Label3D = comment.label
-	label.transform = Transform3D(Basis(Vector3.UP, -angle).scaled(Vector3.ONE * float(comment.size)),
-		Vector3(sin(angle) * depth, height, -cos(angle) * depth))
-
-func _take_label() -> Label3D:
-	if not _pool.is_empty(): return _pool.pop_back()
-	var label := Label3D.new()
-	label.hide()
-	label.font = _font
-	label.font_size = FONT_SIZE
-	label.pixel_size = PIXEL_SIZE
-	label.outline_size = OUTLINE_SIZE
-	label.no_depth_test = true
-	label.double_sided = false
-	label.render_priority = -2
-	label.outline_render_priority = -3
-	_pivot.add_child(label)
-	return label
+	_letters.place(comment.id, angle, height, depth, comment.size, comment.shown)

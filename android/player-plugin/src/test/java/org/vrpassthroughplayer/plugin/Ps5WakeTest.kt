@@ -50,6 +50,13 @@ class Ps5WakeTest {
         assertNull(Ps5Wake.power(""))
     }
 
+    @Test fun repliesTellWhichConsoleItIs() {
+        val said = Ps5Wake.answer("HTTP/1.1 200 Ok\r\nhost-id:5C9666A1B2C3\r\nhost-type:PS5\r\nhost-name:PS5-123\r\n")
+        assertEquals(Ps5Answer(Ps5Wake.Power.ON,"5C9666A1B2C3","PS5-123"), said)
+        assertEquals(Ps5Answer(Ps5Wake.Power.RESTING), Ps5Wake.answer("HTTP/1.1 620 Server Standby\nhost-type:PS5\n"))
+        assertNull(Ps5Wake.answer("HTTP/1.1 403 Forbidden\nhost-id:5C9666A1B2C3\n"))
+    }
+
     @Test fun aConsoleThatIsOnIsLeftAlone() = Console(200).use {
         assertEquals(Ps5Wake.Power.ON, Ps5Wake(here,keys,it.socket.localPort) { false }.power())
         assertEquals(0, it.calls())
@@ -88,15 +95,15 @@ class Ps5WakeTest {
         var rounds = 0
         var listed = 0
         Ps5Wake.watch(5000,10,{ rounds >= 3 },{ listOf("a","b") },
-            { found -> if (++rounds == 1) { found("a",Ps5Wake.Power.RESTING); found("c",null) } },
-            { ++listed },{ if (it == "a") Ps5Wake.Power.ON else Ps5Wake.Power.SILENT },
-            { ip,power -> told += "$ip $power" })
+            { found -> if (++rounds == 1) { found("a",Ps5Answer(Ps5Wake.Power.RESTING)); found("c",null) } },
+            { ++listed },{ Ps5Answer(if (it == "a") Ps5Wake.Power.ON else Ps5Wake.Power.SILENT) },
+            { ip,said -> told += "$ip ${said.power}" })
         // "a" answered the first search, so it is not asked again; later it has been switched on.
         assertEquals(listOf("a RESTING","b SILENT","a ON","b SILENT"), told)
         assertEquals(2, listed)
         // It also ends by itself when the list is left open.
         var asked = 0
-        Ps5Wake.watch(60,20,{ false },{ listOf("a") },{},{},{ ++asked; Ps5Wake.Power.ON },{ _,_ -> })
+        Ps5Wake.watch(60,20,{ false },{ listOf("a") },{},{},{ ++asked; Ps5Answer(Ps5Wake.Power.ON) },{ _,_ -> })
         assertTrue(asked in 2..5)
     }
 

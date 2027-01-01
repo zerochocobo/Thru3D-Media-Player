@@ -10,10 +10,16 @@ import java.net.SocketTimeoutException
 
 internal object Ps5Native {
     init { System.loadLibrary("quest_pc_stream") }
+    /** 32 bytes of keys, 6 of the console's hardware id, then its name; null when it refused. */
     external fun pair(ip: String, account: ByteArray, pin: Int): ByteArray?
-    external fun start(ip: String, keys: ByteArray, profile: Int, kbps: Int, hevc: Boolean, login: String): Boolean
+    /** [profile] is a place in Screen.RESOLUTIONS: 0 1080p, 1 720p, 5 540p, 6 360p. [fps] is 60 or 30. */
+    external fun start(ip: String, keys: ByteArray, profile: Int, fps: Int, kbps: Int, hevc: Boolean, login: String): Boolean
     external fun stop()
-    external fun special(button: Int)
+    /** Puts the console in rest mode. False when it has not ended the session within [limit] ms. */
+    external fun rest(limit: Int): Boolean
+    /** The keys of the row under the picture that are down, one bit each, and where the finger is on the
+     * touchpad: 0..1919, 0..1078, or -1 for none. */
+    external fun special(keys: Int, x: Int, y: Int)
     external fun refreshVideo()
     external fun xr(buttons: Int, leftX: Int, leftY: Int, rightX: Int, rightY: Int)
     external fun triggers(left: Int, right: Int): ByteArray?
@@ -38,23 +44,26 @@ internal object Ps5Hosts {
     fun rememberAccount(app: Context, id: String): Boolean =
         accountPattern.matches(id) && LastAccount.save(app, id)
 
-    fun valid(ip: String): Boolean {
-        val octets = ip.split('.')
-        if (octets.size != 4 || octets.any { it.toIntOrNull()?.toString() != it || it.toInt() !in 0..255 }) return false
-        return when (octets[0]) {
-            "10" -> true
-            "172" -> octets[1].toInt() in 16..31
-            "192" -> octets[1] == "168"
-            else -> false
-        }
-    }
+    fun book(app: Context) = Ps5Book(Ps5Keys.load(app))
 
-    fun saved(app: Context) = JSONObject(Ps5Keys.load(app).ifEmpty { "{}" })
+    fun save(app: Context, book: Ps5Book): Boolean = Ps5Keys.save(app,book.text())
 
-    fun change(app: Context, hosts: JSONObject, ip: String, request: JSONObject) {
-        if (!valid(ip)) throw PcProblem("address")
-        if (request.optString("op") == "forget") {
-            hosts.remove(ip)
+    /** The address [text] leads to now, null for a name that is unknown. */
+    fun reach(text: String, stale: () -> Boolean): InetAddress? = Ps5Address.pick(Ps5Address.all(text),{ at ->
+        Ps5Wake(at,ByteArray(0),stale = stale).power() != Ps5Wake.Power.SILENT
+    })
+
+    /** What the console at [text] says, wherever that leads. */
+    fun look(text: String, stale: () -> Boolean): Ps5Answer = Ps5Address.all(text).firstNotNullOfOrNull { at ->
+        runCatching { Ps5Wake(at,ByteArray(0),stale = stale).look() }.getOrNull()?.takeIf { it.power != Ps5Wake.Power.SILENT }
+    } ?: Ps5Answer(Ps5Wake.Power.SILENT)
+
+    fun change(app: Context, book: Ps5Book, op: String, ip: String, request: JSONObject, stale: () -> Boolean) {
+        if (!Ps5Address.valid(ip)) throw PcProblem("address")
+        if (op == "forget") {
+            book.forget(ip)
+        } else if (op == "link") {
+            if (!book.link(ip,request.optString("from"))) throw PcProblem("unpaired")
         } else {
             val account = request.optString("account").trim()
             val id = if (account.matches(Regex("[0-9]{1,20}"))) {
@@ -66,15 +75,17 @@ internal object Ps5Hosts {
             if (id?.size != 8) throw PcProblem("account")
             val pin = request.optString("pin")
             if (!pin.matches(Regex("[0-9]{8}"))) throw PcProblem("pair")
-            val keys = Ps5Native.pair(ip,id,pin.toInt()) ?: throw PcProblem("pair")
-            hosts.put(ip,Base64.encodeToString(keys, Base64.NO_WRAP))
+            val at = reach(ip,stale)?.hostAddress ?: throw PcProblem("address")
+            val told = Ps5Native.pair(at,id,pin.toInt()) ?: throw PcProblem("pair")
+            book.pair(ip,Base64.encodeToString(told.copyOf(32), Base64.NO_WRAP),
+                told.copyOfRange(32,38).joinToString("") { "%02x".format(it) },String(told,38,told.size-38))
             // A manually entered account is trusted only after the console accepts it.
             rememberAccount(app, Base64.encodeToString(id, Base64.NO_WRAP))
         }
-        if (!Ps5Keys.save(app,hosts.toString())) throw PcProblem("storage")
+        if (!save(app,book)) throw PcProblem("storage")
     }
 
-    fun discover(cancelled: () -> Boolean, found: (String, Ps5Wake.Power?) -> Unit) {
+    fun discover(cancelled: () -> Boolean, found: (String, Ps5Answer?) -> Unit) {
         val query = "SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n".toByteArray()
         DatagramSocket().use { socket ->
             socket.broadcast = true
@@ -87,9 +98,8 @@ internal object Ps5Hosts {
                 try { socket.receive(reply) } catch (_: SocketTimeoutException) { continue }
                 val ip = reply.address.hostAddress ?: continue
                 val text = String(buffer,0,reply.length)
-                if (valid(ip) && text.lineSequence().any {
-                        it.trim().equals("host-type:PS5", ignoreCase = true)
-                    }) found(ip,Ps5Wake.power(text))
+                if (Ps5Address.v4(ip) && Ps5Wake.field(text,"host-type").equals("PS5",ignoreCase = true))
+                    found(ip,Ps5Wake.answer(text)?.copy(around = true))
             }
         }
     }

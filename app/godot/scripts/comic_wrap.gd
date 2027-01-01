@@ -16,13 +16,15 @@ const RING := 6
 const MODES := {STRIP: "strip", RING: "ring"} # as the reading history has them
 ## Degrees from the reading direction; size is the window across. gap is a share of it.
 const DEFAULTS := {
-	STRIP: {"from": -30.0, "to": 60.0, "size": 32.0, "distance": 1.5, "gap": 0.0, "fit": "width"},
+	STRIP: {"from": -30.0, "to": 60.0, "size": 32.0, "distance": 1.5, "gap": 0.0, "fit": "width",
+		"speed": 1.0, "paged": false}, # the stick's speed as a factor of SPEED; a page at a time instead of sliding
 	RING: {"from": -90.0, "to": 90.0, "size": 47.0, "distance": 3.0, "gap": 0.012, "fit": "height"}}
 const PRESETS := {STRIP: [60, 90, 120, 180], RING: [90, 180, 270, 350]}
 const SPANS := {STRIP: Vector2(30, 180), RING: Vector2(30, 350)}
 const SIZES := {STRIP: Vector2(16, 60), RING: Vector2(24, 80)}
 const DISTANCES := {STRIP: Vector2(1.2, 3.0), RING: Vector2(1.5, 6.0)}
 const GAPS := Vector2(0.0, 0.06)
+const SPEEDS := Vector2(0.5, 4.0)
 const CELL := 0.7          # fit width: an ordinary page's width to the window's height
 const SPREAD := 1.1        # wider than that to its height, a picture is two pages
 const TALLEST := 2.0       # fit width: a page at most this many windows high
@@ -33,6 +35,7 @@ const FASTEST := 30.0      # let go while dragging
 const STICK_DEAD := 0.2
 const PUSH := 0.6
 const HOLD_SECONDS := 0.45
+const REPEAT_SECONDS := 0.8 # a strip read page by page, the stick held: time to see each page
 const PAGE_SECONDS := 0.28
 const SCREEN_SHARE := 0.9  # one screen of a strip keeps a tenth of the last
 const DWELL_SECONDS := 2.0
@@ -91,7 +94,8 @@ var pixels_per_degree := 27.0
 var folders := {}            # hashed folder of ordinary pictures -> layout
 var notes: RefCounted        # comic_wrap_notes.gd: the translations and frames on the pages, once there are any
 
-var _wish := {}              # {part}: where a page of unknown size is to open once it is known
+var _wish := {}              # {at, part, end}: where a page of unknown size is to open once it is known
+var _landed := {}            # the wish of a step that has just arrived
 var _fresh_span := true
 var _said_ms := 0
 var _page := 0
@@ -136,6 +140,7 @@ func _exit_tree() -> void:
 
 func active() -> bool: return mode != 0
 func strip() -> bool: return mode == STRIP
+func by_page() -> bool: return strip() and view().paged
 func view() -> Dictionary: return views.get(mode, views[STRIP])
 
 # --- Opening and closing ---
@@ -161,7 +166,7 @@ func end() -> void:
 	_draw_none(); mode = 0; placed = false; visible = false
 
 func stop() -> void:
-	capture = {}; hover.clear(); _speed = 0.0; _glide = {}; _stick = Vector2.ZERO; _push = {"side": 0, "time": 0.0}
+	capture = {}; hover.clear(); _speed = 0.0; _glide = {}; _stick = Vector2.ZERO; _push = {"side": 0, "time": 0.0}; _landed = {}
 
 ## The arc in front of the reader again. Where it was let go of stays: size, distance, how much is above and below.
 func recenter() -> void:
@@ -323,18 +328,52 @@ func jump(at: int, part: float = 0.0) -> bool:
 	_faced = {"uri": _uri, "time": 0.0}; _slid = true
 	return true
 
-func _open_at(at: int, part: float) -> void:
+func _open_at(at: int, part: float, end := false) -> void:
 	_page = at; _uri = str(_entry(at).uri)
 	_part = clampf(part, 0.0, 1.0) if strip() else 0.5
-	if strip() and part <= 0.0: _move(minf(deg_to_rad(LEAD) * _k(), -_window().x))
+	if strip() and part <= 0.0:
+		_move(_lead())
+		if end: _move(_stops(_page_at(0.001 - _lead()))[-1])
 	_clamp()
 
-## One page of a ring, one screen of a strip. [direction]: 1 is on in the book.
+## How far above the eyes the top of a strip's page is read from.
+func _lead() -> float: return minf(deg_to_rad(LEAD) * _k(), -_window().x)
+
+## Where a strip's page is stopped at when it is read page by page, in units from here: its top where a book opens
+## and, for one longer than the window, screen after screen down to its end.
+func _stops(cell: Dictionary) -> Array:
+	if cell.is_empty(): return [0.0]
+	var room := _window().y + _lead()
+	var over: float = cell.to - cell.from - room
+	var more := ceili(over / (room * SCREEN_SHARE)) if over > 0.001 else 0
+	return range(more + 1).map(func(index): return cell.from + _lead() + over * index / maxi(more, 1))
+
+## The stop after or before [from]: {at, to}, {} at the book's ends. The same ones on the way on and back.
+func _next_stop(from: float, way: int) -> Dictionary:
+	var cell := _page_at(from - _lead() + way * 0.01)
+	if cell.is_empty(): return {}
+	var stops := _stops(cell).filter(func(stop): return (stop - from) * way > 0.005)
+	if way < 0: return {} if stops.is_empty() else {"at": cell.at, "to": stops[-1]}
+	var found := {"at": cell.at, "to": stops[0]} if not stops.is_empty() else {"at": _beside(cell.at, 1), "to": cell.to + _lead()}
+	if found.at < 0: return {}
+	# A short last page cannot come up that far: see _clamp().
+	var below := minf(deg_to_rad(LEAD) * _k(), _window().y)
+	var last: Dictionary = _walk(0.0, maxf(found.to, 0.0) + below)[-1]
+	if _beside(last.at, 1) < 0: found.to = minf(found.to, last.to - below)
+	return found if found.to - from > 0.005 else {}
+
+## One page of a ring, one screen of a strip or one of its pages. [direction]: 1 is on in the book.
 func step(direction: int) -> bool:
 	if direction == 0 or _count() == 0 or covered: return false
 	var left: float = _glide.get("left", 0.0)
 	_speed = 0.0
 	var way := signi(direction) * _direction()
+	if by_page():
+		var stop := _next_stop(left, way)
+		if stop.is_empty(): return false
+		_slide_by(stop.to)
+		if not _known(stop.at): _glide.wish = {"at": stop.at, "part": 0.0, "end": way < 0}
+		return true
 	if strip():
 		var window := _window()
 		return _slide_by(left + way * (window.y - window.x) * SCREEN_SHARE)
@@ -353,6 +392,7 @@ func _slide_by(units: float) -> bool:
 
 func can_step(direction: int) -> bool:
 	if _count() == 0: return false
+	if by_page(): return not _next_stop(_glide.get("left", 0.0), signi(direction)).is_empty()
 	if _beside(_page, signi(direction) * _direction()) >= 0: return true
 	if not strip(): return false
 	var on := _part * _extent(_page).x; var lead := deg_to_rad(LEAD) * _k() + 0.01
@@ -534,6 +574,13 @@ func set_fit(value: String) -> void:
 	if mode != RING or value not in ["height", "width"] or view().fit == value: return
 	view().fit = value; _starts.clear(); _rise = 0.0; _canvas = 1.0; _changed()
 
+## Of the stick on a strip.
+func set_speed(factor: float) -> void:
+	if strip() and is_finite(factor): view().speed = clampf(factor, SPEEDS.x, SPEEDS.y)
+
+func set_paged(value: bool) -> void:
+	if strip(): view().paged = value; stop()
+
 func set_turn(degrees: float) -> void:
 	if is_finite(degrees): zero = deg_to_rad(degrees); _bound_zero(); _still = 0.0
 
@@ -582,6 +629,10 @@ func restore_settings(settings: ConfigFile) -> void:
 			for key in ["from", "to", "size", "distance", "gap"]:
 				if (saved.get(key) is float or saved.get(key) is int) and is_finite(float(saved[key])): value[key] = float(saved[key])
 			if layout == RING and saved.get("fit") in ["height", "width"]: value.fit = saved.fit
+			if layout == STRIP:
+				var speed: Variant = saved.get("speed")
+				if (speed is float or speed is int) and is_finite(float(speed)): value.speed = clampf(float(speed), SPEEDS.x, SPEEDS.y)
+				value.paged = saved.get("paged") is bool and saved.paged
 		value.size = clampf(value.size, SIZES[layout].x, SIZES[layout].y)
 		value.distance = clampf(value.distance, DISTANCES[layout].x, DISTANCES[layout].y)
 		value.gap = clampf(value.gap, GAPS.x, GAPS.y)
@@ -604,7 +655,7 @@ func state() -> Dictionary:
 	if not active(): return {}
 	var shape := _shape(_page) if _page < _count() else Vector2.ZERO
 	return {"kind": MODES[mode], "before": -view().from, "after": view().to, "long": mode == RING and shape.y > shape.x * 3.0, "from": view().from, "to": view().to, "span": span(), "turn": rad_to_deg(zero), "size": view().size,
-		"distance": view().distance, "gap": view().gap, "fit": view().fit, "adjusting": adjusting, "at": _part}
+		"distance": view().distance, "gap": view().gap, "fit": view().fit, "speed": view().get("speed", 1.0), "paged": by_page(), "adjusting": adjusting, "at": _part}
 
 # --- Every frame ---
 
@@ -622,10 +673,11 @@ func tick(delta: float) -> void:
 		return
 	if not focused: stop()
 	if not _wish.is_empty() and _known(_wish.at):
-		_open_at(_wish.at, _wish.part); _wish = {}
+		_open_at(_wish.at, _wish.part, _wish.get("end", false)); _wish = {}
 	var place := [_page, _part]
 	_motion(delta)
 	if place != [_page, _part] and _slid: _wish = {}
+	if not _landed.is_empty(): _wish = _landed; _landed = {}
 	if adjusting and not capture.is_empty() and Time.get_ticks_msec() > _said_ms: # the panel's numbers follow the hand
 		_said_ms = Time.get_ticks_msec() + 120; photo.changed.emit()
 	if menu_open and size_of(photo.index) != _told: _told = size_of(photo.index); photo.changed.emit()
@@ -645,21 +697,24 @@ func _find_again() -> void:
 
 func _motion(delta: float) -> void:
 	_still += delta
-	var top := deg_to_rad(SPEED) * _k()
+	var top := deg_to_rad(SPEED) * _k() * float(view().get("speed", 1.0))
 	var want := 0.0
 	if not capture.is_empty(): _drag(delta)
 	elif not adjusting:
 		if _stick_used:
-			if strip():
+			if strip() and not by_page():
 				if absf(_stick.y) > STICK_DEAD: want = -signf(_stick.y) * pow((absf(_stick.y) - STICK_DEAD) / (1.0 - STICK_DEAD), 1.6) * top
 			else:
-				var side := int(signf(_stick.x)) if absf(_stick.x) > PUSH and absf(_stick.x) > absf(_stick.y) else 0
+				var push := Vector2(-_stick.y, _stick.x) if strip() else _stick
+				var side := int(signf(push.x)) if absf(push.x) > PUSH and absf(push.x) > absf(push.y) else 0
 				if side != _push.side:
 					_push = {"side": side, "time": 0.0}
 					if side != 0: step(side * _direction())
 				elif side != 0:
 					_push.time += delta
-					if _push.time > HOLD_SECONDS and _glide.is_empty(): want = side * top
+					if strip():
+						if _push.time > REPEAT_SECONDS: _push.time = 0.0; step(side)
+					elif _push.time > HOLD_SECONDS and _glide.is_empty(): want = side * top
 				if side == 0 and _wide() and absf(_stick.y) > STICK_DEAD: _lift(-_stick.y * delta * 0.8)
 		else: _push = {"side": 0, "time": 0.0}
 		if want != 0.0 and strip(): _glide = {}
@@ -668,7 +723,7 @@ func _motion(delta: float) -> void:
 			var t := clampf(_glide.time / _glide.seconds, 0.0, 1.0)
 			var left: float = _glide.total * pow(1.0 - t, 3.0)
 			_move(_glide.left - left); _glide.left = left; _still = 0.0
-			if t >= 1.0: _glide = {}
+			if t >= 1.0: _landed = _glide.get("wish", {}); _glide = {}
 		else:
 			_speed = lerpf(_speed, want, 1.0 - exp(-delta / (0.12 if want != 0.0 else 0.18)))
 			if want == 0.0 and absf(_speed) < deg_to_rad(0.4) * _k(): _speed = 0.0
@@ -1053,6 +1108,9 @@ func _draw_handles() -> void:
 
 # --- What has been read ---
 
+## Whether a strip is at its end. Page by page that is the last stop: the page's own end is then further down the window.
+func at_end() -> bool: return _next_stop(0.0, 1).is_empty() if by_page() else _page_at(deg_to_rad(LEAD) * _k() + 0.02).is_empty()
+
 ## A ring's page is the one the reader looks at: at once after sliding, after a while when only the head turned.
 ## Sweeping past, the gap, a page not loaded or beside the arc change nothing. A strip has one place, straight
 ## ahead: whatever else is in the window comes back with it.
@@ -1061,10 +1119,10 @@ func _read(delta: float) -> void:
 	if strip():
 		if not _slid or not pages.ready(_uri): return
 		_slid = false
-		var last := _count() - 1; var end := _page_at(deg_to_rad(LEAD) * _k() + 0.02)
+		var last := _count() - 1; var ended := at_end()
 		# A last picture shorter than the way from the eyes to where the book stops.
-		if _beside(_page, 1) == last and end.is_empty(): photo.wrap_read(last, 1.0, true)
-		else: photo.wrap_read(_page, snappedf(clampf(_part, 0.0, 1.0), 0.0001), _page < last or end.is_empty())
+		if _beside(_page, 1) == last and ended: photo.wrap_read(last, 1.0, true)
+		else: photo.wrap_read(_page, snappedf(clampf(_part, 0.0, 1.0), 0.0001), _page < last or ended)
 		return
 	var gaze: Variant = _gaze()
 	if gaze == null and not _slid: return

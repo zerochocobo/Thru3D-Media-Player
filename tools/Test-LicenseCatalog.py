@@ -1,6 +1,7 @@
 """Check About notice reachability, reader limits, provenance and source export coverage."""
 import hashlib
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +44,7 @@ def main():
         'narration/vad_model.json': 'silero-vad',
         'comic-ocr/model.json': 'comic-ocr',
         'moonshine/model.json': 'moonshine',
+        'tinyasr/model.json': 'tinyasr',
         'web-video/runtime.json': 'yt-dlp',
         'geckoview/runtime.json': 'geckoview',
     }.items():
@@ -70,10 +72,10 @@ def main():
     mit = upstream[upstream.index('MIT License\n'):upstream.index('SECTION 2 ---')].strip()
     assert notice.strip().endswith(mit), 'Moonshine model notice must preserve the complete upstream MIT text'
     packs = json.loads((ROOT / 'app/godot/i18n/listening_packs.json').read_text(encoding='utf-8'))
-    optional = notice.split('Optional downloads on standalone headsets', 1)[1]
-    assert set(packs) == {'ja', 'en', 'zh', 'de', 'es', 'ar'}
-    for code in packs:
-        assert f'tiny-streaming-{code}' in optional, code
+    # Headsets download every language, so the notice lists exactly those of the catalog.
+    before, downloads = notice.split('Optional downloads on standalone headsets\n')
+    assert 'tiny-streaming-' not in before, 'No Moonshine model ships in a headset package'
+    assert sorted(re.findall(r'tiny-streaming-([a-z]+)', downloads)) == sorted(packs), 'Moonshine notice and download catalog differ'
     web_runtime = json.loads((ROOT / 'third_party/web-video/runtime.json').read_text(encoding='utf-8'))
     assert entries['yt-dlp']['name'].startswith(f"yt-dlp {web_runtime['version']} / "), 'Stale yt-dlp version in About'
     print(f'About catalog: {len(entries)} entries, {len(assets)} readable assets, {len(provenance["files"])} verified notice sources')

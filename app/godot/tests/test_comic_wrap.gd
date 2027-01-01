@@ -224,6 +224,78 @@ func strip_checks() -> void:
 	check(wrap._page == 1 and near(wrap._part, 0.65, 0.0001), "Another width keeps the place")
 	wrap.restore_defaults(); await loaded()
 
+## Degrees from straight ahead to where a page of the strip begins or ends.
+func edge(at: int, name: String) -> float:
+	for cell in wrap._walk(-40.0, 40.0):
+		if cell.at == at: return rad_to_deg(cell[name] / wrap._k())
+	return INF
+
+func step_to(direction: int) -> float:
+	photo.navigate(direction); await frames(30); return place()
+
+func paged_checks() -> void:
+	await open(strips, STRIP)
+	check(wrap.view().speed == 1.0 and not wrap.by_page(), "A strip slides at the usual speed until it is told otherwise")
+	# The stick's speed.
+	var ran := []
+	for speed in [0.5, 1.0, 4.0]:
+		wrap.set_speed(speed); wrap.jump(1, 0.1); await loaded()
+		var from := place(); await frames(72, Vector2(0, -1)); ran.append(rad_to_deg((place() - from) / wrap._k())); await frames(72, Vector2.ZERO)
+	check(near(ran[0] * 2.0, ran[1], 0.3) and near(ran[1] * 4.0, ran[2], 0.8) and ran[1] > 12.0 and ran[1] < 18.1, "Half and four times as fast, got %s" % [ran])
+	wrap.set_speed(99); check(wrap.view().speed == 4.0, "Four times at most"); wrap.set_speed(NAN); check(wrap.view().speed == 4.0, "and a number")
+	wrap.set_speed(1.0)
+	# Page by page, all the way down and the same way back.
+	wrap.set_paged(true); wrap.jump(0, 0.0); await loaded()
+	check(wrap.by_page() and near(edge(0, "from"), -12.0, 0.2) and not wrap.can_step(-1) and wrap.can_step(1), "It begins at the first page's top")
+	var stops := [place()]; var tops := [0]; var seen := [[0, edge(0, "from"), edge(0, "to")]]
+	while wrap.can_step(1) and stops.size() < 40:
+		stops.append(await step_to(1))
+		for at in strips.size():
+			if near(edge(at, "from"), -12.0, 0.2): tops.append(at)
+		await loaded()
+	check(tops == [0, 1, 2, 3, 4], "Every page is stopped at with its top in the same place, got %s" % [tops])
+	check(stops.size() == 2 + 9 + 1 + 3 + 2, "and long ones are read screen by screen, got %d stops" % stops.size())
+	check(range(1, stops.size()).all(func(index): return stops[index] - stops[index - 1] > 0.05 and stops[index] - stops[index - 1] <= wrap._window().y + wrap._lead() + 0.01), "Nothing is passed over: %s" % [stops])
+	check(wrap.at_end() and wrap._page == 4 and photo.index == 4, "That is the book's end")
+	check(near(edge(4, "to"), 60.0, 0.2) and not photo.navigate(1), "The last one ends at the window's edge, got %.1f" % edge(4, "to"))
+	var back := [place()]
+	while wrap.can_step(-1) and back.size() < 40: back.append(await step_to(-1)); await loaded()
+	back.reverse()
+	check(back.size() == stops.size() and range(back.size()).all(func(index): return near(back[index], stops[index], 0.01)), "The same stops on the way back: %s" % [back])
+	wrap.jump(4, 0.0); await loaded(); check(not wrap.at_end() and wrap.can_step(1), "The last page's top is not its end")
+	# Between two stops: on to the next one, or back to the one before.
+	wrap.jump(1, 0.0); await loaded(); var top := place()
+	wrap._move(0.4); await frames(2); check(near(await step_to(-1), top), "From the middle back to the top")
+	# The stick: one push, one page. Held, one after another with time to see them.
+	wrap.jump(2, 0.0); await loaded(); top = place()
+	await frames(30, Vector2(0, -1)); check(near(edge(3, "from"), -12.0, 0.2), "A push down is the next page, got %.1f" % edge(3, "from"))
+	await frames(10, Vector2.ZERO); await frames(30, Vector2(0, 1)); check(near(place(), top), "A push up the one before")
+	await frames(10, Vector2.ZERO); wrap.jump(1, 0.0); await loaded(); top = place()
+	await frames(20, Vector2(0.9, 0.1)); check(near(place(), top), "Sideways does nothing")
+	await frames(10, Vector2.ZERO)
+	var moved := []; var turns := 0
+	for index in 150: # a little over two seconds
+		var was: bool = wrap._glide.is_empty(); await frames(1, Vector2(0, -1))
+		if was and not wrap._glide.is_empty(): turns += 1; moved.append(index)
+	check(turns == 3 and moved[1] - moved[0] > 50, "Held for two seconds it moves on three times, got %s" % [moved])
+	await frames(40, Vector2.ZERO)
+	# A page whose length is not known yet: the place is put right once it is.
+	wrap.jump(2, 0.0); await loaded()
+	var shape: Vector2 = wrap._shapes[strips[2].uri]
+	wrap.pages.clear(); wrap._shapes = {strips[2].uri: shape}; wrap._starts.clear()
+	check(not wrap._known(1), "The page before is not known")
+	photo.navigate(-1); await frames(30); await loaded(); await frames(4)
+	check(wrap._page == 1 and near(edge(1, "to"), 60.0, 0.3), "Back to its last screen all the same, page %d ends at %.1f" % [wrap._page, edge(1, "to")])
+	# A last page too short to come up to where pages begin.
+	var short: Array[Dictionary] = [strips[0], strips[2], picture("end.png", Vector2i(320, 60), 4)]
+	await open(short, STRIP, 1); wrap.jump(1, 0.0); await loaded()
+	check(wrap.can_step(1), "There is more below"); await step_to(1)
+	check(near(edge(2, "to"), 12.0, 0.3) and not wrap.can_step(1) and not photo.navigate(1), "It stops where the book does, got %.1f" % edge(2, "to"))
+	wrap.restore_defaults(); await loaded()
+	check(not wrap.by_page() and wrap.view().speed == 1.0, "The usual layout slides at the usual speed")
+	await open(sheets, RING, 3); wrap.set_paged(true); wrap.set_speed(3.0)
+	check(not wrap.by_page() and not wrap.view().has("speed"), "Nothing of it in the ring")
+
 func ring_checks() -> void:
 	for rtl in [false, true]:
 		var name := "right to left" if rtl else "left to right"
@@ -409,8 +481,19 @@ func menu_checks() -> void:
 	check(not wrap.adjusting and near(wrap.view().to, 100.0) and menu._adjustment.is_empty(), "Done keeps it")
 	await push(Menu.PHOTO_LAYOUT); await push(Menu.PHOTO_WRAP_LAYOUT + 5)
 	check(photo.gallery.mode == STRIP and wrap._page == 3 and button(Menu.PHOTO_MAGAZINE_ORDER).is_empty(), "From the ring to the strip, at the same page")
+	check(button(Menu.PHOTO_WRAP_SCROLL).base_color == menu.SELECTED, "It slides")
+	await push(Menu.PHOTO_WRAP_PAGED)
+	check(wrap.by_page() and menu._layout_open and button(Menu.PHOTO_WRAP_PAGED).base_color == menu.SELECTED, "Page by page at one touch")
 	await adjust_page()
-	check(menu._adjust_rows.size() == 5, "The strip has no gap to set")
+	check(menu._adjust_rows.size() == 5, "Page by page there is no speed to set")
+	await push(Menu.PHOTO_WRAP_SCROLL)
+	check(not wrap.by_page() and menu._adjustment == "comic_wrap" and menu._adjust_rows.size() == 6, "Sliding has a speed")
+	check(menu._adjust_rows.values().all(func(item): return item.key != "wrap_gap"), "The strip has no gap to set")
+	menu.adjustment_requested.emit("wrap_speed", 2.0); menu.adjustment_committed.emit(); await frames(2)
+	check(wrap.view().speed == 2.0 and menu._adjust_rows.values().any(func(item): return item.key == "wrap_speed" and item.label.text == "2.0×"), "Twice as fast")
+	for item in menu._buttons:
+		if item.target > 0: check(menu.panel_bounds().grow(0.002).encloses(item.rect), "Button %d is on the strip's panel" % item.target)
+	await push(Menu.PHOTO_WRAP_CANCEL); check(wrap.view().speed == 1.0, "Cancel: the speed from before")
 	menu.dismiss(); photo.magazine.right_to_left = false; wrap.restore_defaults(); photo.close_image()
 
 func window_checks() -> void:
@@ -467,6 +550,11 @@ func memory_checks() -> void:
 	check(near(other.views[STRIP].size, 40) and near(other.views[STRIP].to, 75) and near(other.views[RING].size, 47), "Each layout keeps its own window")
 	settings.set_value("photo_screen", "wrap_strip", {"from": 40.0, "to": 900.0, "size": INF, "distance": "x"}); other.restore_settings(settings)
 	check(near(other.views[STRIP].from, -30) and near(other.views[STRIP].to, 60) and near(other.views[STRIP].size, 32), "Nonsense in the file gives the usual window")
+	check(other.views[STRIP].speed == 1.0 and other.views[STRIP].paged == false, "A file from before has the usual speed and slides")
+	wrap.set_speed(2.5); wrap.set_paged(true); photo.save_layout_settings(settings); other.restore_settings(settings)
+	check(near(other.views[STRIP].speed, 2.5) and other.views[STRIP].paged == true, "The speed and page by page are kept")
+	settings.set_value("photo_screen", "wrap_strip", {"speed": "fast", "paged": 1}); other.restore_settings(settings)
+	check(other.views[STRIP].speed == 1.0 and other.views[STRIP].paged == false, "but not nonsense")
 	other.free(); wrap.restore_defaults()
 	var at: int = wrap._page
 	photo.set_layout_mode(0)
@@ -731,7 +819,7 @@ func run() -> void:
 	app.display.preview = false; app.photo_active = true; app.player_menu = app.photo_menu; app._background_app_paused = false
 	app.photo_magazine_controls.set_process(false)
 	app.xr_camera.global_transform = Transform3D(Basis.IDENTITY, Vector3(0.2, 1.5, 0.3))
-	var parts := {"strip": strip_checks, "ring": ring_checks, "drag": drag_checks, "window": window_checks, "menu": menu_checks, "memory": memory_checks, "layer": layer_checks, "words": words_checks, "patch": patch_checks, "voices": voices_checks}
+	var parts := {"strip": strip_checks, "paged": paged_checks, "ring": ring_checks, "drag": drag_checks, "window": window_checks, "menu": menu_checks, "memory": memory_checks, "layer": layer_checks, "words": words_checks, "patch": patch_checks, "voices": voices_checks}
 	var chosen := Array(OS.get_cmdline_user_args())
 	for name in parts:
 		if chosen.any(func(part): return parts.has(part)) and name not in chosen: continue

@@ -45,6 +45,10 @@ const REASONS := {
 	"file_access_denied": "The headset refused access to this file. Open Local files and allow file access, then try again.",
 	"usb_reopen": "This USB drive was reconnected. Open it again from Local files, then play again.",
 	"usb_absent": "No USB drive was detected. Plug it in, open it from Local files, then play again.",
+	"usb_denied": "This app is not allowed to read the USB drive yet. Allow it in the system prompt, then play again.",
+	"volume_absent": "The USB drive or memory card with this file is not connected. Connect it, then play again.",
+	"drive_read_error": "The drive that holds this file reported a read error. Check the drive, or copy the file to another one, then try again.",
+	"cloud_same_name": "This folder has several files with the same name. Open the one you want from its folder, or rename it in the drive's own app.",
 	"source_missing": "The media file or cloud account was not found.",
 	"link_expired": "The media link has expired.",
 	"file_changed": "The media file changed. Refresh the folder.",
@@ -63,6 +67,7 @@ const REASONS := {
 	"host_not_found": "The media server could not be found.",
 	"connection_failed": "Could not connect to the media server.",
 	"smb_full": "The SMB server accepts no more connections. Close the connections from other devices, or restart the server, then try again.",
+	"smb_other_network": "The headset and this computer are not on the same network. Connect both to the same router, then try again.",
 	"dlna_server_missing": "This DLNA server was not found. Make sure it is turned on and on the same network as the headset, then try again.",
 	"http_error": "The media server returned an error.",
 	"server_busy": "The media server is busy or not ready yet. Try again later.",
@@ -108,10 +113,10 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
-const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "usb_absent", "source_missing",
+const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "usb_absent", "usb_denied", "volume_absent", "drive_read_error", "smb_other_network", "cloud_same_name", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "not_a_disc", "media_incomplete", "media_blank", "archive_file", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed", "smb_full", "dlna_server_missing",
 	"download_limited", "cloud_refused", "cloud_no_address", "cloud_answer_unusable", "http_error", "server_busy", "source_cut", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
-const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED",
+const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED", "LOCAL_DOCUMENT_NO_VOLUME",
 	"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST", "MISSING", "LOCAL_DOCUMENT_MISSING", "TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT", "UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE"]
 
 static func report_category(report: Dictionary, code: String = "") -> String:

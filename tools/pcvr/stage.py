@@ -11,7 +11,7 @@ import shutil
 import sys
 import tarfile
 from isolation import ROOT, PROJECT, git, tree, check_reference, digest, safe
-from flat import portable_script, web_page_shader, video_pair_shader, chroma_shader, coordinates_shader
+from flat import SHADERS, portable_script
 
 sys.path.insert(0, str(ROOT / "tools"))
 from check_image_transfers import EXCEPTIONS, violations
@@ -216,14 +216,8 @@ def materialize(project, files, revision):
             text = payload.decode("utf-8-sig")
             if name.startswith(PROJECT):
                 check_reference(name, text)
-                if dest == "shaders/video_rvm_pair.gdshader":
-                    payload = video_pair_shader(text).encode("utf-8")
-                elif dest == "shaders/video_chroma.gdshader":
-                    payload = chroma_shader(text).encode("utf-8")
-                elif dest == "shaders/web_browser_page.gdshader":
-                    payload = web_page_shader(text).encode("utf-8")
-                elif dest == "shaders/video_coordinates.gdshaderinc":
-                    payload = coordinates_shader(text.replace("\r\n","\n")).encode("utf-8")
+                if dest in SHADERS:
+                    payload = SHADERS[dest](text.replace("\r\n","\n")).encode("utf-8")
                 if out.suffix == ".gd":
                     original = text.replace("\r\n","\n")
                     text = portable_script(dest, original)

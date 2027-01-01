@@ -6,7 +6,7 @@ const DiscTitles := preload("res://scripts/disc_titles.gd")
 const MediaUri := preload("res://scripts/media_uri.gd")
 const Videos := preload("res://scripts/environments/cinema_desktop_files.gd").VIDEO_EXTENSIONS
 const Images := preload("res://pcvr/files.gd").IMAGE_EXTENSIONS
-const Subtitles := preload("res://pcvr/captions.gd").CODECS
+const Captions := preload("res://pcvr/captions.gd")
 const CAP := {"navigation":["libraries"], "search":true, "sorts":["title","created_at"],
 	"facets":[], "filters":["watched"], "favorite_scope":"server", "home_layout":"libraries", "artwork":false}
 const ERROR := {"state":"error", "error":"Server unavailable"}
@@ -121,7 +121,7 @@ static func directory_entry(path: String, name: String, folder: bool, uri: Strin
 	var row := {"id":path, "title":name, "container":folder, "can_delete":false, "can_rename":false}
 	if not folder:
 		var ext := name.get_extension().to_lower()
-		if subtitle and not Subtitles.has(ext): return {}
+		if subtitle and not Captions.known(ext): return {}
 		row.kind = "subtitle" if subtitle else preload("res://pcvr/files.gd").media_kind(name)
 		if row.kind.is_empty(): return {}
 		row.size = size

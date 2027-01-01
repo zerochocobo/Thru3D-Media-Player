@@ -6,9 +6,9 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.16** · Android versionCode **202**
+**0.20.17** · Android versionCode **204**
 
-Both store builds are 0.20.16. The PICO China store uses versionCode 203 and the Meta store uses 202.
+Both store builds are 0.20.17. The PICO China store uses versionCode 205 and the Meta store uses 204.
 
 | Target | Start here | Source |
 | --- | --- | --- |
@@ -24,9 +24,11 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 ## Standalone headset features
 
 - **PS5 streaming (beta)** supports up to 1080p60 on the same LAN. Enable Remote Play on the console, then sign in to PSN and pair from the toolbox. Play with VR controllers and on-screen shortcuts or a gamepad connected to the headset. Connecting wakes a resting PS5. You can enable VR controller vibration and use the right controller for DualSense motion input. Motion input is off by default. The headset can upscale PC and PS5 streams to 4K without changing the source resolution.
+- Use the PS5 touchpad for left and right clicks, swipes and drags. You can set auto-run at full stick deflection, stream at 360p or 540p on slower connections and put the console in rest mode when you disconnect.
 - **LogVar scrolling comments** work with local, SMB, DLNA, cloud and media server videos. Test and save the full server address in **Settings → Video → Danmaku** to enable automatic loading. Pick an episode once to reuse its provider for the series. Titles of hidden 115 files and locked favorites are excluded from automatic searches.
 - Browse CBZ and CBR comics under **Books** in the local library. Covers come from an image named `cover` in the same or parent folder, or from the first page in reading order.
 - Read comics in a vertical strip or wrap pages horizontally around you. Both layouts support narration and translation.
+- Switch between continuous scrolling and page turns in vertical comics. Adjust stick scrolling speed from 0.5× to 4× or advance one screen at a time on long pages.
 - Keep up to 1,000 imported scenes, each with its own fill light type, direction and brightness. Santorini Terrace supports screen edge feathering, mood lighting and reflections of the video in the pool.
 - **Virtual surround** is on by default for 5.1 and 7.1 tracks. Choose **Match the scene** to hear sound from the screen and speakers in your cinema, cabin, attic, beach or concert. This works with stereo tracks too. Set a global preference, override it in a film’s audio panel or choose separately for music. **Stereo only** is also available. Dialogue stays at the screen as you turn. Choose an ear profile or take a 28-sound listening test. The player also supports Ambisonic audio in 360° video and simulates echoes from the layout of imported rooms.
 - All four cinemas have redesigned seats, lighting and carpets. The default Grand seat puts the screen center at eye level. Seat numbers and saved choices stay the same.
@@ -196,6 +198,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 
 - Browser focus with free-region selection and page-based video framing. See [browser scope](docs/WEB_BROWSER.md).
 - Current-folder filters and adjustable subtitle transparency, with external SRT and ASS on supported Blu-ray ISO and MVC MKV playback.
+- External subtitles include TTML and SBV. For flat video, load SUP or IDX+SUB picture subtitles and choose a language from a multilingual IDX file. Emby and Jellyfin can also load a SUP file alongside the video.
 
 - Import compatible GLB and Unity scenes from My scenes, with a customizable entry point, movement and flying in supported 3D environments. In standard downloaded or imported 3D scenes, tilt your view from 0° to 90° to watch while reclining or lying down. Walking or flying levels the view. See [scenery](docs/SCENERY.md).
 - Open compatible ordinary webpage videos in the built-in player and resume the original page after returning. See [browser scope](docs/WEB_BROWSER.md).
@@ -204,6 +207,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Photo slideshows with cut, crossfade, soft wipe and depth dissolve. A hand-model visibility setting is available for VR viewing.
 
 - Expand AirPlay mirroring into the regular player with compatible 3D, person passthrough and live captions, then return to the original mirror window. See [AirPlay scope](docs/AIRPLAY.md).
+- On standalone headsets, [AirPlay live captions](docs/LIVE_SUBTITLES.md) use TinyASR. Download the Mandarin, English or Japanese model as needed. Video transcription and other casting modes keep their existing engines.
 - Real-time 2D-to-3D for supported animated photos and standalone VOB playback, including listings in 115 and OpenList.
 
 - Session-only viewing-hand lock, independent photo default/last-mode memory and a 180-degree video rotation preset.
@@ -241,6 +245,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Browser region focus and in-headset cloud login windows, PGS tint choices, optional VR gauges and a credited Milky Way panorama.
 - Video 3D boost up to 250% in the playback controls, optional background retention during passthrough and frame-preserving mode changes.
 - Video and web 2D-to-3D use the Thru3D depth model by default. Switch to ZipDepth for landscapes or interiors. Both support layered fill, edge stretching and stabilization within a shot. Photos use separate models. See [model preparation](docs/MODELS.md).
+- For video, web pages and streams, Thru3D uses recent frames to reduce jumps in depth and resets at scene cuts. Still images and ZipDepth are unchanged. On Quest 2, GPU conversion of 60 fps video may run slower than in 0.20.16.
 - Portrait passthrough for compatible flat stereo videos, continuous photo portrait navigation and stable stereo-photo page transitions.
 - A separate Bilibili Play (Beta) route using the current logged-in browser session and observed media requests; account, site and format limits apply.
 - Supported unencrypted DVD ISOs and local or SMB DVD-Video folders with title/chapter selection and controller-ray disc menus; pinned source recipes and limits are in [disc playback](docs/BLURAY.md).

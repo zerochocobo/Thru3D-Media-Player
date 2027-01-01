@@ -28,8 +28,9 @@ internal object OriginalClipNative {
     private val loaded = try { System.loadLibrary("quest_mpv"); version() == 1 } catch (_: UnsatisfiedLinkError) { false }
     @JvmStatic private external fun version(): Int
     fun supported() = loaded
-    @JvmStatic external fun exportToFd(id: Int, source: String, output: Int, startUs: Long, endUs: Long,
-                                   audioIndex: Int, extraAudio: String, caFile: String, mode: String, eye: IntArray?): String
+    /** [marked]: the file's picture is laid out as [mode] says, and other players may be told. */
+    @JvmStatic external fun exportToFd(id: Int, source: String, output: Int, startUs: Long, endUs: Long, audioIndex: Int,
+                                       extraAudio: String, caFile: String, mode: String, eye: IntArray?, marked: Boolean, mp4: Boolean): String
     @JvmStatic external fun cancel(id: Int)
     @JvmStatic external fun prepare(id: Int)
     @JvmStatic external fun forget(id: Int)
@@ -84,7 +85,7 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
     private val pictureBusy = AtomicBoolean()
     private val clipBusy = AtomicBoolean()
     private val next = AtomicInteger()
-    private val results = ConcurrentHashMap<Int, String>()
+    private val results = CaptureOutcomes()
     private val active = ConcurrentHashMap<Int, String>()
     private val exports = ConcurrentHashMap<Int, ClipExportTask>()
     private val encoding = ConcurrentHashMap<Int, Int>() // percent of a loop whose one eye is encoded anew
@@ -99,13 +100,13 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
         val result = results[id] ?: return "{}"
         val state = JSONObject(result)
         if (state.optString("state") == "saving" && state.optBoolean("range_clip"))
-            state.put("progress", encoding[id].let { encoded ->
+            state.put("publishing", exports[id]?.publishing == true).put("progress", encoding[id].let { encoded ->
                 val copied = OriginalClipNative.progress(id).coerceIn(0, 99)
                 if (encoded == null) copied else if (encoded == 0) copied * COPY_SHARE / 100 else COPY_SHARE + encoded * (99 - COPY_SHARE) / 100
             })
         else if (state.optString("state") in listOf("preparing", "recording", "saving")) {
             val progress=live.progress(id)
-            if(progress>=0)state.put("state","saving").put("progress",progress)
+            if(progress>=0)state.put("state","saving").put("progress",progress).put("publishing",live.publishing(id))
         }
         return state.toString()
     }
@@ -122,8 +123,7 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
         if(liveMovie) {
             active[id]=source;results[id]="{\"state\":\"preparing\",\"kind\":\"clip\"}"
             live.prepare(id,request)
-            clips.execute {try{live.run(id)}finally{active.remove(id);clipBusy.set(false)
-                results.keys.sorted().dropLast(8).forEach{if(!active.containsKey(it))results.remove(it)}}}
+            clips.execute {try{live.run(id)}finally{active.remove(id);clipBusy.set(false);results.settle(id)}}
             return id
         }
         OriginalClipNative.prepare(id)
@@ -178,20 +178,22 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                 fun named(kept: CaptureView?): String {
                     val name = CaptureName.base(if (movie) "clip" else "screenshot", request, mode, kept, from, until, now)
                     return if (byName) name else CaptureName.free(name) { each ->
-                        (if (movie) listOf("mp4", "mkv") else listOf("jpg")).any { CaptureName.taken(app!!.contentResolver, collection, directory, "$each.$it") }
+                        (if (movie) ClipExportName.CONTAINERS.keys else listOf("jpg")).any { CaptureName.taken(app!!.contentResolver, collection, directory, "$each.$it") }
                     }
                 }
                 fun record(kept: CaptureView?) = SavedClips.key(film, request.optString("title"), from, until!!, kept?.suffix.orEmpty(), rule!!)
                 // A clip of a film that keeps its eyes apart is always whole.
                 var cut = if (movie && view?.cut == null) null else view
                 var base = named(cut)
-                fun existing(): ClipExportName.Existing? = when {
+                // Until 2027-01-01 every loop was Matroska and began up to some seconds before its A. Such a file is this
+                // clip only where Matroska is again all the film allows, which is known once the copy is made.
+                fun existing(matroska: Boolean = false): ClipExportName.Existing? = when {
                     byName -> existingClip(app!!, directory, base)
                     rule != null -> saved.find(record(cut))?.let { savedClip(app!!, it) }
                     else -> null
-                }
-                fun alreadySaved(bothEyes: Boolean): Boolean {
-                    val found = existing() ?: return false
+                }?.takeIf { matroska || !it.name.endsWith(".mkv", ignoreCase = true) }
+                fun alreadySaved(bothEyes: Boolean, matroska: Boolean = false): Boolean {
+                    val found = existing(matroska) ?: return false
                     task!!.commit {
                         terminal = JSONObject().put("state", "exists").put("kind", "clip").put("progress", 100).put("both_eyes", bothEyes)
                             .put("directory", found.directory.ifEmpty { directory }).put("name", found.name).put("uri", found.uri).toString()
@@ -243,10 +245,11 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                     resolver.openFileDescriptor(pending, "rw")!!.use { output ->
                         check(!closed)
                         val stopped = { closed || task!!.cancelled }
-                        fun copy(target: ParcelFileDescriptor, kept: JSONObject, eye: IntArray?): JSONObject {
+                        fun copy(target: ParcelFileDescriptor, kept: JSONObject, eye: IntArray?, mp4: Boolean = true): JSONObject {
                             Os.ftruncate(target.fileDescriptor, 0)
                             return JSONObject(OriginalClipNative.exportToFd(id, path, target.fd, request.getLong("start_us"),
-                                request.getLong("end_us"), request.optInt("audio_index", -1), extraAudio, MpvTlsTrust.prepare(app), kept.toString(), eye))
+                                request.getLong("end_us"), request.optInt("audio_index", -1), extraAudio, MpvTlsTrust.prepare(app), kept.toString(), eye,
+                                !request.optBoolean("unmarked"), mp4))
                         }
                         CaptureView.save(view, mode, { kept, eye ->
                             // Both eyes after all: under the name that says so, unless that clip is there already.
@@ -260,7 +263,7 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                             val encoded = File(local.path + ".mp4")
                             encoding[id] = 0
                             try {
-                                val original = ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_WRITE).use { copy(it, mode, null) }
+                                val original = ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_WRITE).use { copy(it, mode, null, mp4 = false) } // the encoder knows no hidden pictures
                                 task!!.checkActive()
                                 check(original.optString("state") == "saved") { original.optString("error", "Clip export failed") }
                                 val timeline = PipClipTimeline(0, { null }, {})
@@ -275,6 +278,7 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                             android.util.Log.w("OriginalClip", "stage=${it.optString("stage")} code=${it.optInt("code")}")
                             it.optString("error", "Clip export failed")
                         }
+                        if (namedRange && it.optString("extension") == "mkv" && alreadySaved(it.optBoolean("both_eyes"), matroska = true)) return@execute
                     }
                 } else {
                     val retriever = MediaMetadataRetriever()
@@ -370,18 +374,21 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                 val outputUri = checkNotNull(pending)
                 val publish = {
                     check(!closed)
-                    check(resolver.update(outputUri, ContentValues().apply {
+                    val made = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, "$base.$extension")
                         put(MediaStore.MediaColumns.MIME_TYPE, if (!movie) {
                             if (extension == "jpg") "image/jpeg" else "image/png"
-                        } else if (extension == "mp4") "video/mp4" else "video/x-matroska")
+                        } else ClipExportName.CONTAINERS.getValue(extension))
                         put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    }, null, null) == 1) { "Capture save failed" }
+                    }
+                    check(ClipPublication.await({ resolver.update(outputUri, made, null, null) == 1 },
+                        { ClipPublication.isPublic(resolver, outputUri) })) { "Capture save failed" }
                     if (byName) assertClipName(app, outputUri, "$base.$extension")
                     // The clip is saved whatever becomes of the note.
                     if (rule != null) runCatching { saved.add(record(cut), outputUri.toString()) }
                     timings.put("publish_ms", SystemClock.elapsedRealtime() - publishAt)
                         .put("total_ms", SystemClock.elapsedRealtime() - requestedAt)
+                    if (movie) android.util.Log.i("OriginalClip", "publish_ms=${timings.optLong("publish_ms")} total_ms=${timings.optLong("total_ms")} hidden_us=${report.optLong("hidden_us")}")
                     if (BuildConfig.DEBUG && !movie) {
                         val diagnostic = JSONObject()
                         for (key in listOf("width", "height", "bytes", "jpeg_quality", "frame_decoder", "frame_selection", "memory_mb", "timings_ms"))
@@ -396,6 +403,9 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                 }
                 if (task != null) task.commit(publish) else publish()
             } catch (failure: Throwable) {
+                if (PlaybackPrivacy.diagnostics && task?.cancelled != true) android.util.Log.w("Thru3DCapture", CaptureSaveFailure.trace(failure,
+                    JSONObject().put("kind", if (movie) "clip" else "screenshot").put("entry", pending != null)
+                        .put("error", failure.message?.takeIf { it in errors } ?: "other").put("exception", failure.javaClass.simpleName)).toString())
                 terminal = JSONObject().put("state", "error").put("kind", if (movie) "clip" else "screenshot")
                     .put("error", when (failure) {
                         is OutOfMemoryError -> "Full resolution capture unavailable"
@@ -403,21 +413,27 @@ internal class OriginalCapture(private val context: () -> Context?, private val 
                     }).toString()
             } finally {
                 OriginalClipNative.forget(id)
-                val cleanupFailed = pending?.let { runCatching { app?.contentResolver?.delete(it, null, null) }.isFailure } ?: false
-                temporary?.delete(); runCatching { descriptor?.close() }
-                runCatching { composition?.close() }
-                if (lease.isNotEmpty()) runCatching { release(lease) }
-                extraFiles.forEach { track ->
-                    runCatching { track.descriptor?.close() }
-                    if (track.location.startsWith("http://127.0.0.1:")) runCatching { release(track.location) }
-                }
+                val cleanupFailed = pending?.let { row -> app?.let { !ClipPublication.discard(it.contentResolver, row) } } ?: false
+                temporary?.delete()
                 val cancelled = task?.finish() == true
                 exports.remove(id); encoding.remove(id)
-                active.remove(id); busy.set(false)
+                busy.set(false)
                 results[id] = if (cleanupFailed) JSONObject().put("state", "error").put("error", "Capture save failed").toString()
                     else if (cancelled) JSONObject().put("state", "cancelled").put("kind", "clip").toString()
                     else terminal ?: JSONObject().put("state", "error").put("error", "Capture save failed").toString()
-                results.keys.sorted().dropLast(8).forEach { if (!active.containsKey(it)) results.remove(it) }
+                // A network source can take long to close. The outcome is known and the next export may start; only the
+                // source itself stays marked as in use until it is let go.
+                ClipPublication.later {
+                    runCatching { descriptor?.close() }
+                    runCatching { composition?.close() }
+                    if (lease.isNotEmpty()) runCatching { release(lease) }
+                    extraFiles.forEach { track ->
+                        runCatching { track.descriptor?.close() }
+                        if (track.location.startsWith("http://127.0.0.1:")) runCatching { release(track.location) }
+                    }
+                    active.remove(id)
+                }
+                results.settle(id)
             }
         }
         return id

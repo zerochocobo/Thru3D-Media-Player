@@ -16,7 +16,6 @@ class Plugin extends RefCounted:
 	func set_rvm_fp32(value: bool) -> void: calls.append(["fp32", value])
 	func set_depth_backend(cpu: bool) -> void: calls.append(["depth_cpu", cpu])
 	func set_depth_model(own: bool) -> void: calls.append(["depth_own", own])
-	func set_depth_steady(grow: bool) -> void: calls.append(["steady", grow])
 	func set_matte_backend(cpu: bool) -> void: calls.append(["matte_cpu", cpu])
 	func warm_depth() -> void: calls.append(["warm_depth"])
 
@@ -26,12 +25,12 @@ func check(ok: bool, message: String) -> void:
 
 func _initialize() -> void: call_deferred("_run")
 
-func _apply(low_end: bool, space_pro := false, saved := {}) -> Array:
+func _apply(low_end: bool, space_pro := false, saved := {}, plugin := Plugin.new()) -> Array:
 	var main := Main.new()
 	main.low_end_gpu = low_end
 	main.depth_gpu_default = space_pro; main._depth_gpu_default_read = true
 	for key in saved: main.settings.set_value(key.get_slice("/", 0), key.get_slice("/", 1), saved[key])
-	var plugin := Plugin.new(); plugin.space_pro = space_pro
+	plugin.space_pro = space_pro
 	main._apply_model_settings(plugin)
 	main.free()
 	return plugin.calls
@@ -50,7 +49,8 @@ func _run() -> void:
 		"The user's own choices win: %s" % [chosen])
 	check(["depth_own", true] in old and ["depth_own", true] in pro and pro.find(["depth_own", true]) < pro.find(["warm_depth"]), "The project's own depth model by default, known before its compile")
 	check(["depth_own", false] in _apply(false, true, {"video/depth_model": "zipdepth"}), "ZipDepth when it was chosen")
-	check(["steady", true] in old and ["steady", false] in _apply(false, true, {"video/depth_steady": false}), "A test build starts with the new depth stability, or the old one when it was chosen")
+	for mode in ["previous", "released", "memory"]:
+		check(_apply(false, true, {"video/depth_steady_mode": mode}) == pro, "What a test package had stored about the depth stability (%s) changes nothing any more" % mode)
 	# The order in the launch itself: nothing asks for a model before the settings are applied, and nothing sets one later.
 	var source: String = (Main as GDScript).source_code
 	var ready := source.substr(source.find("func _ready()"))

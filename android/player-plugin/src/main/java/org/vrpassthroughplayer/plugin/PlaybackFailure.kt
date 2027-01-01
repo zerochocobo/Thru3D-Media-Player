@@ -90,6 +90,10 @@ internal data class PlaybackFailure(
                 smb != null && SmbClientPolicy.missing(smb) -> "not_found"
                 // both ended in "no specific cause".
                 SmbRecovery.full(error) -> "smb_full"
+                // the computer answered that its own disk could not read the file.
+                SmbClientPolicy.driveError(error) -> "drive_read_error"
+                // the computer shares its own hotspot and the headset is on a phone's.
+                chain.any { it is IOException && SmbNetworks.apart(it.message.orEmpty()) } -> "smb_other_network"
                 chain.any { it is DlnaLibrary.ServerMissing } -> "dlna_server_missing"
                 server != null && server.httpStatus in 400..599 -> http(server.httpStatus).reason
                 typed is SocketTimeoutException -> "network_timeout"
@@ -102,6 +106,8 @@ internal data class PlaybackFailure(
                 typed.message == UsbClaimPolicy.RECONNECT -> "usb_reopen"
                 // No drive at all, and the panel said it had been reconnected.
                 typed.message == UsbClaimPolicy.ABSENT -> "usb_absent"
+                chain.any { it.message == UsbClaimPolicy.DENIED } -> "usb_denied"
+                StorageDocumentReadPolicy.volumeAbsent(typed) -> "volume_absent"
                 StorageDocumentReadPolicy.providerFailure(typed) -> "storage_provider_failed"
                 // the system refused the image itself; the panel said "no specific cause".
                 DiscDescriptor.refused(typed.message.orEmpty()) -> "file_access_denied"
@@ -110,6 +116,8 @@ internal data class PlaybackFailure(
                 cloud != null && cloud.httpStatus in 400..599 -> cloudHttp(cloud.httpStatus).reason
                 cloud?.reason == "cloud_file_missing" -> "source_missing"
                 cloud?.reason == "cloud_file_changed" -> "file_changed"
+                // two films of one name in a folder, and nothing that says which was meant.
+                cloud?.reason == "cloud_file_ambiguous" -> "cloud_same_name"
                 cloud?.reason == "cloud_answer_unusable" -> "cloud_answer_unusable"
                 // History opens of a folder the provider can only address by its listed ID.
                 cloud?.reason in setOf("cloud_location_expired", "cloud_page_expired") -> "location_expired"
@@ -188,7 +196,9 @@ internal data class PlaybackFailure(
             val failure = PlaybackFailure(reason, stage, listOf(status.optString("error"), status.optString("render_error"))
                 .filter(String::isNotBlank).joinToString("; "), httpStatus = httpStatus, mpvCode = code, outputWait = outputWait,
                 decodeErrors = decodeErrors)
-            val stream = DecoderCapacity.stream(details) ?: return failure
+            // refused for its size before the player's own record had it; the panel could not name it.
+            val stream = DecoderCapacity.stream(details)
+                ?: DecoderCapacity.stream(JSONObject().put("video_stream", status.optJSONObject("refused_video"))) ?: return failure
             val decoder = runCatching { DecoderCapacity.describe(stream) }.getOrNull()
             // HEVC Rext (4:2:2 camera footage) started the hardware decoder, which never gave a picture.
             // "Try again" cannot help; name the format instead. Software decoding ("no") is not this case.
@@ -211,9 +221,25 @@ internal data class PlaybackFailure(
          * archive under a film's name is none either (a 7z called .mp4). */
         fun headChecked(failure: PlaybackFailure, check: Mp4BoxCheck.Result?): PlaybackFailure {
             if (failure.reason != "unknown_format") return failure
+            if (!check?.errno.isNullOrEmpty()) return fileChecked(failure, check)
             return failure.copy(reason = if (check?.blank == true) "media_blank" else if (check?.archive == true) "archive_file" else failure.reason, detail = listOf(failure.detail, check?.line ?: "File head check unavailable: timeout")
                 .filter(String::isNotBlank).joinToString("; "))
         }
+
+        /** A file on the headset that did not open, and no reason given: what the system says of it. */
+        fun fileChecked(failure: PlaybackFailure, check: Mp4BoxCheck.Result?): PlaybackFailure {
+            val reason = when (check?.errno) {
+                "EACCES", "EPERM" -> "file_access_denied"
+                "ENOENT" -> "not_found"
+                "EIO" -> "drive_read_error"
+                else -> failure.reason
+            }
+            return failure.copy(reason = reason, detail = listOf(failure.detail, check?.line ?: "File head check unavailable: timeout")
+                .filter(String::isNotBlank).joinToString("; "))
+        }
+        /** Opening failed without a reason, and the input was a file of the headset itself. */
+        fun unexplainedFile(failure: PlaybackFailure, path: String): Boolean =
+            failure.reason == "unknown" && failure.mpvCode == -13 && (path.startsWith("/") || path.startsWith("fd://"))
 
         /** Name the hardware limit when a decoding/output failure meets a video beyond what this device advertises. */
         fun withCapacity(failure: PlaybackFailure, video: JSONObject, decoder: JSONObject?): PlaybackFailure {

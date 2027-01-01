@@ -38,15 +38,16 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
                 val app = context() ?: error("No application context")
-                val directory = ListeningModels.prepareMoonshine(app, language, { current(token) })
+                val model = ListeningModels.prepareLive(app, language) { current(token) }
+                val vad = NarrationAssets.prepareVad(app) { current(token) }
                 if (!current(token)) return@execute
                 engine = synchronized(ListeningWorkGate.lock) {
-                    if (current(token)) ListeningNative.create(directory.path, language) else 0L
+                    if (current(token)) LiveCaptionNative.create(model.path, language, vad.path) else 0L
                 }
                 if (!current(token)) { release(); return@execute }
-                check(engine > 0)
+                check(engine != 0L)
                 synchronized(lock) { if (current(token)) { state = "ready"; publish(token) } }
-                schedule(token)
+                schedule(token, language)
             } catch (error: Exception) { fail(token, error.message == "model_missing") }
             catch (_: LinkageError) { fail(token) }
         }
@@ -56,7 +57,7 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
     fun offer(buffer: ByteBuffer, sampleRate: Int, channelCount: Int) {
         if (!accepting || sampleRate !in 8000..96000 || channelCount !in 1..2) return
         val length = buffer.remaining()
-        val capacity = sampleRate * channelCount * 2 // At most one second of unread audio.
+        val capacity = sampleRate * channelCount * 2 * BUFFER_SECONDS
         if (length !in 1..capacity || length % (channelCount * 2) != 0) return
         synchronized(lock) {
             if (!accepting) return
@@ -77,11 +78,11 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
         report = JSONObject().put("state", state).put("generation", token).put("sequence", sequence).put("cues", lines).toString()
     }
 
-    private fun schedule(token: Long) = synchronized(lock) {
-        if (current(token)) worker.schedule({ recognize(token) }, 350, TimeUnit.MILLISECONDS)
+    private fun schedule(token: Long, language: String) = synchronized(lock) {
+        if (current(token)) worker.schedule({ recognize(token, language) }, 350, TimeUnit.MILLISECONDS)
     }
 
-    private fun recognize(token: Long) {
+    private fun recognize(token: Long, language: String) {
         if (!current(token)) return
         try {
             val lines = synchronized(ListeningWorkGate.lock) {
@@ -89,13 +90,21 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
                     if (!current(token) || audio.size() == 0) return@batch null
                     Pcm(audio.toByteArray(), rate, channels, reset).also { audio.reset(); reset = false }
                 }
-                batch?.let { JSONArray(ListeningNative.recognizePcm(engine, it.bytes, it.rate, it.channels, it.reset)) }
-            }
+                batch?.let { JSONArray(LiveCaptionNative.recognize(engine, it.bytes, it.rate, it.channels, it.reset).decodeToString()) }
+            }?.let { ListeningPolicy.live(it, language) }
             synchronized(lock) {
-                if (current(token) && lines != null && lines.length() > 0) { sequence++; publish(token, lines) }
+                if (current(token) && !lines.isNullOrEmpty()) {
+                    sequence++; publish(token, JSONArray(lines.map { JSONObject().put("text", it) }))
+                }
             }
-            schedule(token)
+            schedule(token, language)
         } catch (_: Exception) { fail(token) }
+    }
+
+    private companion object {
+        /** Unread audio kept while a long sentence is recognized: at one second dense dialogue lost its sound.
+         * live_captions_jni.cpp takes no more than this at once. */
+        const val BUFFER_SECONDS = 3
     }
 
     private data class Pcm(val bytes: ByteArray, val rate: Int, val channels: Int, val reset: Boolean)
@@ -106,7 +115,7 @@ internal class AirplayCaptions(private val context: () -> Context?) : AutoClosea
     }
 
     private fun release() {
-        if (engine > 0) ListeningNative.destroy(engine)
+        if (engine != 0L) LiveCaptionNative.destroy(engine)
         engine = 0
     }
 

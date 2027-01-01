@@ -41,7 +41,7 @@
   "build_scripts_sha256": {
     "scripts/mbedtls.sh": "b5ec1bbf8ff077c4d1a97f07b4c8c2d42320586f245286a643b1a3e654ad8b12",
     "scripts/libplacebo.sh": "7cd7f3a6c9f7da6176be5bfc0c6d3c0be39ea5582919f3b6dd2ddb82a6342953",
-    "scripts/ffmpeg.sh": "c6ab8b6ee165b20c7bf3a73357032deb6887f6e45aa5bb4f1799ed2d24a456bc",
+    "scripts/ffmpeg.sh": "c89e0d092ae104445f582d0f9018c72d5881addd845602554925a70a3b828584",
     "scripts/mpv-android.sh": "33fd2e40e11c45dc3ebd92f6b1bca51aba79339e31abdfc4545cab280fd5e95c",
     "scripts/dav1d.sh": "8717a693b35c5e6100917f9d4dcca5d589c39fec431ff32f09989187b5b2785a",
     "scripts/libxml2.sh": "c1ae9c57f149501539a82348fa07bda1bd83784038835db37280311c9af8649f",
@@ -74,9 +74,9 @@
   "libraries": [
     {
       "name": "libmpv.so",
-      "sha256": "a0b45e4f7777586418544c495f50ad583304535fc84272edc13df8e76786e82e",
+      "sha256": "bfb8c327898911dabd5491ffae3aeb8b3dcbe722ae1afde5bd8591427a695104",
       "bytes": 8292384,
-      "built_sha256": "b0b8cc057144facfeb16c4530b14a938869f273de9ab474979457ec6dd0095e7",
+      "built_sha256": "95a3451459e79c81866b5f2a49f8ec08ad13c3c3cd86c6bf5915c9fcdfe67dcf",
       "needed": [
         "libm.so",
         "libz.so",
@@ -97,9 +97,9 @@
     },
     {
       "name": "libavcodec.so",
-      "sha256": "48bbd363f15da314a241d48af776ad2178bebd79fbbea5d9f8afa17202418eda",
-      "bytes": 12576808,
-      "built_sha256": "9736f367588237ad367dc8ef046f20489a6b4a73a992f95f5f503238221ff224",
+      "sha256": "6f1d2fa59f5d9ca46e33cc3ef538be0a85a771826dfe66c742659db16f158a0b",
+      "bytes": 12576888,
+      "built_sha256": "42167d2fc789425c940b1fa56d66982f991c18b15b622cc6389afd177881097e",
       "needed": [
         "libswresample.so",
         "libavutil.so",
@@ -113,9 +113,9 @@
     },
     {
       "name": "libavdevice.so",
-      "sha256": "97679cfa285a8c7edb302da038bd6d0e2c7b6084b6c1268829c27143be91a948",
+      "sha256": "6a57c69de1eae1a57bfb5686d4c8b283126ba1b3980fc034dba04510f0a8a722",
       "bytes": 9296,
-      "built_sha256": "bfc9ed7dc5f8e2b846101a60c682b2fa56eb00d04abb0c5951411517caf42204",
+      "built_sha256": "03fd61f94ce9cdc24176f60a80279ccbcb5e4f109e050fee9ecc3f2b0278f35b",
       "needed": [
         "libavformat.so",
         "libavutil.so",
@@ -124,9 +124,9 @@
     },
     {
       "name": "libavfilter.so",
-      "sha256": "95134b1c19ed905f2d70149dd3004b13ee9cea6ff33da0214f023c3d7ec5bb35",
+      "sha256": "89c32131dbdb0e1211ce3698041a84408a6472daeb1c3d4557f36dc94c1a2d89",
       "bytes": 4303712,
-      "built_sha256": "5886b2be73a77461e51e0c2963dc3acc5cf90e089b7b22c74710b974be74b0e1",
+      "built_sha256": "9028e6d85d89c427c391807a084975ce9d8c34b07f0751868fe3082ebdcba50c",
       "needed": [
         "libswscale.so",
         "libavformat.so",
@@ -139,9 +139,9 @@
     },
     {
       "name": "libavformat.so",
-      "sha256": "570ca8bb3183335ca77642960fbf2e7b5d3488d5b0e2555657c9166ef73243a8",
-      "bytes": 4618640,
-      "built_sha256": "59ffa83696cc15fb812cfd50b1586c959bc277cdfd3ab14e1efabcdeaee4d3f4",
+      "sha256": "308c74abbc4d3a4783a26fe5f1545826aea397290332354e39043f8cf6691fa6",
+      "bytes": 4619680,
+      "built_sha256": "b809848546743c182627d77a771cd82cd74197a3e4e52ca665e794463e694e21",
       "needed": [
         "libavcodec.so",
         "libavutil.so",
@@ -153,9 +153,9 @@
     },
     {
       "name": "libavutil.so",
-      "sha256": "cf2c00d45d8071d91c3328d2cd1d7dc629a8abc6bd8c2dbc0b1251ed61f7fc7a",
-      "bytes": 740456,
-      "built_sha256": "08ea61760becc441060fae9573d49b87f94a3def8879563c3ab1e4308a27c920",
+      "sha256": "54b545aa48b4f94ed6bf2147bb5419a712a7c48306320c036b8b66bce8db9a38",
+      "bytes": 740472,
+      "built_sha256": "4904c6a8b607c7c520f7e9668e6e20acfb37ecef7cae70fea81b81319c8fdaa2",
       "needed": [
         "libm.so",
         "libandroid.so",
@@ -165,9 +165,9 @@
     },
     {
       "name": "libswresample.so",
-      "sha256": "c04246063903701a664dae21c31c112197c17837de5c9ab323a798eb817b8bd7",
+      "sha256": "a64cfe232f7fcd12a4994f76ab3288eb096ba550a19e0e8908d6b901e7e1d17b",
       "bytes": 100784,
-      "built_sha256": "22ec6c134225cd65672b1ef736b8145f80e59bdf19ac592b435e0b47b14a9574",
+      "built_sha256": "fd37d9389569dd327b97b405c87f98a45103cc36d934b0720361750cc9799172",
       "needed": [
         "libavutil.so",
         "libm.so",
@@ -176,9 +176,9 @@
     },
     {
       "name": "libswscale.so",
-      "sha256": "161beb1d92b7ae17d92f47fdb1af008f8c91deb9ca0f58d2ba9ebca046043547",
+      "sha256": "1a701b584de5aa2ccd3382df0fc0bf77ca4150d72655949ad3fd71fe24d84a90",
       "bytes": 1246744,
-      "built_sha256": "fabf8a36b8ad81458c631ea93c80f9654de452a214e13f4db2285f8bfa33a1e2",
+      "built_sha256": "4b812110aaf14f6edd8728a6a95252bf893039abb481e41bcc911812dee7d397",
       "needed": [
         "libavutil.so",
         "libm.so",
@@ -187,13 +187,13 @@
     }
   ],
   "host_packages_sha256": "0d42dd4ec021254111a439214a2681bf37ca44ba2af04a9d97af479f2bd1dd33",
-  "build_receipt_sha256": "960bd23f8a2af91b2bc405e927011aa3f11b64f5f44057a5bbc113aeab78b27c",
+  "build_receipt_sha256": "7f353d720565197cb33a1e47ef316341cd704eaca7b6e141a083c5544a80916a",
   "meson": "1.11.0",
   "ninja": "1.11.1",
   "mvc_inputs_sha256": {
     "third_party/edge264-mvc/manifest.json": "59d1c887ed3d5bd1fda6902ee5de0c8343c9a4ff0e93f2941f117aa894e32ebf",
     "third_party/bluray/source-lock.json": "7eabc13232bc1587c1baf21c836869afc8948fea1dde1f04af826c34a54e84f3",
-    "tools/environment/mpv-linux/mvc_patch.py": "5394a5f47e385d58887a0ba1d37a26e7a8d445b4e8387ffe0d1ce21c528d84c7",
+    "tools/environment/mpv-linux/mvc_patch.py": "16c23914b602d83608c13cd9b6c7487716ff1d18e8017e71c9642745c0c2f43e",
     "tools/environment/Prepare-MvcDecoder.py": "ac33805b5d397d14b8b78e6b9d65abdc7609d0ee375245b160c4968097eac52c",
     "tools/environment/Prepare-BluraySources.py": "1785866879b1c42abc32e596948dc898d1b09ff5c4942218eae8531b5865dc1e",
     "tools/environment/mpv-linux/build_bluray.sh": "0014a0bf3c20655cc101ce337ad2a756767e3912d43654d0025220a470082b76",
@@ -221,7 +221,7 @@
   "reference_mvc_inputs_sha256": {
     "third_party/edge264-mvc/manifest.json": "59d1c887ed3d5bd1fda6902ee5de0c8343c9a4ff0e93f2941f117aa894e32ebf",
     "third_party/bluray/source-lock.json": "7eabc13232bc1587c1baf21c836869afc8948fea1dde1f04af826c34a54e84f3",
-    "tools/environment/mpv-linux/mvc_patch.py": "5394a5f47e385d58887a0ba1d37a26e7a8d445b4e8387ffe0d1ce21c528d84c7",
+    "tools/environment/mpv-linux/mvc_patch.py": "16c23914b602d83608c13cd9b6c7487716ff1d18e8017e71c9642745c0c2f43e",
     "tools/environment/Prepare-MvcDecoder.py": "ac33805b5d397d14b8b78e6b9d65abdc7609d0ee375245b160c4968097eac52c",
     "tools/environment/Prepare-BluraySources.py": "1785866879b1c42abc32e596948dc898d1b09ff5c4942218eae8531b5865dc1e",
     "tools/environment/mpv-linux/build_bluray.sh": "83f3d95277c8ddebf006c93eac2e3537fec38231ed4753b5592613b9bf63bbf3",

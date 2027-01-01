@@ -478,6 +478,29 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
             }
         }
     }
+    /** The SUP files the server has beside the film, the one of its own name first. */
+    fun pictureSubtitles(uri: String): List<String> {
+        val stream = playback[uri]?.stream ?: return emptyList()
+        val own = stream.basename.substringBeforeLast('.')
+        return stream.pictures.map { it.title }.sortedBy { !it.substringBeforeLast('.').equals(own, ignoreCase = true) }
+    }
+    fun openPictureSubtitle(uri: String, name: String): SidecarSubtitles.Track {
+        val selected = playback[uri] ?: throw MediaServerFailure("Subtitle unavailable")
+        fun current() = mediaRequire(!closed && playback[uri] === selected &&
+            getAccount(selected.account.id) == selected.account, "Server changed")
+        synchronized(MediaServerStore) { current() }
+        val picture = selected.stream.pictures.firstOrNull { it.title == name } ?: throw MediaServerFailure("Subtitle unavailable")
+        val source = HttpRangeStreamSource(selected.account) { MediaStreamLink(picture.url, selected.stream.identity + ":" + name) }
+        try {
+            synchronized(MediaServerStore) {
+                current()
+                val local = streams()
+                val url = local.publish(source, name)
+                leases[url] = selected.account.id to local
+                return SidecarSubtitles.Track(url, name, picture.language)
+            }
+        } catch (error: Exception) { source.close(); throw error }
+    }
     fun release(uri: String) {
         captureReaders.remove(uri)
         leases.remove(uri)?.second?.revoke(uri)

@@ -1,7 +1,7 @@
 """Reuse the Android player-plugin connection state machine in the Windows service."""
 import re
 
-NAMES = ("PcHost","PcKeyboard","PcGamepad","PcVrPad","PcConnection")
+NAMES = ("PcHost","PcKeyboard","PcGamepad","PcVrPad","PcRow","PcConnection")
 
 
 CONTROLLERS = """    /** One sample of both VR controllers, with the button flags of Limelight.h. */
@@ -15,6 +15,13 @@ CONTROLLERS = """    /** One sample of both VR controllers, with the button flag
     @Synchronized fun shake(epoch: Int): Int =
         if (playing && generation.get() == epoch && vrPad.active()) PcNative.rumble() else 0
 
+"""
+
+
+ROW = """    private val timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it,"PC-row").apply { isDaemon = true } }
+    private val row = PcRow({ System.nanoTime()/1000000L }, { ms, act -> timer.schedule(act,ms,java.util.concurrent.TimeUnit.MILLISECONDS) }) { keys, _, _ ->
+        vrPad.rowKeys(keys)
+    }
 """
 
 
@@ -48,8 +55,13 @@ def without_console(conn):
         i=conn.index(ask)
         conn=conn[:i]+conn[conn.index(end,i):]
     # Which of the consoles are on, and the one just woken.
-    conn=edit(conn,", power: Ps5Wake.Power? = null","")
-    conn=edit(conn,'                .apply { if (power != null) put("power",power.name.lowercase()) }\n',"")
+    conn=cut(conn,"    /** [console] tells which addresses","    private fun put(")
+    conn=edit(conn,", power: Ps5Wake.Power? = null, console: Int = -1","")
+    conn=cut(conn,"                .apply {\n                    if (power","        }\n    }\n")
+    conn=cut(conn,'            if (operation == "stop" && params.optBoolean("rest")',"            halt()")
+    # The keys under the picture. Windows has no main looper to time them with.
+    conn=cut(conn,"    private val row = PcRow(","    val keyboard =")
+    conn=edit(conn,"    val keyboard =",ROW+"    val keyboard =")
     conn=cut(conn,"    private var wokenIp","    private var closed")
     if "ps5" in conn.lower() or "console(" in conn:
         raise ValueError("Review PS5 streaming in the PC connection: "+next((l.strip() for l in conn.splitlines() if "ps5" in l.lower()),"console("))
@@ -81,7 +93,11 @@ def assemble(part,prefix):
         private fun flag(code: Int) = if (code in 1..0x8000 && code.countOneBits()==1) code else 0
 """ +part("PcGamepad","        private fun stick(","    fun capture(event: KeyEvent)")+"}\n"
     pad=edit(pad,part("PcGamepad","        if (bit == 0)","        // Android may report"),"        if (bit == 0) return false\n")
+    # No gamepad of the computer is taken, so there is none to shake either.
+    pad=edit(pad,"= PadMotors.Companion::of,","= { null },")
+    pad+="\n"+part("PadMotors","/** The motors of","    companion object {")+"}\n"
     vr=prefix+part("PcVrPad","/** Both VR controllers",None)
+    row=prefix+part("PcRow","/**\n * The keys in the row",None)
     conn = prefix+part("PcConnection","import org.json.JSONArray","import java.util.concurrent.atomic.AtomicInteger")+"""
 import java.util.concurrent.atomic.AtomicInteger
 internal class PcConnection(private val storage: WindowsRemote) {
@@ -115,7 +131,7 @@ internal class PcConnection(private val storage: WindowsRemote) {
     conn=re.sub(r'^ +(?:Log\.[iw]\(|main\.post \{|trace\?\.checkpoint\().*\n','',conn,flags=re.M)
     conn=edit(conn,"private fun save(id: String, record: JSONObject?)","private fun save(epoch: Int, id: String, record: JSONObject?)")
     conn=conn.replace("save(id,","save(epoch,id,").replace("storage.save(updated.toString(),generation.get())","storage.save(updated.toString(),epoch)")
-    parts=dict(PcHost=host,PcKeyboard=keyboard,PcGamepad=pad,PcVrPad=vr,PcConnection=conn)
+    parts=dict(PcHost=host,PcKeyboard=keyboard,PcGamepad=pad,PcVrPad=vr,PcRow=row,PcConnection=conn)
     for name,text in parts.items():
         for line in text.splitlines():
             if "android." in line or "app.noBackup" in line:

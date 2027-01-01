@@ -10,6 +10,7 @@
     public static java.lang.String forInput(java.lang.String);
 }
 -keep class org.vrpassthroughplayer.plugin.ListeningNative { *; }
+-keep class org.vrpassthroughplayer.plugin.LiveCaptionNative { *; }
 -keep class org.vrpassthroughplayer.plugin.ListeningInput { *; }
 -keep class org.vrpassthroughplayer.plugin.VoiceCloneNative { *; }
 -keep class * implements org.vrpassthroughplayer.plugin.VoiceCloneNative$ScanListener { *; }

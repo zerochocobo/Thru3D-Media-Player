@@ -66,6 +66,7 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
         if(!job.stopped)return false
         return job.task.cancel { if(job.nativeId>0)LiveCaptureNative.cancel(job.nativeId) }
     }
+    fun publishing(id: Int): Boolean = jobs[id]?.task?.publishing == true
     fun progress(id: Int): Int {
         val job=jobs[id] ?: return -1
         if(!job.stopped)return -1
@@ -75,7 +76,7 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
     private fun advance(job: Job,percent: Int) { job.progress.accumulateAndGet(percent.coerceIn(0,99),::maxOf) }
     fun run(id: Int) {
         val job=jobs[id] ?: return
-        var nativeId=0L;var prefix: File?=null;var pending: Uri?=null;var app: Context?=null
+        var nativeId=0L;var prefix: File?=null;var pending: Uri?=null;var app: Context?=null;var step="record"
         var terminal: JSONObject?=null
         fun publish(value: JSONObject){result(id,value.put("kind","clip").toString())}
         try {
@@ -137,7 +138,9 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
             // Eyes the file keeps apart cannot be cut, only drawn anew with the pictures over them.
             val kept=if(view?.cut!=null||job.timeline.composed)view else null
             // The recording is made and cannot be made again: a name the system refuses must not lose it.
+            step="entry"
             pending=runCatching{create(named(kept))}.getOrNull() ?: create(named(null,"")) ?: error("Capture save failed")
+            step="write"
             val saved=resolver.openFileDescriptor(pending,"rw")!!.use {fd->
                 val target="/proc/self/fd/${fd.fd}"
                 fun copy(path: String,kept: JSONObject,eye: IntArray?,limit: Int): JSONObject {
@@ -148,7 +151,7 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
                     val local=File(prefix.path+".source.mkv")
                     val original=copy(local.path,mode,null,20)
                     job.task.checkActive()
-                    check(original.optString("state")=="saved"){original.optString("error","Capture save failed")}
+                    if(original.optString("state")!="saved")throw failed(original)
                     advance(job,20)
                     return PipClipEncoder.encode(local,File(prefix.path+".pip.mp4"),target,
                         original.getLong("start_us"),mode,job.timeline,original.getLong("end_us")-original.getLong("start_us"),
@@ -161,23 +164,25 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
             }
             job.task.checkActive()
             check(!closed){"Clip export cancelled"}
-            check(saved.optString("state")=="saved"){saved.optString("error","Capture save failed")}
+            if(saved.optString("state")!="saved")throw failed(saved)
             advance(job,99)
             val destination=checkNotNull(pending)
+            step="publish"
             job.task.commit {
                 // Both eyes after all: under the name that says so.
                 if(kept!=null&&saved.optBoolean("both_eyes"))runCatching{
                     resolver.update(destination,ContentValues().apply{put(MediaStore.MediaColumns.DISPLAY_NAME,named(null))},null,null)
                 }
-                check(resolver.update(destination,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)==1){"Capture save failed"}
+                check(ClipPublication.await({resolver.update(destination,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)==1},
+                    {ClipPublication.isPublic(resolver,destination)})){"Capture save failed"}
                 terminal=saved.put("uri",destination.toString()).put("directory",directory)
                     .put("name",CaptureName.published(resolver,destination).orEmpty()).put("audio_capture","live").put("progress",100)
                 pending=null
             }
         }catch(failure: Throwable){
             val reason=failure.message?.takeIf{it in errors} ?: "Capture save failed"
-            if(PlaybackPrivacy.diagnostics)android.util.Log.w("Thru3DCapture",JSONObject().put("kind","live_clip")
-                .put("native_started",nativeId>0).put("error",reason).put("exception",failure.javaClass.simpleName).toString())
+            if(PlaybackPrivacy.diagnostics)android.util.Log.w("Thru3DCapture",CaptureSaveFailure.trace(failure,JSONObject().put("kind","live_clip")
+                .put("native_started",nativeId>0).put("error",reason).put("exception",failure.javaClass.simpleName).put("step",step)).toString())
             terminal=JSONObject().put("state","error").put("error",reason)
         }
         finally {
@@ -186,7 +191,7 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
             LiveCaptureNative.recording=false
             var cleanupFailed=false
             if(nativeId>0&&runCatching{LiveCaptureNative.forget(nativeId)}.isFailure)cleanupFailed=true
-            pending?.let{if(runCatching{app?.contentResolver?.delete(it,null,null)}.getOrNull()!=1)cleanupFailed=true}
+            pending?.let{row->if(app?.let{ClipPublication.discard(it.contentResolver,row)}!=true)cleanupFailed=true}
             prefix?.let{base->listOf(".mkv",".wav",".idx",".source.mkv",".pip.mp4","").forEach{
                 val file=File(base.path+it);if(file.exists()&&!file.delete())cleanupFailed=true
             }}
@@ -200,6 +205,11 @@ internal class LiveClipCapture(private val context: ()->Context?,private val own
     }
     fun close(){closed=true;LiveCaptureNative.recording=false;jobs.values.forEach{job->job.stopped=true;job.task.cancel{if(job.nativeId>0)runCatching{LiveCaptureNative.cancel(job.nativeId)}}}}
     companion object {
+        /** Reasons the native side words for the user stay as they are; "Clip export failed" is its word for a number. */
+        private fun failed(report: JSONObject): Throwable {
+            val reason=report.optString("error")
+            return if(reason in errors&&reason!="Clip export failed"&&reason!="Not enough storage")IllegalStateException(reason) else CaptureSaveFailure(report)
+        }
         private val errors=setOf("Recording is empty","Recording is too short","Capture source unavailable","Capture unavailable",
             "Capture save failed","Clip export cancelled","Not enough storage","Keyframe unavailable for recording",
             "Capture writer could not keep up","Capture audio format unavailable","Capture audio clock unavailable","Capture clock stalled","Lossless container unavailable","Clip export failed","Clip timestamps unavailable",

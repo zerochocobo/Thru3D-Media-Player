@@ -14,7 +14,7 @@ class PcVrPadTest {
     @Test fun nothingReachesTheComputerUntilChosen() {
         pad.sticks(0x1000,100,200,300,400)
         pad.triggers(255,255)
-        pad.rowKey(4,true)
+        pad.rowKeys(1 shl 4)
         pad.release()
         pad.choose(false)
         assertTrue(frames.isEmpty())
@@ -46,15 +46,17 @@ class PcVrPadTest {
         pad.sticks(0x200,0,0,0,0)
         for (bit in listOf(0,1,2,3,4,5,10)) {
             assertTrue(PcVrPad.rowKey(bit))
-            pad.rowKey(bit,true)
+            pad.rowKeys(1 shl bit)
             assertEquals(0x200 or (1 shl bit),frames.last()[1])
-            pad.rowKey(bit,false)
+            pad.rowKeys(0)
             assertEquals(0x200,frames.last()[1])
         }
         val sent = frames.size
         for (bit in listOf(-1,6,9,11,12,40)) {
             assertFalse(PcVrPad.rowKey(bit))
-            pad.rowKey(bit,true)
+        }
+        for (bit in listOf(6,9,11,12)) {
+            pad.rowKeys(1 shl bit)
         }
         assertEquals(sent,frames.size)
     }
@@ -74,11 +76,11 @@ class PcVrPadTest {
     @Test fun leavingUnplugsItAndLateKeysAreDropped() {
         pad.choose(true)
         pad.sticks(0x1000,1,2,3,4)
-        pad.rowKey(4,true)
+        pad.rowKeys(1 shl 4)
         pad.choose(false)
         assertEquals(listOf(0,0,0,0,0,0,0,0),frames.last())
         val sent = frames.size
-        pad.rowKey(4,false)
+        pad.rowKeys(0)
         pad.sticks(0x1000,1,2,3,4)
         assertEquals(sent,frames.size)
         pad.choose(true)

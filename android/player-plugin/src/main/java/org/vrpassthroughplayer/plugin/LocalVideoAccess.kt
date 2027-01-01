@@ -84,8 +84,8 @@ internal class LocalVideoAccess(private val context: () -> Context?, private val
                 } catch (_: SecurityException) { finish(id, request, "error", "LOCAL_DOCUMENT_PERMISSION_LOST") }
                 catch (_: StorageProviderUnavailable) { finish(id, request, "error", "LOCAL_DOCUMENT_PROVIDER_FAILED") }
                 catch (error: FileNotFoundException) {
-                    if (StorageDocumentReadPolicy.providerFailure(error)) {
-                        finish(id, request, "error", "LOCAL_DOCUMENT_PROVIDER_FAILED")
+                    if (StorageDocumentReadPolicy.providerFailure(error) || StorageDocumentReadPolicy.volumeAbsent(error)) {
+                        finish(id, request, "error", if (StorageDocumentReadPolicy.volumeAbsent(error)) "LOCAL_DOCUMENT_NO_VOLUME" else "LOCAL_DOCUMENT_PROVIDER_FAILED")
                         return@execute
                     }
                     // Android may hide an ungranted external provider and throw
@@ -96,7 +96,9 @@ internal class LocalVideoAccess(private val context: () -> Context?, private val
                     finish(id, request, "error", if (lost) "LOCAL_DOCUMENT_PERMISSION_LOST" else "LOCAL_DOCUMENT_MISSING")
                 }
                 catch (_: OperationCanceledException) { finish(id, request, "error", "LOCAL_DOCUMENT_CANCELLED") }
-                catch (_: Exception) { finish(id, request, "error", "LOCAL_DOCUMENT_UNREADABLE") }
+                catch (error: Exception) {
+                    finish(id, request, "error", if (StorageDocumentReadPolicy.volumeAbsent(error)) "LOCAL_DOCUMENT_NO_VOLUME" else "LOCAL_DOCUMENT_UNREADABLE")
+                }
             }
             return true
         } catch (_: RejectedExecutionException) {

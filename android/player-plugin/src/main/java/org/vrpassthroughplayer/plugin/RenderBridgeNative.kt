@@ -85,6 +85,9 @@ internal object RenderBridgeNative {
     @JvmStatic external fun hardwareBufferPointer(buffer: android.hardware.HardwareBuffer): Long
     /** Pack the two Alpha buffers into the slot's R8 mask on the GPU; fenced like uploadAlpha. */
     @JvmStatic external fun commitZeroCopyAlpha(handle: Long, token: Long): Boolean
+    /** 2D->3D, any thread: make the near map [uploadAlpha] of the same [left] will send (milliseconds), with the last upload's
+     *  settings. False, or settings changed since: the upload makes it itself. */
+    @JvmStatic external fun prepareNear(handle: Long, left: ByteBuffer): Boolean
     /** Both eyes validated before upload. Never overwrite a mask still owned by this token. */
     @JvmStatic external fun uploadAlpha(handle: Long, token: Long, left: ByteBuffer, right: ByteBuffer): Boolean
     /** 2D->3D: limit near-map falls for this shift on later uploads (0: none) and re-limit the held

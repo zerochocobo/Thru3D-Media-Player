@@ -7,6 +7,10 @@ const Space := preload("res://scripts/danmaku_space.gd")
 const SEGMENT_MS := 360000
 const PREFETCH_MS := 20000
 const FEED_BUDGET := 40
+# Sites stamp comments with whole seconds, so dozens fall due in one frame. They enter behind the viewer
+# and can take a few frames; after a seek the view is empty and filling it comes first.
+const FEED_US := 1500
+const REFILL_US := 4000
 const SETTINGS := "danmaku"
 const SIDECAR_GRACE := 2.0 # seconds of playing a comment file beside the film gets to be found first
 const RING_POSITIONS := ["around", "both", "above", "below"]
@@ -161,6 +165,7 @@ func open_api(video: Node) -> void:
 func _use_api(parts: Dictionary) -> void:
 	_report_visible = OS.is_debug_build() and not parts.is_empty()
 	_segments = parts
+	_space.ink(parts.values())
 	_failed.clear()
 	_status = ""
 	_reset_timeline()
@@ -173,6 +178,7 @@ func close() -> void:
 	_cancel()
 	cid = ""
 	_platform = null
+	_space.drop_ink()
 	_segments.clear()
 	_failed.clear()
 	_space.recenter()
@@ -261,8 +267,10 @@ func _restart_feed() -> void:
 	_feed_index = -1
 
 ## Hand comments to the layout ahead of their timestamp, in time order and with a
-## bounded amount of text measurement per frame.
+## bounded amount of text layout per frame.
 func _feed() -> void:
+	if _space.inking(): return
+	var started := Time.get_ticks_usec()
 	var horizon := int(_clock + _space.lead_ms())
 	var budget := FEED_BUDGET
 	while budget > 0 and _feed_part > 0:
@@ -284,10 +292,13 @@ func _feed() -> void:
 		_feed_index += 1
 		budget -= 1
 		_space.feed(item, _clock)
+		if Time.get_ticks_usec() - started >= (REFILL_US if int(item[0]) < _clock else FEED_US): return
 
 func _store_segment(segment: int, reply: String) -> void:
 	var packet: Variant = JSON.parse_string(reply)
-	if packet is Dictionary and packet.get("items") is Array: _segments[segment] = packet.items
+	if packet is Dictionary and packet.get("items") is Array:
+		_segments[segment] = packet.items
+		_space.ink([packet.items])
 	else: _failed[segment] = true
 
 func _fetch(position: int, duration: int, session: int) -> void:

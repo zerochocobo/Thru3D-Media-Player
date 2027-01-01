@@ -48,5 +48,15 @@ func beside(files: Array,own: Array,on: int) -> Array:
 		if on==0: tried.append_array(range(files.size()).filter(func(i): return i not in tried))
 	return tried
 
+## Which language of one file goes on, as a place in [rows]: [kept] from the last time, else a preferred one, the
+## interface's, the first. Also called on a worker.
+func language(rows: Array,kept: String) -> int:
+	for i in rows.size(): if not kept.is_empty() and rows[i].language==kept: return i
+	var tracks := range(rows.size()).map(func(i): return {"id":i+1,"title":"","language":rows[i].language})
+	var id := caption(tracks)
+	var screen: String = Display.I18n.language
+	if id<=0: id = TrackLanguage.pick(tracks,[screen.get_slice("_",0)],Display._subtitle_language,"zh_Hans" if screen=="zh" else screen)
+	return maxi(id,1)-1
+
 func beside_names(paths: PackedStringArray,own: Array,on: int) -> Array:
 	return beside(Array(paths).map(func(path): return {"title":path.get_file()}),own,on).map(func(i): return paths[i])

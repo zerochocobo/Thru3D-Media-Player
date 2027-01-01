@@ -177,6 +177,220 @@ func _check_ps5_power() -> void:
 	_check(host.op=="ps5_scan","Back to the consoles")
 
 # A PS5 in rest mode is woken first. Retry connects again: it never asks a paired console for a code.
+## Addresses typed by hand: one of a paired console opens it, another asks which console it belongs to.
+func _check_ps5_addresses() -> void:
+	for case in [["192.168.1.5",1],["10.0.0.1",1],["172.20.1.1",1],["172.32.1.1",3],["100.101.102.103",2],["203.0.113.7",3],
+			["127.0.0.1",0],["169.254.1.1",0],["224.0.0.1",0],["1.2.3",0],["1.2.3.256",0],["01.2.3.4",0],["",0],["::1",0],
+			["2001:db8::7",3],["fd7a:115c:a1e0::1",2],["ps5.example.com",3],["ps5.lan",3],["1.2.3.4.nip.io",3],["xn--fiqs8s.xn--p1ai",3],
+			["::",0],["fe80::1",0],["ff02::1",0],["::ffff:192.168.1.5",0],["2001:db8",0],["2001:db8::1::2",0],["2001:db8:1:2:3:4:5:6:7",0],
+			["2001:db8:1:2:3:4:5::6:7",0],["20011:db8::1",0],["2001:db8::g",0],["2001:db8::1%wlan0",0],[":2001:db8::1",0],["a.b.c.d",0],
+			["ps5",0],["ps5..com",0],["-ps5.com",0],["ps5-.com",0],["ps5.com:9295",0],["http://ps5.com",0],["ps 5.com",0],["ps5.com/",0]]:
+		_check(pc.Address.place(case[0])==case[1],"Place of %s" % case[0])
+	# One address is always written in one way, the one the plugin and the list know it by.
+	for case in [[" [2001:0DB8:0:0:0:0:0:7] ","2001:db8::7"],["2001:db8:0:1:0:0:0:1","2001:db8:0:1::1"],["2001:db8:0:1:1:1:1:1","2001:db8:0:1:1:1:1:1"],
+			["2001:db8:1:2:3:4:5:6","2001:db8:1:2:3:4:5:6"],["2001:db8:1::","2001:db8:1::"],["2001:0:0:1:0:0:1:1","2001::1:0:0:1:1"],
+			["PS5.Example.com","ps5.example.com"],["203.0.113.7","203.0.113.7"],["::1",""]]:
+		_check(pc.Address.tidy(case[0])==case[1],"%s is written %s" % [case[0],pc.Address.tidy(case[0])])
+	var home := {"ip":"192.168.231.5","port":9302,"name":"PS5-123","paired":true,"power":"on","console":0}
+	var second := {"ip":"192.168.231.6","port":9302,"name":"Wohnzimmer und Kinderzimmer 2026","paired":true,"power":"resting","console":1}
+	_reply("list",{"hosts":[home,second]})
+	await _shot("ps5-names")
+	_press(BASE+403)
+	pc.clipboard = "::1"
+	_press(BASE+405)
+	_check(not _button(BASE+437).enabled,"Not an address of a console")
+	_press(BASE+pc.PS_TYPING)
+	_check(not _button(BASE+416).is_empty() and _button(BASE+450).is_empty(),"Digits for IPv4")
+	pc.clipboard = home.ip
+	_press(BASE+405)
+	_press(BASE+437)
+	_check(pc.state=="confirm" and pc.endpoint.ip==home.ip and pc.profile==0,"A paired address opens its console")
+	_press(Menu.BACK)
+	_reply("list",{"hosts":[home,second]})
+	_press(BASE+403)
+	pc.clipboard = "203.0.113.7"
+	_press(BASE+405)
+	for language in ["de","ja","zh"]:
+		PC.I18n.use(language)
+		menu.refresh()
+		await _shot("ps5-outside-"+language)
+	_press(BASE+437)
+	_check(pc.ps_focus==3 and _button(BASE+pc.PS_KNOWN+1).enabled and _button(BASE+pc.PS_OTHER).enabled,"Ask which console it is")
+	await _shot("ps5-which")
+	_press(Menu.BACK)
+	_check(pc.ps_focus==0 and pc.ps_fields[0]=="203.0.113.7","Back to the address")
+	_press(BASE+437)
+	_press(BASE+pc.PS_OTHER)
+	_check(pc.state=="manual" and pc.ps_focus in [1,2],"Another console is paired as usual")
+	_press(Menu.BACK)
+	if pc.ps_focus==1: _press(Menu.BACK)
+	_press(BASE+437)
+	_press(BASE+pc.PS_KNOWN)
+	_check(host.op=="ps5_link" and host.args=={"ip":"203.0.113.7","from":home.ip},"Use the pairing it has")
+	var away := home.merged({"ip":"203.0.113.7","power":"silent"},true)
+	_reply("list",{"hosts":[home,second,away]})
+	_check(pc.state=="confirm" and pc.endpoint.ip==away.ip,"Then open it")
+	_check(pc.profile==1 and pc.ps_rate==10,"A smaller picture from outside")
+	_check(pc.ps_fps==60,"60 frames to begin with")
+	_press(BASE+493)
+	_press(BASE+pc.PS_QUALITY[3])
+	_check(pc.profile==6 and pc.ps_rate==2,"360p")
+	_check(not _button(BASE+413).enabled,"2 Mbps is the least")
+	_press(BASE+414)
+	_check(pc.ps_rate==3,"Small steps at the bottom")
+	_press(BASE+pc.PS_QUALITY[2])
+	_check(pc.profile==5 and pc.ps_rate==6,"540p")
+	await _shot("ps5-outside-start")
+	_press(BASE+407)
+	_check(host.op=="ps5_start" and host.args.profile==5 and host.args.fps==30 and host.args.bitrate_mbps==6 and host.args.ip==away.ip and pc.screen.pixels==Vector2i(960,540),"Start it small")
+	_reply("error",{"error":"stream"})
+	await _shot("ps5-outside-failed")
+	_press(BASE+415)
+	_check(host.op=="ps5_start" and host.args.profile==5,"Try again with the same")
+	_reply("error",{"error":"stream"})
+	_press(Menu.BACK)
+	_reply("list",{"hosts":[home,second,away]})
+	_press(BASE+100)
+	_check(pc.profile==0 and pc.ps_rate==15 and pc.ps_fps==60,"At home it is as it was")
+	_press(BASE+408)
+	_check(_button(BASE+409).node.get_child(0).text==PC.I18n.t("Remove address"),"One of two addresses")
+	await _shot("ps5-remove-address")
+	_press(BASE+432)
+	_press(Menu.BACK)
+	_reply("list",{"hosts":[home,second,away]})
+	_press(BASE+101)
+	_press(BASE+408)
+	_check(_button(BASE+409).node.get_child(0).text==PC.I18n.t("Remove pairing"),"The only address")
+	_press(BASE+432)
+	_press(Menu.BACK)
+
+## What players know as their ID is their PSN name, and it does not pair. The page has to say so and offer
+## the way that does, whichever way the name gets there.
+func _check_ps5_account() -> void:
+	var before: String = pc.ps_fields[1]
+	var usual := PC.I18n.t("12 characters ending in “=”, not your online ID (PSN name)")
+	var wrong := PC.I18n.t(pc.PS_WRONG_ID)
+	_press(BASE+404)
+	_check(menu.text_snapshot().contains(usual) and not _button(BASE+434).is_empty(),"Say what an account ID looks like, beside the sign-in")
+	_check(pc.PS_KEYS.length()==40 and pc.PS_KEYS.contains("-"),"Four full rows, with the hyphen of PSN names")
+	await _shot("ps5-id-empty")
+	for key in "my-": _press(BASE+450+pc.PS_KEYS.find(key))
+	_check(pc.ps_fields[1]=="my-" and menu.text_snapshot().contains(wrong) and not pc.ps_account_valid(),"A name with a hyphen is told at once")
+	_press(BASE+435)
+	_press(BASE+450+pc.PS_KEYS.find("-"))
+	_check(pc.ps_fields[1]=="my-_","An underscore with the shift key")
+	_press(BASE+435)
+	for language in ["de","ja","es","zh"]:
+		PC.I18n.use(language)
+		menu.refresh()
+		await _shot("ps5-id-name-"+language)
+	_press(BASE+404)
+	for key in "gamer": _press(BASE+450+pc.PS_KEYS.find(key))
+	_check(menu.text_snapshot().contains(usual) and _button(BASE+437).enabled,"A plain name looks like the start of an ID")
+	_press(BASE+437)
+	_check(pc.ps_manual_id and menu.text_snapshot().contains(wrong),"Continue says why it does not go on")
+	_press(BASE+450)
+	_check(menu.text_snapshot().contains(usual),"Typing on clears the message")
+	pc.clipboard = ""
+	_press(BASE+405)
+	_check(pc.ps_fields[1]=="gamer1" and menu.text_snapshot().contains(PC.I18n.t("Nothing has been copied in this headset yet")),"Paste without anything copied says so")
+	pc.clipboard = "a.player.with.a.long.name@example.com"
+	_press(BASE+405)
+	_check(pc.ps_fields[1]=="gamer1" and menu.text_snapshot().contains(wrong),"An e-mail address is no account ID")
+	pc.clipboard = "aB-_cD1234g="
+	_press(BASE+405)
+	_check(pc.ps_fields[1]=="aB+/cD1234g=" and pc.ps_account_valid() and menu.text_snapshot().contains(usual),"The other way to write + and /")
+	_press(BASE+404)
+	for key in "a-b_": pc.ps_upper = key=="_"; _press(BASE+450+pc.PS_KEYS.find("-" if key=="_" else key))
+	pc.ps_upper = false
+	_check(pc.ps_fields[1]=="a-b_" and not pc.ps_account_valid(),"No account ID either")
+	_press(BASE+404)
+	pc.clipboard = "hello"
+	pc.ps_focus = 2
+	pc.ps_manual_id = false
+	menu.refresh()
+	_press(BASE+405)
+	_check(pc.ps_fields[2].is_empty() and menu.text_snapshot().contains(PC.I18n.t("The copied text is not an 8-digit code")),"Paste without a link code says so")
+	await _shot("ps5-pair-paste")
+	pc.clipboard = ""
+	_press(BASE+405)
+	_check(menu.text_snapshot().contains(PC.I18n.t("Nothing has been copied in this headset yet")),"An empty paste says so here too")
+	_press(BASE+416)
+	_check(not menu.text_snapshot().contains(PC.I18n.t("The copied text is not an 8-digit code")),"Typing clears that too")
+	pc.ps_fields[2] = ""
+	pc.ps_fields[1] = before
+	_press(BASE+401)
+
+## An IPv6 address and a domain name are typed with letters, and reach the plugin in one form.
+func _check_ps5_names() -> void:
+	var home := {"ip":"192.168.231.5","port":9302,"name":"PS5-123","paired":true,"power":"on","console":0}
+	_reply("list",{"hosts":[home]})
+	_press(BASE+403)
+	_press(BASE+pc.PS_TYPING+1)
+	await _shot("ps5-letters")
+	for key in "ps5.example-1.com": _press(BASE+450+pc.PS_LETTERS.find(key))
+	_press(BASE+450+pc.PS_LETTERS.find("⌫"))
+	_check(pc.ps_fields[0]=="ps5.example-1.co" and _button(BASE+437).enabled,"Type a domain name")
+	_press(BASE+450+pc.PS_LETTERS.find("m"))
+	for language in ["de","ja","es","zh"]:
+		PC.I18n.use(language)
+		menu.refresh()
+		await _shot("ps5-letters-"+language)
+	_press(BASE+437)
+	_check(pc.ps_focus==3,"Ask which console it is")
+	await _shot("ps5-letters-which")
+	_press(BASE+pc.PS_KNOWN)
+	_check(host.op=="ps5_link" and host.args=={"ip":"ps5.example-1.com","from":home.ip},"Link the name")
+	var named := home.merged({"ip":"ps5.example-1.com","power":"silent"},true)
+	_reply("list",{"hosts":[home,named]})
+	_check(pc.state=="confirm" and pc.endpoint.ip==named.ip and pc.profile in pc.PS_PROFILES,"Then open it")
+	_press(BASE+407)
+	_reply("error",{"error":"name"})
+	_check(menu.text_snapshot().contains(PC.I18n.t("Domain name not found")),"Say that the name is unknown")
+	await _shot("ps5-name-unknown")
+	_press(BASE+415)
+	_check(host.op=="ps5_start" and host.args.ip==named.ip,"Look it up again")
+	_reply("error",{"error":"stream"})
+	_press(Menu.BACK)
+	# Typed in full and in capitals, it is the address the list has.
+	var long := "2001:db8:1234:5678:9abc:def0:1234:5678"
+	var sixth := home.merged({"ip":long,"power":"resting"},true)
+	_reply("list",{"hosts":[home,named,sixth]})
+	await _shot("ps5-names-long")
+	_press(BASE+403)
+	pc.clipboard = "[2001:0DB8:1234:5678:9ABC:DEF0:1234:5678]"
+	_press(BASE+405)
+	_check(pc.ps_letters and pc.ps_fields[0]==long,"Pasted without the brackets, and with the letters to go on")
+	_check(menu.text_snapshot().contains(PC.I18n.t(preload("res://scripts/toolbox/pc_setup.gd").PS_RELAY)),"An IPv6 address has to belong to a relay")
+	await _shot("ps5-letters-long")
+	for language in ["de","ja","es","zh"]:
+		PC.I18n.use(language)
+		menu.refresh()
+		await _shot("ps5-letters-long-"+language)
+	_press(BASE+437)
+	_check(pc.state=="confirm" and pc.endpoint.ip==long,"A known address opens its console")
+	await _shot("ps5-start-long")
+	_press(BASE+408)
+	await _shot("ps5-remove-long")
+	_press(BASE+432)
+	_press(Menu.BACK)
+	_reply("list",{"hosts":[home]})
+	_press(BASE+403)
+	pc.clipboard = long
+	_press(BASE+405)
+	_press(BASE+437)
+	_press(BASE+pc.PS_OTHER)
+	host.stored_psn = "aB+/cD1234g="
+	pc.ps_fields[1] = host.stored_psn
+	pc.ps_focus = 2
+	menu.refresh()
+	await _shot("ps5-pair-long")
+	_press(BASE+400)
+	_check(pc.ps_letters and pc.ps_fields[0]==long,"Back to the letters it was typed with")
+	host.stored_psn = ""
+	_reply("list",{"hosts":[home]})
+	pc._panel("list")
+
 func _check_ps5_wake() -> void:
 	host.stored_psn = "aB+/cD1234g="
 	pc._ps_open_form(HOST.ip)
@@ -296,7 +510,9 @@ func _run() -> void:
 	_press(Menu.ToolCards.BASE+1)
 	_check(host.op == "ps5_scan","PS5 follows PC")
 	await _check_ps5_power()
-	_reply("list",{"hosts":[HOST]})
+	await _check_ps5_addresses()
+	await _check_ps5_names()
+	_reply("list",{"hosts":[HOST.merged({"paired":false},true)]})
 	_press(BASE+403)
 	_check(pc.state == "manual","PS5 link device")
 	await _shot("ps5-pair")
@@ -340,6 +556,7 @@ func _run() -> void:
 	_check(pc.ps_focus==2 and _button(BASE+434).is_empty(),"IP entry skips PSN when saved")
 	_press(BASE+401)
 	await _shot("ps5-keyboard")
+	await _check_ps5_account()
 	_press(BASE+404)
 	_press(BASE+450)
 	_check(_button(BASE+401).node.get_child(0).text=="1","One account digit shown as entered")

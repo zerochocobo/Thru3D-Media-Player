@@ -15,7 +15,9 @@ internal data class MediaStreamLink(val url: URI, val identity: String,
     /** Why a remote source is read through its server instead of its own address; a fixed label, or empty. */
     val refusal: String = "",
     /** For a remote source: the same file read through its media server, used when the remote address does not answer. */
-    val server: MediaStreamLink? = null)
+    val server: MediaStreamLink? = null,
+    /** SUP files beside the film. Large, so only named here; each title is its file name. */
+    val pictures: List<MediaSubtitleLink> = emptyList())
 
 /** Authenticated, seekable original-file streaming. Only the local token is given to MPV. */
 internal class HttpRangeStreamSource(

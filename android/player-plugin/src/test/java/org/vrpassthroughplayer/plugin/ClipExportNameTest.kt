@@ -37,7 +37,7 @@ class ClipExportNameTest {
                 queried += name
                 if (name.endsWith(".mkv")) ClipExportName.Existing(name, "content://video/1") else null
             }
-            assertEquals(listOf("$base.mp4", "$base.mkv"), queried)
+            assertEquals(listOf("$base.mp4", "$base.mov", "$base.mkv"), queried)
             assertEquals("content://video/1", indexed!!.uri)
             local.writeBytes(byteArrayOf(1, 2, 3))
             assertEquals(local.name, ClipExportName.existing(directory, base) { null }!!.name)

@@ -108,7 +108,10 @@ internal object DiscVolumeCheck {
         describe(source, first, volume) to contents(first, volume)
     }.getOrElse { "Disc volume check unavailable: ${it.javaClass.simpleName}" to Contents.UNKNOWN }
 
-    private fun failure(error: Throwable) = error.javaClass.simpleName.ifEmpty { "error" }
+    private fun failure(error: Throwable) = error.javaClass.simpleName.ifEmpty { "error" } + errno(error).let { if (it.isEmpty()) "" else " $it" }
+    /** The system's own name for why a file could not be opened ("open failed: EACCES (Permission denied)"); "" when it gave none. */
+    internal fun errno(error: Throwable): String = generateSequence(error) { it.cause }.take(4)
+        .firstNotNullOfOrNull { Regex("\\b(E[A-Z0-9]{2,15})\\b(?= \\()").find(it.message.orEmpty())?.groupValues?.get(1) }.orEmpty()
 
     internal fun file(target: File, offset: Long, length: Int): Read = try {
         RandomAccessFile(target, "r").use { file ->

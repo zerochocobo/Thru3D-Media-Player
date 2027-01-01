@@ -130,7 +130,7 @@ static void png(Output& file, const AVFrame& image,const std::string& chunk) {
 // one with its eyes in two streams shows both of them.
 static std::string capture_export(Movie& movie,const Bytes& body,bool picture,bool shown,HANDLE input,HANDLE pipe) {
     using namespace quest::capture;
-    require(body.size()>=32+20+12+57);
+    require(body.size()>=32+20+12+61);
     size_t pos=0;
     auto text=[&](size_t n){
         require(n<=body.size()-pos);
@@ -150,7 +150,7 @@ static std::string capture_export(Movie& movie,const Bytes& body,bool picture,bo
     number(start);number(end);number(audio);
     auto mode=str(),chunk=str(),base=str();
     pc_capture::Kept kept;
-    int32_t part[9]; // cut: which picture or -1, one above the other, squeezed; the film's lens; the view's size; the picture's
+    int32_t part[10]; // cut: which picture or -1, one above the other, squeezed; the film's lens; the view's size; the picture's; marked
     for (auto& value:part) number(value);
     for (auto& value:kept.look) number(value);
     require(part[0]>=-1 && part[0]<=1 && part[5]>=0 && part[5]<=4096 && part[6]>=0 && part[6]<=4096 && !part[5]==!part[6]);
@@ -183,7 +183,8 @@ static std::string capture_export(Movie& movie,const Bytes& body,bool picture,bo
         result=R"({"state":"saved","extension":"png"})";
         extension="png";
     } else {
-        result=clip("",output.fd,start,end,audio,"","",mode,control,{},{},kept.cut);
+        // Marked: the picture in the file is laid out as the mode says, and other players are told.
+        result=clip("",output.fd,start,end,audio,"","",mode,control,{},{},kept.cut,part[9]?marks(mode):Marks{});
         if (result.find("\"state\":\"saved\"")==std::string::npos) return result;
         extension=result.find("\"extension\":\"mp4\"")!=std::string::npos?"mp4":"mkv";
     }

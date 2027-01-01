@@ -66,7 +66,7 @@ public:
         if (!enabled) previous_rgb_.clear();
         detail_hold_ = enabled;
     }
-    /** Off by default, a trial of 2026-12-30. Still parts keep their depth longer (2 s sway on long real film 1.41 -> 1.04 px
+    /** Off by default; on with the model that has a memory (depth_runtime_jni.cpp). Still parts keep their depth longer (2 s sway on long real film 1.41 -> 1.04 px
      * at 4K and 50 %), and a surface that is seen to grow or shrink in the picture is moved nearer or farther by that much
      * instead of waiting for the model, whose own direction was wrong in 26 of 60 such places of real stereo films.
      * A change starts the scene again. */
@@ -85,6 +85,16 @@ public:
      * than the floor loses its parallax in the same proportion once more. Applied to the output alone: nothing that is kept
      * from frame to frame sees it. */
     void set_far_ease(bool enabled) { far_ease_ = enabled; }
+    /** Off by default, for a model that remembers the frames before (depth_runtime_jni.cpp, Depth::Memory): one ruler for a whole
+     * shot. Such a model keeps its own scale; fitting every frame to the shot's map or to the frame before then only adds
+     * error (films with true depth, off within 2 s: 5.5 % alone, 9.8 % with the fits, 7.5 % with the ruler). The near band
+     * widens at kRulerWiden where something leaves it, else drifts at kRulerDrift. Before the first frame or at a reset. */
+    void set_ruler(bool enabled) { ruler_ = enabled; }
+    /** For the next frame only: it starts a scene (1) or does not (0), known before the model ran (DepthCuts). */
+    void set_cut(int known) { known_cut_ = known; }
+    /** What the model's output is measured from and to, farthest and nearest. */
+    float band_low() const { return lo_; }
+    float band_high() const { return hi_; }
     const growth::Field& growth() const { return growth_; }
     /** Temporal smoothing speed: per-frame rates of the depth base and of the near band are multiplied
      * by speed (1 = PTMediaServer defaults, 2 = settles twice as fast, at most rate 1). */
@@ -109,6 +119,7 @@ public:
         cx_ = x; cy_ = y; cw_ = width; ch_ = height;
     }
 
+    static constexpr float kRulerDrift = 0.005f, kRulerWiden = 0.03f, kRulerMargin = 0.05f; // set_ruler: per source frame; share of the band
     static constexpr float kFarKnee = 0.6f;     // far ease: near values below this are pressed together, those above are left alone
     static constexpr float kFarPress = 0.6f;    // far ease: how much the farthest loses
     static constexpr float kFarFollow = 0.01f;  // far ease: how fast a shot's gain follows its spread, per source frame (4 s at 24 fps)
@@ -175,6 +186,7 @@ public:
                                 float* dx, float* dy, float* response);
 
 private:
+    friend class DepthCuts;
     int w_, h_, sw_, sh_;
     bool have_band_ = false, initialized_ = false, have_small_ = false;
     float speed_ = 1.f, still_hold_ = kSceneHold, carry_full_ = kCarryFull;
@@ -185,7 +197,9 @@ private:
     uint64_t flat_frames_ = 0, anchor_fits_ = 0;
     int cx_ = 0, cy_ = 0, cw_ = 0, ch_ = 0; // content rectangle (cw_ 0: the whole map)
     float lo_ = 0, hi_ = 1, floor_ = 0;
-    bool far_ease_ = false;
+    bool far_ease_ = false, ruler_ = false;
+    int known_cut_ = -1;
+    bool compared_ = false; // this frame's colours were compared with the shot's
     float depth_ = 0; // the scene's own spread, followed slowly (far ease)
     void ease_far(float* near) const;
     float range() const { return std::max(hi_ - lo_, floor_); } // what is brought to 0..1, from lo_ up
@@ -216,6 +230,8 @@ private:
     Timing timing_;
 
     bool scene_cut(const float* rgb, int frame_step);
+    void look(const float* rgb, int frame_step);    // last_cut_: does the picture say that a scene starts?
+    void settle(int frame_step, bool denied = false); // what the next look() compares with
     void follow_reference(int frame_step);
     void motion(const float* rgb);
     void band(const float* inv, int frame_step);
@@ -224,6 +240,36 @@ private:
     void hold_detail(const float* rgb, int frame_step, float* near);
     void measure_growth(int frame_step);
     void carry_where_moved(); // base_warp_ back towards base_prev_ where the picture shows no movement
+};
+
+/** Does a scene start with this picture? Asked before the model runs, for one that remembers the frames before: it must not
+ * see a new scene through the memory of the old one, nor lose its memory without need. What DepthStabilizer goes by on its
+ * own is only a suspicion here. About a quarter of those were no cuts (fast movement, flashes, smoke: 41 flat films), and each started the depth of the whole picture over. So the model is asked for the
+ * depth of the suspected picture without its memory: where most of the last picture is still found nearby and the depth has
+ * the same layout, the scene goes on. Not thread-safe; its own object, apart from the stabilizer, which runs a frame behind. */
+class DepthCuts {
+public:
+    DepthCuts(int width, int height) : eye_(width, height) {}
+    void reset() { eye_.reset(); layout_.clear(); spread_ = 0; }
+    void set_content(int x, int y, int width, int height) { eye_.set_content(x, y, width, height); }
+    /** rgb: the model input, CHW in [0, 1]. Every frame, then settle(). */
+    bool suspect(const float* rgb, int frame_step);
+    /** [alone]: the model's output for the suspected picture without its memory. */
+    bool confirm(const float* alone) const;
+    /** [inv]: the output that was used. */
+    void settle(bool cut, const float* inv);
+    /** How much of the last picture is found again near its place in this one, 0..1 (0 too where it has no texture). */
+    float found_again() const;
+
+    static constexpr float kFoundAgain = 0.7f, kSameLayout = 0.6f;
+
+private:
+    static constexpr int kLayoutW = 48, kLayoutH = 28;
+    DepthStabilizer eye_;
+    std::vector<float> layout_; // the last output, small
+    float spread_ = 0;          // and its 5/95 band
+    int step_ = 1;
+    std::vector<float> small(const float* inv, float* spread) const;
 };
 
 } // namespace quest

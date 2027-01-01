@@ -22,10 +22,12 @@ internal class Ps5Wake(
     private val credential = credential(keys)
 
     /** A console on the network answers within milliseconds, so three questions cost nothing. */
-    fun power(): Power = socket { socket ->
+    fun look(): Ps5Answer = socket { socket ->
         repeat(3) { if (!stale()) ask(socket)?.let { return@socket it } }
-        Power.SILENT
+        Ps5Answer(Power.SILENT)
     }
+
+    fun power(): Power = look().power
 
     /** True once the console says it is on. It stops answering while it starts, about ten seconds. */
     fun wake(limitMs: Long): Boolean = socket { socket ->
@@ -33,7 +35,7 @@ internal class Ps5Wake(
         val until = now() + limitMs
         var called = Long.MIN_VALUE / 2
         while (!stale() && now() < until) {
-            when (ask(socket)) {
+            when (ask(socket)?.power) {
                 Power.ON -> return@socket true
                 Power.RESTING -> if (now() - called >= 3000) {
                     called = now()
@@ -46,14 +48,14 @@ internal class Ps5Wake(
         false
     }
 
-    private fun ask(socket: DatagramSocket): Power? {
+    private fun ask(socket: DatagramSocket): Ps5Answer? {
         runCatching { socket.send(DatagramPacket(SEARCH,SEARCH.size,address,port)) }
         val until = now() + 400
         val buffer = ByteArray(2048)
         while (!stale() && now() < until) {
             val reply = DatagramPacket(buffer,buffer.size)
             try { socket.receive(reply) } catch (_: SocketTimeoutException) { continue } catch (_: java.io.IOException) { return null }
-            if (reply.address == address) power(String(buffer,0,reply.length))?.let { return it }
+            if (reply.address == address) answer(String(buffer,0,reply.length))?.let { return it }
         }
         return null
     }
@@ -79,18 +81,18 @@ internal class Ps5Wake(
          * network; a console that did not answer it is asked by address before it counts as away.
          */
         fun watch(limitMs: Long, everyMs: Long, stale: () -> Boolean, known: () -> Collection<String>,
-                  discover: ((String, Power?) -> Unit) -> Unit, looked: () -> Unit, power: (String) -> Power,
-                  tell: (String, Power) -> Unit) {
+                  discover: ((String, Ps5Answer?) -> Unit) -> Unit, looked: () -> Unit, look: (String) -> Ps5Answer,
+                  tell: (String, Ps5Answer) -> Unit) {
             val until = now() + limitMs
             while (true) {
                 val heard = HashSet<String>()
-                discover { ip, state -> if (!stale() && state != null) { heard += ip; tell(ip,state) } }
+                discover { ip, said -> if (!stale() && said != null) { heard += ip; tell(ip,said) } }
                 if (stale()) return
                 looked()
                 for (ip in known()) if (ip !in heard) {
-                    val state = power(ip)
+                    val said = look(ip)
                     if (stale()) return
-                    tell(ip,state)
+                    tell(ip,said)
                 }
                 if (now() >= until) return
                 rest(everyMs,stale)
@@ -116,6 +118,13 @@ internal class Ps5Wake(
             "620" -> Power.RESTING
             else -> null
         }
+
+        /** One line of a reply, such as host-name:PS5-123. Empty without it. */
+        fun field(reply: String, name: String): String = reply.lineSequence()
+            .firstOrNull { it.startsWith("$name:",ignoreCase = true) }?.substringAfter(':')?.trim().orEmpty()
+
+        fun answer(reply: String): Ps5Answer? =
+            power(reply)?.let { Ps5Answer(it,field(reply,"host-id"),field(reply,"host-name")) }
 
         /**
          * A console that has just woken says it is on ten to twenty seconds before Remote Play accepts

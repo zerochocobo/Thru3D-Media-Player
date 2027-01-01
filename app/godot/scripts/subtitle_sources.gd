@@ -1,10 +1,14 @@
 extends RefCounted
 ## Shared picker policy; native MPV still verifies the loaded file's actual codec.
-const EXTENSIONS := ["srt", "ass", "ssa", "vtt", "smi", "sami", "sub"]
+const TEXTS := ["srt", "ass", "ssa", "vtt", "smi", "sami", "sub", "ttml", "sbv"]
+## Pictures, not text: large, and drawn over flat video only. An IDX stands for itself and its SUB.
+const PICTURES := ["sup", "idx"]
 const MediaUri := preload("res://scripts/media_uri.gd")
 
 static func supported(filename: String) -> bool:
-	return filename.length() > 0 and filename.length() <= 1024 and not filename.begins_with(".") and not filename.contains("/") and not filename.contains("\\") and filename.get_extension().to_lower() in EXTENSIONS
+	return filename.length() > 0 and filename.length() <= 1024 and not filename.begins_with(".") and not filename.contains("/") and not filename.contains("\\") and (filename.get_extension().to_lower() in TEXTS or picture(filename))
+
+static func picture(filename: String) -> bool: return filename.get_extension().to_lower() in PICTURES
 
 static func filename(uri: String) -> String:
 	var path := MediaUri.decode_path(uri.get_slice("?", 0).get_slice("#", 0))

@@ -55,6 +55,16 @@
       "path": "depth-mnn/thru3d_depth_cpu.mnn",
       "bytes": 3556744,
       "sha256": "e0785214964727e5850026b7987024595c3606c15c2f4c899e709ee776b2bd5f"
+    },
+    {
+      "path": "depth-mnn/thru3d_memory.mnn",
+      "bytes": 3753332,
+      "sha256": "5a7ab1fa083f8f09c30492deecfe76d527b3bd827d173791c599779ef4c896a9"
+    },
+    {
+      "path": "depth-mnn/thru3d_memory_cpu.mnn",
+      "bytes": 3753332,
+      "sha256": "6452e8e4b79ddc4f766c16e884b5baca3f1c4c1a4099bdd96a1eb117088575db"
     }
   ],
   "manifests": {
@@ -435,6 +445,62 @@
           "relative_mean": 0.0007743549649603665
         }
       ]
+    },
+    "thru3d-memory-mnn": {
+      "schema_version": 1,
+      "backend": "MNN 3.6.1 OpenCL/Vulkan",
+      "model": "Thru3D depth b6m",
+      "weights_sha256_start": "73eb9f3f",
+      "architecture": "MobileNetV4-Conv-Small encoder, project decoder with a memory at three scales",
+      "license": "project model; notices for its encoder and training material in third_party/player-licenses/thru3d-depth.txt",
+      "input": "src float32 1x3x224x384 RGB 0..1; r1i..r3i the r1o..r3o of the frame before; alive 1, or 0 to ignore them",
+      "output": "depth float32 1x1x224x384 relative inverse depth (larger = nearer); r1o..r3o",
+      "width": 384,
+      "height": 224,
+      "network_size": [
+        512,
+        288
+      ],
+      "usage": "video",
+      "mnn_file": "thru3d_memory.mnn",
+      "compute_precision": "fp16",
+      "weight_precision": "fp16",
+      "gpu_mode": 16,
+      "frozen_onnx_sha256": "2137ff5d4b2ad052b0ff6745e1f6d326d1efe6f9d631fa807823cb2159cfe802",
+      "mnn_sha256": "5a7ab1fa083f8f09c30492deecfe76d527b3bd827d173791c599779ef4c896a9",
+      "validation": {
+        "input": "48 frames, the memory emptied at the 25th",
+        "relative_max": 0.008555634880807832,
+        "relative_mean": 0.0009949828833766229
+      }
+    },
+    "thru3d-memory-cpu-mnn": {
+      "schema_version": 1,
+      "backend": "MNN 3.6.1 CPU",
+      "model": "Thru3D depth b6m",
+      "weights_sha256_start": "73eb9f3f",
+      "architecture": "MobileNetV4-Conv-Small encoder, project decoder with a memory at three scales",
+      "license": "project model; notices for its encoder and training material in third_party/player-licenses/thru3d-depth.txt",
+      "input": "src float32 1x3x192x320 RGB 0..1; r1i..r3i the r1o..r3o of the frame before; alive 1, or 0 to ignore them",
+      "output": "depth float32 1x1x192x320 relative inverse depth (larger = nearer); r1o..r3o",
+      "width": 320,
+      "height": 192,
+      "network_size": [
+        480,
+        288
+      ],
+      "usage": "video",
+      "mnn_file": "thru3d_memory_cpu.mnn",
+      "compute_precision": "fp16",
+      "weight_precision": "fp16",
+      "gpu_mode": 16,
+      "frozen_onnx_sha256": "da972dfb24c3a882ff457e3cb85397ab56a631d62207a78d473b1baead182180",
+      "mnn_sha256": "6452e8e4b79ddc4f766c16e884b5baca3f1c4c1a4099bdd96a1eb117088575db",
+      "validation": {
+        "input": "48 frames, the memory emptied at the 25th",
+        "relative_max": 0.00652770374775364,
+        "relative_mean": 0.0009001586098532929
+      }
     }
   }
 }

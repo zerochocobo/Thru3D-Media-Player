@@ -18,7 +18,7 @@ from isolation import ROOT, safe
 
 JNI = ROOT/"app/pcvr/airplay/jni.json"
 DIRECT = """PcTrail AirplayPackets MirrorAudioFormat CastMirrorLease ArchiveUnlocks ListeningPolicy ListeningCueCache ListeningTaskSpec ListeningTaskPolicy
-SubtitleEncoding MediaServerClient MediaLibraryPresentation MediaServerConnectTrace
+SubtitleEncoding SubtitleConversion MediaServerClient MediaLibraryPresentation MediaServerConnectTrace
 MediaServerPlayback PlaybackPrivacy EmbyClient PlexClient PlexAuth PlexConnectionSelector XbvrClient KomgaClient KomgaStars KomgaProgress KomgaWebPub MediaArtworkFile
 RemoteMediaHttp MediaServerDiscovery BilibiliDanmaku PhoneForm SidecarDanmaku DlnaRenderer CastTrail NetworkProxyTestConnection
 BookSource BookMarkup BookMobi BookSearch MediaFileMove CaptureFormat ClipExportName CaptureRule
@@ -47,6 +47,12 @@ def part(name, start, end):
         raise ValueError("Review shared Kotlin boundary " + name + " " + start)
     i = text.index(start)
     return text[i:text.index(end, i) if end else None]
+
+
+def once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError("Review shared Kotlin text " + old)
+    return text.replace(old, new)
 
 
 def capture_names():
@@ -94,9 +100,10 @@ def assemble(work):
             '    fun fileNameKind(name: String) = if (image(name)) "image" else "video"\n}\n',
         "MediaDeletePolicy": PREFIX + "internal object MediaDeletePolicy {\n" +
             part("MediaDeletePolicy", "    fun unchanged(", "    fun regular(") + "}\n",
-        "DlnaReceiver": part("DlnaReceiver", PREFIX, None).replace("Android/1.0", "Windows/1.0").replace(
+        # Bound to the adapter's own address: on one without IPv6, Windows refuses to name it for a socket on all of them.
+        "DlnaReceiver": once(part("DlnaReceiver", PREFIX, None).replace("Android/1.0", "Windows/1.0").replace(
             'runCatching { if (warning) android.util.Log.w("DlnaReceiver", text) else android.util.Log.i("DlnaReceiver", text) }',
-            'Unit'),
+            'Unit'), "bind(InetSocketAddress(1900))", "bind(InetSocketAddress(selected, 1900))"),
         "ListeningModels": PREFIX + "import java.security.MessageDigest\nimport java.io.File\n" +
             part("ListeningModels", "internal object ListeningModels", "    private fun manifest(") + "}\n",
         "SidecarAudio": PREFIX + part("SidecarAudio", "internal object SidecarAudio", "    /** An MPV location") +

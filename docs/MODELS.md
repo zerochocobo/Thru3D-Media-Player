@@ -2,7 +2,7 @@
 
 No model weights are stored in this Git repository. `models/manifest/runtime-assets.json` records the exact runtime MNN files, their sizes, SHA256 and conversion manifests. Model licenses remain in `models/licenses`.
 
-The default video and web model is Thru3D depth. ZipDepth remains selectable. Still images use independent models. Supply both Thru3D graphs separately. See the [model notices](../third_party/player-licenses/thru3d-depth.txt) and the checked metadata in `models/manifest/`.
+For video, web pages and streams, Thru3D uses recent frames to estimate depth. Scene changes reset that history. Still images use a single frame, and ZipDepth is available separately. Supply the model files listed in `models/manifest/runtime-assets.json`. See the [model notices](../third_party/player-licenses/thru3d-depth.txt) and the GPU and CPU manifests in `models/manifest/`.
 
 ## Version-matched assets
 
@@ -96,7 +96,7 @@ Two external PP-OCRv6 Small files are pinned in `third_party/comic-ocr/model.jso
 
 ## Live subtitle recognition
 
-The Android player downloads Moonshine packs for English, Japanese, Mandarin, German, Spanish and Arabic as needed. SenseVoice is a separate download. See [live subtitles](LIVE_SUBTITLES.md).
+The Android player downloads Moonshine packs for English, Japanese, Mandarin, German, Spanish and Arabic as needed. SenseVoice is a separate download. AirPlay screen mirroring downloads TinyASR packs for English, Japanese and Mandarin. See [live subtitles](LIVE_SUBTITLES.md).
 
 0.14.1 requires a third, pinned auxiliary manga detector alongside the original two OCR files; the runtime does not use the compared manga recognizer. See [comic preparation and reading dictionary](COMIC_READING.md). No new weight or private sample is published.
 

@@ -125,6 +125,14 @@ func finish(host: Node) -> void:
 	video.set_flat_world_pose(pose)
 	video._apply_geometry()
 
+## The scene took the viewer to another seat or spot: the person stays in front of them, as placed.
+## Between scenes the tracking frame moves more than once; finish() then makes up for all of it.
+func relocate_view(host: Node, previous: Transform3D, current: Transform3D, carry: bool) -> void:
+	if not active or pending or host.photo_active or host._cinema_scene_active() != cinema_presented \
+			or not scenery_rig.is_equal_approx(previous): return
+	if carry: host.video.set_flat_world_pose(current * previous.affine_inverse() * host.video.global_transform * host.video.flat_pose)
+	scenery_rig = current
+
 func remember(host: Node) -> void:
 	if not active or pending or (host.video.portrait_requested() and host.video.portrait.automatic): return
 	# Each dimension is independent: changing one must not pin the other's inherited value.

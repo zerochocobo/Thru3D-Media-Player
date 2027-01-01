@@ -13,6 +13,9 @@ import java.util.concurrent.TimeoutException
 // What the shared store and export code names from classes that also own Android storage and network I/O.
 internal object SidecarSubtitles {
     data class Track(val location: String, val title: String, val language: String = "")
+    /** SidecarDanmaku.kt notes the SUP and IDX files beside a film. The PC player finds its own (sidecars.gd). */
+    @Suppress("UNUSED_PARAMETER")
+    fun pictures(video: String, names: Collection<String>) = emptyList<String>()
 }
 /** The subtitle is ASCII-timed text: which code page wins does not change whether it is one. */
 internal object SubtitleCharsetDetector {

@@ -1,6 +1,6 @@
 extends Node
 const FrameTimer := preload("res://scripts/frame_section_timer.gd")
-const PlatformMethods := preload("res://scripts/platform_methods.gd")
+const Ui := preload("res://scripts/ray_menu.gd")
 ## High-density menus on OpenXR quad layers. Every flat surface of the visible 3D menu (main panel,
 ## angled side column, raised popups) is captured orthographically into its own quad layer, so the
 ## compositor resolves stereo parallax and head motion: a surface re-renders only when its content
@@ -41,13 +41,11 @@ const SLOT_PREFERENCE := {"panel": [0, 2, 3, 4, 1], "tall": [1, 0, 2, 3, 4], "po
 ## confirmed legible on the headset (2026-10-16). 1.7x (1650 px/m) cost the compositor 50% more
 ## reads for text the panel barely resolves.
 const DENSITY := 1320.0
-## XR2 Gen1 class headsets (Quest 2, PICO 4, PICO Neo3, ~20 PPD) capture at about 1.1x their own
-## display density (~908 px/m). Above ~1.4x the compositor's reads multiply for text the panel
-## cannot resolve.
-const LOW_END_SCALE := 0.6875
-## YVR does not upscale menus in its compositor. To keep text sharp, use
-## the same display class, captured at about the 1.4x that Quest 3 reads at (1122 px/m).
-const YVR_SCALE := 0.85
+## XR2 Gen1 class headsets (Quest 2, PICO 4, PICO Neo3, YVR, ~20 PPD; ~908 px/m) capture at 1122 px/m.
+## 0.6875 was soft on YVR and on Quest 2: there 0.85 made the edges of small text
+## 11 % steeper (2027-01-01) for 0.02 ms of compositor time under the playback bar and 0.5 ms under the
+## home page; 1.0 costs the home page 1.2 ms.
+const LOW_END_SCALE := 0.85
 const HIDDEN_SIZE := Vector2(0.0005, 0.0005)
 ## Idle slots: above every eye-buffer and layer order in use, a kilometre below the floor.
 const PARKED_ORDER := 100
@@ -193,6 +191,9 @@ func configure(target_origin: Node3D, target_camera: Camera3D, target_display: R
 				band.hole.material_override.set_shader_parameter("coverage_min", BAND_COVERAGE)
 				band.kind = kind; band.block = block
 				bands.append(band)
+	Ui.text_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	for menu: Node in menus:
+		for label: Label3D in menu.find_children("*", "Label3D", true, false): label.texture_filter = Ui.text_filter
 	get_tree().node_added.connect(_node_added)
 	for menu in menus:
 		menu.composition_changed.connect(repaint)
@@ -209,10 +210,10 @@ func _scaled(pixels: Vector2i) -> Vector2i:
 	return Vector2i(ceili(pixels.x * scale / 16) * 16, ceili(pixels.y * scale / 16) * 16)
 
 func _scale() -> float:
-	return debug_pixel_scale if debug_pixel_scale > 0.0 else capture_scale(low_end, PlatformMethods.yvr_openxr())
+	return debug_pixel_scale if debug_pixel_scale > 0.0 else capture_scale(low_end)
 
-static func capture_scale(is_low_end: bool, yvr: bool) -> float:
-	return (YVR_SCALE if yvr else LOW_END_SCALE) if is_low_end else 1.0
+static func capture_scale(is_low_end: bool) -> float:
+	return LOW_END_SCALE if is_low_end else 1.0
 
 static func slot_pixels(metres: Vector2, scale: float) -> Vector2i:
 	return Vector2i(ceili(metres.x * DENSITY * scale / 16) * 16, ceili(metres.y * DENSITY * scale / 16) * 16)

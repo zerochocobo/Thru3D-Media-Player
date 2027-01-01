@@ -57,6 +57,11 @@ inline int64_t shown_pts_us(int64_t pts_us) { return pts_us < 0 ? 0 : pts_us; }
 inline bool reads_from_first_packet(std::string_view file_format, int start_ms) {
     return start_ms == 0 && file_format == "mpegts";
 }
+// A saved loop (original_clip_core.h) can hold up to ten seconds of pictures before its beginning, hidden by its edit
+// list. A jump to a keyframe near the start would land on them and show them.
+inline bool jumps_exactly(bool requested, int64_t target_ms, bool hidden_lead) {
+    return requested || (hidden_lead && target_ms < 10000);
+}
 inline double shown_position(double seconds) { return seconds < 0 ? 0.0 : seconds; }
 
 inline bool can_export_decoder_image(bool requested, bool redraw, int rotation,

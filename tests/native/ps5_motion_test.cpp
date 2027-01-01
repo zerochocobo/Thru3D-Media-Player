@@ -40,13 +40,5 @@ int main() {
     const float lost[] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 0};
     motion.set(lost, 10);
     assert(!motion.on);
-
-    uint8_t note[0x19]{};
-    assert(!padInfoRecentres(note, 0x19) && !padInfoRecentres(note, 0x11));
-    note[12] = 1;
-    assert(padInfoRecentres(note, 0x19) && !padInfoRecentres(note, 0x11));
-    note[12] = 0; note[4] = 1;
-    assert(!padInfoRecentres(note, 0x19) && padInfoRecentres(note, 0x11));
-    assert(!padInfoRecentres(note, 5) && !padInfoRecentres(nullptr, 0x19));
     std::cout << "ps5 motion tests passed\n";
 }

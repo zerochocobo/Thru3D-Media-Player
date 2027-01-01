@@ -22,6 +22,8 @@ class Platform extends Object:
 	func media_cloud_sorted_page(path: String, offset: int, force: bool, order: String) -> int:
 		calls.append({"operation": "sort", "path": path, "offset": offset, "force": force, "order": order}); return calls.size()
 	func media_cloud_cancel(_id: int) -> void: pass
+	var picked: Array = []
+	func media_cloud_choose(uri: String, object_id: String) -> void: picked.append([uri, object_id])
 	func respond(id: int, state: String, values: Dictionary = {}) -> void:
 		var request: Dictionary = calls[id - 1]
 		var result := {"state": state, "uri": request.get("target", {}).get("uri", ""), "error": "File deletion permission denied"}
@@ -137,6 +139,17 @@ func _run() -> void:
 	menu.file_actions.reset(); menu._cloud_busy = false; menu._cloud_offsets.assign([0]); menu._cloud_page = 0
 	menu._cloud_entries = [{"id":"/account/folder","title":"旅行","container":true,"delete_uri":"cloud://account/folder","cloud_id":"9007199254740993","delete_effect":"recycle","can_delete":true},
 		{"title":"Cloud.mp4","uri":"cloud://account/Cloud.mp4","kind":"video","size":12,"modified":10,"cloud_id":"2","delete_effect":"recycle","can_delete":true}]
+	# two films of one name have one address; the plugin hears which row was pressed, before the film opens.
+	var listed: Array = menu._cloud_entries.duplicate(true); var heard: Array = []
+	menu._cloud_entries.append({"title":"Cloud.mp4","uri":"cloud://account/Cloud.mp4","kind":"video","size":13,"modified":11,"cloud_id":"3"})
+	var listening := func(uri, _title): heard.append([uri, platform.picked.duplicate()])
+	menu.chosen.connect(listening)
+	for id in ["3", "2"]:
+		menu.visible = true; menu.refresh()
+		menu._choose(menu.rows.filter(func(row): return row.get("cloud_id", "") == id)[0])
+		check(platform.picked.back() == ["cloud://account/Cloud.mp4", id] and heard.back() == ["cloud://account/Cloud.mp4", platform.picked], "The pressed one of two files with one name is the one that is named: " + str(platform.picked))
+	menu.chosen.disconnect(listening); played.clear()
+	menu._cloud_entries = listed; menu.visible = true; menu.section = Menu.Section.CLOUD
 	menu.file_actions.set_enabled(false); menu.refresh(); menu._activate(Actions.EDIT_MODE)
 	check(not menu.file_actions.editing and not menu.file_actions.enabled and menu.section == Menu.Section.SETTINGS, "Cloud locked entry also opens settings without enabling management")
 	menu._activate(Menu.BACK)

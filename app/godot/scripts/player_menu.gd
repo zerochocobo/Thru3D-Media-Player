@@ -331,10 +331,9 @@ const SKIP_INTRO_HERE := 663
 const SKIP_OUTRO_HERE := 664
 const ALPHA_TUNING := 658
 const DEPTH_FOREGROUND := 463
-const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_steady", "depth_backend"]
+const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
-const DepthSteady := preload("res://scripts/depth_steady.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
@@ -424,10 +423,10 @@ const OPERATIONS := [
 	["recent", "previous_video", "play", "next_video", "alpha", "projection", "stereo", "stop", "recenter", "mute", "subtitles",
 		"audio", "depth"],
 	["color_grade", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
-		"depth_motion", "depth_full_size", "depth_model", "depth_steady", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
+		"depth_motion", "depth_full_size", "depth_model", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
 	["capabilities"]]
 const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
-	DepthMotion.TITLE, DepthFullSize.TITLE, DepthModel.TITLE, DepthSteady.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
+	DepthMotion.TITLE, DepthFullSize.TITLE, DepthModel.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
 const PLAYBACK_MODES := ["single", "repeat_one", "sequence", "repeat_all", "shuffle"]
@@ -1913,7 +1912,10 @@ func _subtitle_label(track: Dictionary) -> String:
 	var title := str(track.get("title", "")).strip_edges()
 	if title.is_empty(): title = str(track.get("language", "")).strip_edges()
 	if title.is_empty(): title = I18n.t("Subtitles") + " %d" % int(track.id)
-	var codec := str(track.get("codec", "")).to_upper().replace("SUBRIP", "SRT").replace("WEBVTT", "VTT").replace("HDMV_PGS_SUBTITLE", "PGS")
+	var codec := str(track.get("codec", "")).to_upper().replace("SUBRIP", "SRT").replace("WEBVTT", "VTT").replace("HDMV_PGS_SUBTITLE", "PGS").replace("DVD_SUBTITLE", "VobSub")
+	if codec == "VobSub" and track.get("external", false): # the languages of one IDX share its file name
+		var language := MediaInfoPage.language_name(track.get("language", ""))
+		if not language.is_empty(): codec = language + " · " + codec
 	return _fit_title(title.replace("\n", " "), " · " + codec, SUBTITLE_MAIN_WIDTH - 0.16, TEXT_BODY)
 
 func _subtitle_detail_group() -> String:
@@ -3386,11 +3388,7 @@ func _draw_panel() -> void:
 
 func _depth_operations() -> Array:
 	# Steady edges is for edge stretching only: with the layered fill its row leaves, title and all.
-	return DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format"))) and (key != DepthSteady.KEY or _offers_depth_steady()))
-
-## Test builds with the project's own model: the only pair the new way was measured with.
-func _offers_depth_steady() -> bool:
-	return _state.has(DepthSteady.KEY) and str(_state.get(DepthModel.KEY, DepthModel.OWN)) == DepthModel.OWN
+	return DEPTH_GROUP_SETTINGS.filter(func(key: String) -> bool: return _cast_allowed(key) and (key != "depth_edge_steady" or _state.get("depth_render", "stretch") == "stretch") and (key != DepthFullSize.KEY or DepthFullSize.applies(_state.get("media_format"))))
 
 func _has_depth_settings() -> bool:
 	return _cast_allowed(DepthPosition.KEY) or _cast_allowed(DepthForeground.KEY) or not _depth_operations().is_empty()
@@ -3845,7 +3843,7 @@ func _choice_tile(target: int) -> bool:
 func _settings_key() -> String:
 	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
 		_state.get("portrait_requested", false), _state.get("alpha_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
-		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthModel.KEY, DepthModel.OWN), _state.get(DepthSteady.KEY), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
+		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthModel.KEY, DepthModel.OWN), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("auto_vertical_available", false), _state.get("auto_vertical", false),
@@ -3903,8 +3901,6 @@ func _setting_choices(operation: String) -> Dictionary:
 			return DepthFullSize.choice(bool(_state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT)))
 		"depth_model":
 			return DepthModel.choice(str(_state.get(DepthModel.KEY, DepthModel.OWN)))
-		"depth_steady":
-			return DepthSteady.choice(bool(_state[DepthSteady.KEY])) if _offers_depth_steady() else {}
 		"depth_backend":
 			return DepthBackend.choice(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"depth_render":
@@ -4623,7 +4619,6 @@ func _enabled(operation: String) -> bool:
 		"depth_motion": return has_video
 		"depth_full_size": return has_video and DepthFullSize.applies(_state.get("media_format"))
 		"depth_model", "depth_backend": return has_video
-		"depth_steady": return has_video and _offers_depth_steady()
 		"depth_text_protection": return false
 		"subtitles": return has_video
 		"capabilities": return _state.get("capabilities_available", false)
@@ -4661,7 +4656,6 @@ func _caption_text(operation: String) -> String:
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
 		"depth_motion": return DepthMotion.caption(_state.get(DepthMotion.KEY, DepthMotion.DEFAULT))
 		"depth_full_size": return "On" if _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT) else "Off"
-		"depth_steady": return "New" if _state.get(DepthSteady.KEY, false) else "Old"
 		"depth_model": return DepthModel.caption(str(_state.get(DepthModel.KEY, DepthModel.OWN)))
 		"depth_backend": return DepthBackend.caption(str(_state.get(DepthBackend.KEY, DepthBackend.GPU)))
 		"hdr_to_sdr": return "Off" if _state.get("hdr_to_sdr", HdrToSdr.ON) == HdrToSdr.OFF else "On"
@@ -4756,7 +4750,7 @@ const HOLD_CHOICE_KEYS := ["picture_upscale", "picture_denoise", "picture_interp
 	"picture_mono_style", "picture_mono_grain",
 	# Subtitle options that change how the captions look or sit on the picture.
 	"subtitle_follow_view", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line", "subtitle_below_screen", "subtitle_eye", "subtitle_backdrop",
-	"depth_edge_steady", "depth_edge_fade", "depth_steady"]
+	"depth_edge_steady", "depth_edge_fade"]
 ## Subtitle sliders that move or restyle the captions on the picture clear the menu the same way.
 const HOLD_SUBTITLE_KEYS := ["subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_position", "subtitle_distance",
 	"subtitle_flat_position", "subtitle_size", "subtitle_transparency", "subtitle_pop_out"]

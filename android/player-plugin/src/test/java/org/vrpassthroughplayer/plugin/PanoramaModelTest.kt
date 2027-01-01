@@ -45,6 +45,15 @@ class PanoramaModelTest {
         val moonshine = read("third_party/moonshine/model.json").getJSONObject("models")
         for (code in listOf("ja", "en", "zh"))
             same(moonshine.getJSONObject(code).getJSONObject("files"), listening.getJSONObject(code).getJSONObject("files"))
+        val live = read("app/godot/i18n/live_caption_packs.json")
+        val tinyasr = read("third_party/tinyasr/model.json").getJSONObject("models")
+        assertEquals(setOf("en", "ja", "zh"), live.keys().asSequence().toSet())
+        for (code in live.keys()) {
+            val pinned = tinyasr.getJSONObject(code)
+            val files = live.getJSONObject(code).getJSONObject("files")
+            assertEquals(listOf(pinned.getString("file")), files.keys().asSequence().toList())
+            same(JSONObject().put(pinned.getString("file"), pinned), files)
+        }
         val panorama = read("app/godot/i18n/panorama_models.json")
         assertEquals(read("models/manifest/da360_panorama.json").getString("mnn_sha256"), panorama.getJSONObject("opencl").getString("sha256"))
         assertEquals(read("models/manifest/da360_panorama_vulkan.json").getString("mnn_sha256"), panorama.getJSONObject("vulkan").getString("sha256"))

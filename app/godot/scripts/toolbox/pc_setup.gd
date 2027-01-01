@@ -6,6 +6,9 @@ const Art := preload("res://scripts/toolbox/pc_illustration.gd")
 const BASE := 982000
 const BITRATE := "pc_bitrate"
 const RATE_SPAN := Vector3(5,150,1)
+const PS_PORTS := "From outside, forward ports 9295–9297 and 9302 (TCP and UDP) on your router to the PS5"
+const PS_RELAY := "The PS5 itself only takes IPv4. Enter the IPv6 address of a router or relay that passes ports 9295–9297 and 9302 (TCP and UDP) on to it"
+const Address := preload("res://scripts/toolbox/ps5_address.gd")
 const PS_POWER := {"on":"Powered on", "resting":"In rest mode", "silent":"Not reachable"}
 var menu: Node
 var pc: Node
@@ -78,12 +81,18 @@ func draw(panel: Node, session: Node) -> void:
 			Art.draw(menu,"link",center+Vector2(0,.07),.86)
 			var status := "Disconnecting…" if not pc._closing.is_empty() else "Waking the PS5, about half a minute…" if pc.waking else "Connecting…"
 			if pc.waking: _row(441,"Cancel",0,-.33,.35)
-			_line(I18n.t("Ending stream…" if pc._closing=="quit" else status),-.16)
+			_line(I18n.t("Ending stream…" if pc._closing=="quit" else "Putting the PS5 in rest mode…" if pc._closing=="rest" else status),-.16)
 
 func _ps_device(ip: String) -> void:
 	menu._icon("gamepad", Vector3(center.x-.53,.324,.006),.072,menu.ACCENT)
-	_caption("PS5    " + ip, Vector2(-.463,.324),22)
-	_row(400,"Enter IP",.425,.324,.28)
+	_caption("PS5    " + Address.short(ip), Vector2(-.463,.324),22)
+	_row(400,"Enter address",.425,.324,.28)
+
+## What has to stand between for this address, empty when nothing does. A PS5 refuses the stream at an IPv6
+## address of its own.
+func _ps_ports(ip: String) -> String:
+	var place := Address.place(ip)
+	return I18n.t(PS_RELAY) if place and ":" in ip else I18n.t(PS_PORTS) if place == 3 else ""
 
 func _ps_number_pad(x: float, top: float, address: bool) -> void:
 	for i in 12:
@@ -92,40 +101,68 @@ func _ps_number_pad(x: float, top: float, address: bool) -> void:
 		_button(416+i,key,Vector2(x+(i%3-1)*.18,top-(i/3)*.116),Vector2(.16,.096))
 		menu.set_label_size(menu._buttons.back().node.get_child(0),25)
 
+## What the last press came to, else [usual].
+func _ps_note(usual := "", y := -.5) -> void:
+	if pc.ps_note: _small(I18n.t(pc.ps_note),y).modulate = menu.ACCENT
+	else: _small(usual,y)
+
 func _ps_link() -> void:
 	var ip := str(pc.ps_fields[0])
 	var account := str(pc.ps_fields[1])
 	if pc.ps_focus == 0:
-		_line(I18n.t("PS5 IP address"),.354,true)
-		_button(400,ip if ip else "192.168.1.…",Vector2(-.108,.223),Vector2(.61,.097))
-		_row(405,"Paste",.315,.223,.192)
-		_ps_number_pad(0,.083,true)
+		var usable := Address.place(ip) > 0
+		_caption(I18n.t("PS5 address"),Vector2(-.565,.351),25)
+		_button(pc.PS_TYPING,"IPv4",Vector2(.055,.351),Vector2(.19,.086),true,not pc.ps_letters)
+		_row(pc.PS_TYPING+1,"IPv6 · Domain name",.365,.351,.4,pc.ps_letters)
+		_ps_note(_ps_ports(ip))
+		var shown := ip if ip else "192.168.1.…"
+		if pc.ps_letters and ip.is_empty(): shown = "2001:db8::…   ·   ps5.example.com"
+		# The end is where it is being typed.
+		while shown.length() > 8 and menu.text_width(shown,22) > .78: shown = "…"+shown.trim_prefix("…").substr(1)
+		_button(400,shown,Vector2(-.123,.223),Vector2(.884,.097))
+		_row(405,"Paste",.455,.223,.22)
+		if pc.ps_letters:
+			for i in pc.PS_LETTERS.length():
+				_button(450+i,pc.PS_LETTERS[i],Vector2(-.514+(i%10)*.1142,.088-(i/10)*.114),Vector2(.102,.097))
+		else: _ps_number_pad(0,.083,true)
 		_row(404,"Clear",-.274,-.395,.244,false,not ip.is_empty())
-		_row(437,"Continue",.145,-.395,.502,ip.is_valid_ip_address(),ip.is_valid_ip_address())
+		_row(437,"Continue",.145,-.395,.502,usable,usable)
+		return
+	if pc.ps_focus == 3:
+		_line(I18n.t("Which PS5 is at this address?"),.333,true)
+		_line(Address.short(ip,40),.236).modulate = menu.MUTED
+		for i in pc.ps_paired.size():
+			_button(pc.PS_KNOWN+i,menu._fit_title("%s   ·   %s" % [pc.ps_paired[i].name,Address.short(pc.ps_paired[i].ip)],"",.84,22),Vector2(0,.12-i*.122),Vector2(.9,.1),true,pc.ps_paired.size()==1)
+		_row(pc.PS_OTHER,"Another PS5",0,-.3,.5)
 		return
 	if pc.ps_focus == 1 and pc.ps_manual_id:
-		_line(I18n.t("PSN account ID")+"   ·   Base64",.36,true)
-		_button(401,account if account else "…",Vector2(-.203,.22),Vector2(.77,.096))
+		var wrong: bool = pc.ps_name_typed() or pc.ps_note == pc.PS_WRONG_ID
+		_caption(I18n.t("PSN account ID"),Vector2(-.588,.351),25)
+		_row(434,"Sign in to PSN",.372,.351,.44,wrong)
+		# Right below the field: at the bottom of the page a first-time reader missed it.
+		if wrong: _small(I18n.t(pc.PS_WRONG_ID),.134).modulate = menu.ACCENT
+		else: _ps_note(I18n.t("12 characters ending in “=”, not your online ID (PSN name)"),.134)
+		_button(401,account if account else "aB+/cD12…=",Vector2(-.203,.22),Vector2(.77,.096))
 		_row(405,"Paste",.295,.22,.193)
 		_row(404,"Clear",.502,.22,.179,false,not account.is_empty())
 		for i in pc.PS_KEYS.length():
-			var key: String = pc.PS_KEYS[i]
-			_button(450+i,key.to_upper() if pc.ps_upper else key,Vector2(-.54+(i%10)*.12,.082-(i/10)*.111),Vector2(.106,.095))
+			_button(450+i,pc.ps_id_key(i),Vector2(-.54+(i%10)*.12,.04-(i/10)*.105),Vector2(.106,.091))
 		_row(435,"Aa",-.473,-.39,.226,pc.ps_upper)
 		_row(436,"⌫",-.22,-.39,.23,false,not account.is_empty())
-		_row(437,"Continue",.302,-.39,.58,pc.ps_account_valid(),pc.ps_account_valid())
+		_row(437,"Continue",.302,-.39,.58,pc.ps_account_valid(),not account.is_empty())
 		return
 	if pc.ps_focus == 1:
 		_ps_device(ip)
 		_line(I18n.t("Use the same account as on your PS5."),.148,true)
 		_button(434,I18n.t("Sign in to PSN"),Vector2(0,-.01),Vector2(.66,.122),true,true)
-		_row(401,"Enter account ID",0,-.16,.66)
+		_small(I18n.t("Gets your account ID for you"),-.106)
+		_row(401,"Enter 12-character account ID",0,-.215,.66)
 		if not account.is_empty():
-			_button(437,I18n.t("Continue")+"   ·   "+account,Vector2(0,-.30),Vector2(.72,.087),pc.ps_account_valid())
+			_button(437,I18n.t("Continue")+"   ·   "+account,Vector2(0,-.345),Vector2(.72,.087),pc.ps_account_valid())
 		return
 	menu._icon("gamepad",Vector3(center.x-.502,.292,.006),.093,menu.ACCENT)
 	_caption("PS5",Vector2(-.425,.292),26)
-	_button(400,ip,Vector2(-.317,.169),Vector2(.5,.094))
+	_button(400,Address.short(ip),Vector2(-.317,.169),Vector2(.5,.094))
 	_caption(I18n.t("PSN account ID"),Vector2(-.563,.024),21,true)
 	_button(401,account,Vector2(-.317,-.077),Vector2(.5,.094))
 	_caption(I18n.t("Where is the code?"),Vector2(-.563,-.225),21)
@@ -140,26 +177,32 @@ func _ps_link() -> void:
 	menu.set_label_size(code,32)
 	_ps_number_pad(.319,.057,false)
 	_row(405,"Paste",.139,-.291,.16)
+	_ps_note()
 	_button(406,I18n.t("Pair"),Vector2(.319,-.414),Vector2(.52,.092),pc.ps_ready(),pc.ps_ready())
 
 func _ps_start() -> void:
-	menu._icon("gamepad",Vector3(center.x-.53,.321,.006),.072,menu.ACCENT)
-	_caption("PS5    " + str(pc.endpoint.ip),Vector2(-.464,.321),23)
+	menu._icon("gamepad",Vector3(center.x-.53,.333,.006),.072,menu.ACCENT)
+	var ip := str(pc.endpoint.ip)
+	_caption(menu._fit_title(pc.ps_name(ip),"    " + Address.short(ip),.57,23),Vector2(-.464,.333),23)
 	for host in pc.data.get("hosts",[]):
-		if host.ip == pc.endpoint.ip: _ps_power(host,Vector2(.13,.321))
-	_row(408,"Remove pairing",-.379,-.389,.371)
-	_caption(I18n.t("Resolution"),Vector2(-.565,.157),20,true)
-	_row(410,"1080p · 60 fps",.01,.157,.36,pc.profile==0)
-	_row(411,"720p · 60 fps",.397,.157,.36,pc.profile==1)
-	_caption(I18n.t("Video mode"),Vector2(-.565,.033),20,true)
-	_row(412,"Prefer quality",.01,.033,.36,pc.ps_hevc)
-	_row(433,"Prefer compatibility",.397,.033,.36,not pc.ps_hevc)
-	_caption(I18n.t("Bitrate"),Vector2(-.565,-.091),20,true)
-	_button(413,"−",Vector2(-.092,-.091),Vector2(.157,.086),pc.ps_rate>5)
-	menu._label("%d Mbps" % pc.ps_rate,Vector3(center.x+.20,-.091,.006),22)
-	_button(414,"+",Vector2(.498,-.091),Vector2(.157,.086),pc.ps_rate<50)
-	_caption(I18n.t("Login PIN"),Vector2(-.565,-.215),20,true)
-	_button(428,pc.ps_login if pc.ps_login else I18n.t("Optional"),Vector2(.204,-.215),Vector2(.746,.086))
+		if host.ip == pc.endpoint.ip: _ps_power(host,Vector2(.13,.333))
+	_row(408,"Remove address" if pc.ps_other_addresses(ip) else "Remove pairing",-.379,-.389,.371)
+	_caption(I18n.t("Resolution"),Vector2(-.565,.207),20,true)
+	for i in pc.PS_QUALITY.size():
+		var size: int = pc.PS_PROFILES.keys()[i]
+		_button(pc.PS_QUALITY[i],pc.PROFILES[size],Vector2(-.0785+.1885*i,.207),Vector2(.1765,.086),true,pc.profile==size)
+	_caption(I18n.t("Frame rate"),Vector2(-.565,.099),20,true)
+	for id in pc.PS_FRAMES:
+		_button(id,"%d fps" % pc.PS_FRAMES[id],Vector2(.01 if id==492 else .397,.099),Vector2(.36,.086),true,pc.ps_fps==pc.PS_FRAMES[id])
+	_caption(I18n.t("Video mode"),Vector2(-.565,-.009),20,true)
+	_row(412,"Prefer quality",.01,-.009,.36,pc.ps_hevc)
+	_row(433,"Prefer compatibility",.397,-.009,.36,not pc.ps_hevc)
+	_caption(I18n.t("Bitrate"),Vector2(-.565,-.117),20,true)
+	_button(413,"−",Vector2(-.092,-.117),Vector2(.157,.086),pc.ps_next_rate(false)!=pc.ps_rate)
+	menu._label("%d Mbps" % pc.ps_rate,Vector3(center.x+.20,-.117,.006),22)
+	_button(414,"+",Vector2(.498,-.117),Vector2(.157,.086),pc.ps_next_rate(true)!=pc.ps_rate)
+	_caption(I18n.t("Login PIN"),Vector2(-.565,-.225),20,true)
+	_button(428,pc.ps_login if pc.ps_login else I18n.t("Optional"),Vector2(.204,-.225),Vector2(.746,.086))
 	_button(407,I18n.t("Start streaming"),Vector2(.204,-.389),Vector2(.746,.115),true,true)
 
 ## Whether the console is on, resting or away. Nothing until it is known.
@@ -182,15 +225,18 @@ func _console() -> void:
 				_button(100+pc.offset+i,"",Vector2(0,y),Vector2(1.14,.122))
 				var card: Dictionary = menu._buttons.back()
 				menu._icon("gamepad",Vector3(-.488,0,.006),.077,menu.ACCENT,card.node)
-				_caption("PS5",Vector2(-.402,.023),22,false,card.node)
-				_caption(str(host.ip),Vector2(-.402,-.025),18,true,card.node)
+				_caption(menu._fit_title(pc.ps_name(host.ip),"",.265,22),Vector2(-.402,.023),22,false,card.node)
+				var ip := str(host.ip)
+				var most := 24
+				while most > 8 and menu.text_width(Address.short(ip,most),18) > .25: most -= 2
+				_caption(Address.short(ip,most),Vector2(-.402,-.025),18,true,card.node)
 				_ps_power(host,Vector2(-.12,0),card.node)
 				_caption(I18n.t("Connect" if host.paired else "Pair"),Vector2(.246,0),21,false,card.node)
 				menu._icon("next",Vector3(.497,0,.006),.04,menu.ACCENT,card.node)
 			if hosts.size() > 4:
 				_glyph(5,"previous",Vector2(-.46,-.34),.08,pc.offset>0)
 				_glyph(6,"next",Vector2(.46,-.34),.08,pc.offset+4<hosts.size())
-			_row(403,"Enter IP",0,-.34,.5,hosts.is_empty())
+			_row(403,"Enter address",0,-.34,.5,hosts.is_empty())
 		"manual": _ps_link()
 		"confirm": _ps_start()
 		"pin":
@@ -199,22 +245,41 @@ func _console() -> void:
 			_ps_number_pad(0,.093,false)
 			_row(429,"Done",0,-.39,.52,true,pc.ps_login.length() in [0,4])
 		"forget":
-			_line(I18n.t("Remove PS5 pairing?"),.27,true)
-			_line("PS5   ·   " + str(pc.endpoint.ip),.145)
-			_line(I18n.t("This headset will need to pair again to connect."),-.015)
+			var ip := str(pc.endpoint.ip)
+			var others: Array = pc.ps_other_addresses(ip)
+			_line(I18n.t("Remove this address?" if others else "Remove PS5 pairing?"),.27,true)
+			_line(menu._fit_title(pc.ps_name(ip),"   ·   " + Address.short(ip),1.0,20),.145)
+			_line(I18n.t("The PS5 stays paired at {ip}.").format({"ip":Address.short(others[0])}) if others else I18n.t("This headset will need to pair again to connect."),-.015)
 			_row(432,"Cancel",-.28,-.26,.47,true)
-			_row(409,"Remove pairing",.28,-.26,.47)
+			_row(409,"Remove address" if others else "Remove pairing",.28,-.26,.47)
 		"error":
 			var reason: String = pc.failure
+			var ip := str(pc.endpoint.get("ip",""))
+			if reason == "name":
+				_line(I18n.t("Domain name not found"),.2,true)
+				_line(Address.short(ip,60),.06).modulate = menu.MUTED
+				_row(415,"Retry",0,-.29,.48,true)
+				return
+			if reason in ["asleep","stream"] and _ps_ports(ip):
+				_line(I18n.t("The PS5 is not responding" if reason=="asleep" else "PS5 connection failed"),.2,true)
+				_line(_ps_ports(ip),.01).modulate = menu.MUTED
+				_row(415,"Retry",0,-.29,.48,true)
+				return
 			if reason == "asleep":
 				_line(I18n.t("The PS5 is not responding"),.2,true)
 				_line(I18n.t("Turn the PS5 on. To wake it from this headset, allow turning it on from the network: Settings → System → Power Saving → Features Available in Rest Mode"),-.01).modulate = menu.MUTED
 				_row(415,"Retry",0,-.29,.48,true)
 				return
-			_line(I18n.t("Check the account ID and 8-digit link code" if reason in ["account","pair"] else "Check the IP address" if reason=="address" else "PS5 connection failed"),.04,true)
+			_line(I18n.t("Check the account ID and 8-digit link code" if reason in ["account","pair"] else "Check the address" if reason=="address" else "PS5 connection failed"),.04,true)
 			_row(415,"Retry",0,-.25,.48,true)
 
 func _quit_confirmation() -> void:
+	if pc.ps5:
+		_line(I18n.t("Put the PS5 in rest mode?"),.15,true)
+		_line(I18n.t("The stream ends. Connecting again wakes it up."),.02).modulate = menu.MUTED
+		_row(1,"Cancel",-.266,-.183,.48)
+		_row(71,"Rest mode",.266,-.183,.48,true)
+		return
 	_line(I18n.t("End stream on PC?"),.186,true)
 	_line(menu._fit_title(pc.quit_subject(),"",1.05,20),.083).modulate = menu.MUTED
 	var warning := _line(I18n.t("All clients will disconnect and the app may close. Save your work first."),-.027)
@@ -346,6 +411,13 @@ func _line(text: String, y: float, large := false) -> Label3D:
 	item.width = 1.3 / item.pixel_size
 	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return item
+
+func _small(text: String, y: float) -> Label3D:
+	var line := _line(text,y)
+	menu.set_label_size(line,17)
+	line.width = 1.2 / line.pixel_size
+	line.modulate = menu.MUTED
+	return line
 
 func _caption(value: String, xy: Vector2, font_size := 20, muted := false, parent: Node = null) -> Label3D:
 	if not parent: xy += center

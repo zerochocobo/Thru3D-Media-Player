@@ -35,6 +35,9 @@ private object PcKeys : WrappedSecret("thru3d_pc_v1",PC_KEYS_FILE,256 * 1024)
 internal class PcConnection(private val context: () -> Context?) {
     val gamepad = PcGamepad()
     private val vrPad = PcVrPad()
+    private val row = PcRow(android.os.SystemClock::uptimeMillis, { ms, act -> main.postDelayed(act,ms) }) { keys, x, y ->
+        if (ps5) Ps5Native.special(keys,x,y) else vrPad.rowKeys(keys)
+    }
     val keyboard = PcKeyboard()
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -73,18 +76,26 @@ internal class PcConnection(private val context: () -> Context?) {
             streamTrace?.audio(stats)
             result.put("stats", JSONArray(stats.toList()))
             result.put("gamepad", gamepad.poll(android.os.SystemClock.uptimeMillis()))
+            result.put("gamepad_motors", gamepad.motorCount())
         }
         result.toString()
     }
 
-    private fun card(ip: String, port: Int, name: String, paired: Boolean, power: Ps5Wake.Power? = null) {
-        if (!PcEndpoint.valid(ip,port)) return
+    private fun card(ip: String, port: Int, name: String, paired: Boolean) {
+        if (PcEndpoint.valid(ip,port)) put(ip,port,name,paired)
+    }
+
+    /** [console] tells which addresses are one paired PS5. */
+    private fun put(ip: String, port: Int, name: String, paired: Boolean, power: Ps5Wake.Power? = null, console: Int = -1) {
         val id = "$ip:$port"
         synchronized(lock) {
             if (cards.size >= 64 && !cards.containsKey(id)) return
             if (!paired && cards[id]?.optBoolean("paired") == true) return
             cards[id] = JSONObject().put("ip",ip).put("port",port).put("name", name.take(48)).put("paired",paired)
-                .apply { if (power != null) put("power",power.name.lowercase()) }
+                .apply {
+                    if (power != null) put("power",power.name.lowercase())
+                    if (console >= 0) put("console",console)
+                }
         }
     }
 
@@ -177,6 +188,7 @@ internal class PcConnection(private val context: () -> Context?) {
                 Ps5Native.motion(floatArrayOf())
             }
             gamepad.reset()
+            row.clear()
             vrPad.release()
             release()
         }
@@ -199,26 +211,24 @@ internal class PcConnection(private val context: () -> Context?) {
     @Synchronized fun motion(epoch: Int, numbers: FloatArray): Int =
         if (!playing || !ps5 || generation.get() != epoch) -1 else Ps5Native.motion(numbers)
 
-    @Synchronized fun rumble(epoch: Int): Int = when {
-        !playing || generation.get() != epoch -> 0
-        ps5 -> Ps5Native.rumble()
-        vrPad.active() -> PcNative.rumble()
-        else -> 0
+    /** What both VR controllers should play. A gamepad that is lent plays it itself, which leaves 0. */
+    @Synchronized fun rumble(epoch: Int): Int {
+        if (!playing || generation.get() != epoch) return 0
+        val value = when {
+            ps5 -> Ps5Native.rumble()
+            vrPad.active() || gamepad.forwarding() -> PcNative.rumble()
+            else -> 0
+        }
+        return if (gamepad.shake(value,android.os.SystemClock.uptimeMillis())) 0 else value
     }
 
     @Synchronized fun input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
         if (!playing || generation.get() != epoch) return
         if (ps5 && type != 8) {
             if (type == 5) Ps5Native.refreshVideo()
-            if (type == 13 && (x in 4..7 || x in 12..15)) {
-                val token = generation.get()
-                io.execute {
-                    if (token == generation.get() && ps5) {
-                        Ps5Native.special(x)
-                        try { Thread.sleep(120) } finally { Ps5Native.special(-1) }
-                    }
-                }
-            }
+            if (type == 7) row.clear()
+            if (type == 13 && (x in 4..7 || x in 12..15)) row.key(x,y != 0)
+            if (type == 15) row.touch(x,y)
             return
         }
         // Guard the transport too, including the interval before the next status poll.
@@ -249,21 +259,14 @@ internal class PcConnection(private val context: () -> Context?) {
             2 -> if (x !in -10..10) return
             4 -> if (text.isEmpty() || text.length > 512) return
             5,6 -> Unit
-            7 -> { release(); return }
+            7 -> { row.clear(); release(); return }
             8 -> {
                 if (x == 1) { release(); vrPad.choose(false) }
                 gamepad.request(x == 1)
                 return
             }
             13 -> {
-                if (!vrPad.active() || !PcVrPad.rowKey(x)) return
-                val token = generation.get()
-                io.execute {
-                    if (token == generation.get()) {
-                        vrPad.rowKey(x,true)
-                        try { Thread.sleep(120) } finally { vrPad.rowKey(x,false) }
-                    }
-                }
+                if (vrPad.active() && PcVrPad.rowKey(x)) row.key(x,y != 0)
                 return
             }
             // The VR controllers as the gamepad. The computer has one, so the other is unplugged first.
@@ -284,25 +287,25 @@ internal class PcConnection(private val context: () -> Context?) {
     }
 
     private fun console(app: Context, epoch: Int, op: String, request: JSONObject) {
-        val saved = Ps5Hosts.saved(app)
+        val book = Ps5Hosts.book(app)
         val ip = request.optString("ip")
         fun stale() = epoch != generation.get()
-        if (op == "pair" || op == "forget") {
-            Ps5Hosts.change(app,saved,ip,request.put("op",op))
-        }
+        if (op in listOf("pair","forget","link")) Ps5Hosts.change(app,book,op,ip,request,::stale)
         if (stale()) return
         if (op == "start") {
-            if (!Ps5Hosts.valid(ip) || !saved.has(ip)) throw PcProblem("unpaired")
-            val keys = android.util.Base64.decode(saved.getString(ip),android.util.Base64.NO_WRAP)
+            val console = book.find(ip) ?: throw PcProblem("unpaired")
+            val keys = android.util.Base64.decode(console.key,android.util.Base64.NO_WRAP)
             val profile = request.optInt("profile")
-            require(profile in 0..1)
+            require(profile in listOf(0,1,5,6))
+            val fps = if (request.optInt("fps",60) == 30) 30 else 60
             radio.hold()
             ps5 = true
             nativeOpen = true
             val login = request.optString("login")
             require(login.isEmpty() || login.matches(Regex("[0-9]{4}")))
-            val rate = request.optInt("bitrate_mbps",15).coerceIn(5,50)
-            val wake = Ps5Wake(java.net.InetAddress.getByName(ip),keys,stale = ::stale)
+            val rate = request.optInt("bitrate_mbps",15).coerceIn(2,50)
+            val at = Ps5Hosts.reach(ip,::stale) ?: throw PcProblem("name")
+            val wake = Ps5Wake(at,keys,stale = ::stale)
             val power = wake.power()
             val asked = android.os.SystemClock.elapsedRealtime()
             Log.i("Thru3D-PC","PS5 is ${power.name.lowercase()}")
@@ -315,7 +318,7 @@ internal class PcConnection(private val context: () -> Context?) {
                 if (!awake && !stale()) throw PcProblem("asleep")
             }
             if (stale()) return
-            val open = { Ps5Native.start(ip,keys,profile,rate*1000,request.optBoolean("hevc",true),login) }
+            val open = { Ps5Native.start(at.hostAddress.orEmpty(),keys,profile,fps,rate*1000,request.optBoolean("hevc",true),login) }
             // Also when the user left while it was waking and is back before Remote Play is.
             val fresh = ip == wokenIp && asked-wokenAt < 60_000
             val opened = if (!fresh) open() else Ps5Wake.persist(45_000,::stale,{
@@ -336,7 +339,12 @@ internal class PcConnection(private val context: () -> Context?) {
             return
         }
         synchronized(lock) { cards.clear() }
-        for (address in saved.keys()) card(address,9302,"PS5",true)
+        fun show(address: String, said: Ps5Answer?) {
+            val console = book.find(address)
+            put(address,9302,Ps5Book.name(said?.name.orEmpty().ifBlank { console?.name.orEmpty() }),console != null,
+                said?.power,book.consoles.indexOf(console))
+        }
+        for (address in book.addresses()) show(address,null)
         val search = op == "scan"
         publish(epoch,if (search) "scanning" else "list")
         var listed = !search
@@ -345,10 +353,17 @@ internal class PcConnection(private val context: () -> Context?) {
             // Only a search shows consoles that are not paired.
             discover = { found -> if (search) runCatching { Ps5Hosts.discover(::stale,found) } },
             looked = { if (!listed) { listed = true; publish(epoch,"list") } },
-            power = { address -> runCatching {
-                Ps5Wake(java.net.InetAddress.getByName(address),ByteArray(0),stale = ::stale).power()
-            }.getOrDefault(Ps5Wake.Power.SILENT) },
-            tell = { address,power -> if (!stale()) card(address,9302,"PS5",saved.has(address),power) })
+            look = { address -> Ps5Hosts.look(address,::stale) },
+            tell = { address,said -> if (!stale()) {
+                // A console that has moved takes its pairing along, and its old address leaves the list.
+                if (book.seen(address,said)) {
+                    Log.i("Thru3D-PC","PS5 pairings updated saved=${Ps5Hosts.save(app,book)}")
+                    synchronized(lock) {
+                        cards.values.removeAll { it.getBoolean("paired") && book.find(it.getString("ip")) == null }
+                    }
+                }
+                show(address,said)
+            } })
     }
 
     private fun halt() {
@@ -371,6 +386,7 @@ internal class PcConnection(private val context: () -> Context?) {
         if (operation == "scan" && playing) return -1
         keyboard.route(false)
         gamepad.request(false)
+        row.clear()
         vrPad.choose(false)
         release()
         playing = false
@@ -382,6 +398,8 @@ internal class PcConnection(private val context: () -> Context?) {
         if (starting) PcNative.interrupt()
         publish(epoch, if (operation == "stop" || operation == "quit") "stopping" else "checking")
         io.execute {
+            if (operation == "stop" && params.optBoolean("rest") && ps5 && nativeOpen)
+                Log.i("Thru3D-PC","PS5 rest mode taken=${Ps5Native.rest(3000)}")
             halt()
             // Only the very next command can retry a pending verification.
             // Stop, scan, forget, switching PCs and explicit re-pair all discard it.

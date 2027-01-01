@@ -40,7 +40,7 @@ internal class PortraitDepth(private val context: () -> Context?, private val re
                              val crop: PortraitDepthGeometry.Crop, val mask: PortraitDepthGeometry.Mask, val rgb: ByteBuffer)
     private var pendingInput: Input? = null
     // The portrait relief keeps the GPU graph: its crops want the larger input, and it was not measured on the CPU.
-    private val model = DepthNative.videoModel(onCpu = false)
+    private val model = DepthNative.videoModel(onCpu = false, video = false)
     private val dims = listOf(model.width, model.height)
 
     fun configure(enabled: Boolean) = synchronized(lock) {

@@ -164,7 +164,7 @@ class OpenListListingTest {
     }
 
     /** A drive without 115's object routes: the generic /directory pages (Quark). */
-    private fun drive(names: List<String>, ids: List<String>): CloudClient = OpenListBackend.Client(mount, "quark_open") { _, route, body ->
+    private fun drive(names: List<String>, ids: List<String>, provider: String = "quark_open"): CloudClient = OpenListBackend.Client(mount, provider) { _, route, body ->
         assertEquals("/directory", route)
         val offset = body!!.getInt("offset")
         val size = body.getInt("page_size")
@@ -183,6 +183,20 @@ class OpenListListingTest {
         assertEquals("cloud_file_ambiguous", assertThrows(CloudFailure::class.java) { twins.find("/film.mp4") }.reason)
         val repeated = assertThrows(CloudFailure::class.java) { drive(listOf("film.mp4", "film.mp4"), listOf("a", "a")).page("/") }
         assertEquals("directory.page: provider repeated a row", repeated.detail)
+    }
+
+    /** the row that was pressed decides, where the file is then opened by its ID. A drive whose stream
+     * is addressed by the name alone would hand out the first of the two, so there it stays ambiguous. */
+    @Test fun thePressedRowDecidesBetweenTwoFilesWithOneNameWhereTheyOpenById() {
+        fun row(id: String, path: String = "/film.mp4") = CloudFile("film.mp4", false, 12, path, objectId = id)
+        fun twins(provider: String) = drive(listOf("film.mp4", "film.mp4", "other.mp4"), listOf("a", "b", "c"), provider)
+        fun refused(provider: String, chosen: CloudFile?) = assertThrows(CloudFailure::class.java) { twins(provider).findForPlayback("/film.mp4", chosen) }.reason
+        for (provider in listOf(CloudDrive.THUNDER, CloudDrive.GUANGYA, CloudDrive.PIKPAK)) {
+            for (id in listOf("a", "b")) assertEquals(id, twins(provider).findForPlayback("/film.mp4", row(id)).objectId)
+            for (chosen in listOf(null, row("gone"), row("b", "/elsewhere/film.mp4"))) assertEquals("cloud_file_ambiguous", refused(provider, chosen))
+            assertEquals("c", twins(provider).findForPlayback("/other.mp4", row("a", "/other.mp4")).objectId)
+        }
+        assertEquals("cloud_file_ambiguous", refused("quark_open", row("b")))
     }
 
     @Test fun repeatedPathOnlyNamesCannotSelectAnArbitraryFileOrHideTheirSiblings() {

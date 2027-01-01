@@ -52,6 +52,27 @@ func _run() -> void:
 	controllers[1].set_tracker_profile("/interaction_profiles/bytedance/pico4_controller")
 	visuals.update_visibility(true)
 	check(visuals.hands.right_hand.controller_gate.visible, "Switching back to a physical profile restores the controller")
+	# Space Pro with one controller on: the other hand is reported as a tracked controller as well.
+	check(visuals.model_ready() == {"left_hand": false, "right_hand": false}, "No runtime models without a runtime")
+	var presence := preload("res://scripts/controller_presence.gd").new()
+	presence.pico = true; presence.space_pro = true; visuals.presence = presence
+	controllers[0].set_tracker_profile("/interaction_profiles/bytedance/pico4s_controller")
+	visuals.update_visibility(true)
+	check(visuals.hands.left_hand.controller_gate.visible, "Both controllers show until the runtime tells them apart")
+	presence.note_models({"left_hand": false, "right_hand": true}, 1.0)
+	visuals.update_visibility(true, {"left_hand": 1.0, "right_hand": 1.0})
+	check(not visuals.hands.left_hand.controller_gate.visible and visuals.hands.right_hand.controller_gate.visible, "A controller that is not there is not drawn")
+	check(visuals.snapshot().left_hand.controller_hidden_reason == "controller_absent" and visuals.snapshot().left_hand.grip.finite, "Diagnostic names the absent controller")
+	trackers[0].has_tracking_data = true
+	trackers[0].hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	visuals.update_visibility(true)
+	check(visuals.hands.left_hand.hand_gate.visible, "The bare hand on that side is still drawn")
+	trackers[0].has_tracking_data = false
+	presence.touch("left_hand")
+	visuals.update_visibility(true)
+	check(visuals.hands.left_hand.controller_gate.visible, "A controller that is used is drawn again")
+	visuals.presence = null
+	controllers[0].set_tracker_profile("")
 	controllers[1].set_tracker_profile("")
 	# Optical tracking wins even while emulated controller poses remain valid.
 	trackers[1].has_tracking_data = true

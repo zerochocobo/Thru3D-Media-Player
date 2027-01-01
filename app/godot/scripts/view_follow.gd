@@ -64,6 +64,14 @@ func sync_windows(head: Transform3D, allowed: bool) -> void:
 			window.global_transform = saved.applied
 			window.window_follow_applied()
 
+## The scene carried the viewer elsewhere (view_relocated): the windows around them keep their places.
+## Web pages have places of their own to bring along and are moved by their panel; a window shown on the
+## scene's screen stays on it.
+func carry_windows(motion: Transform3D) -> void:
+	for window: Node3D in _windows:
+		if window.has_method("relocate_view") or not window.is_inside_tree() or not window.window_follow_allowed(): continue
+		window.global_transform = motion * window.global_transform
+
 func set_enabled(value: bool) -> void:
 	if enabled == value: return
 	enabled = value

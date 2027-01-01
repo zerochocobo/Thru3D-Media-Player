@@ -429,20 +429,21 @@ object WebBrowserDepthBridge {
                     val raw = rawInput
                     val near = synchronized(mapLock) { nearPool.first { it !== latest && it !== reading && it !== betweenSource } }
                     val started = System.nanoTime()
-                    val inferred = JSONObject(DepthNative.infer(model, rgb, raw))
+                    val band = content.copyOf()
+                    val reset = modelRevision != generation
+                    val step = if (reset) 1 else (frame - modelFrame).coerceIn(1L, 1000L).toInt()
+                    val inferred = JSONObject(DepthNative.infer(model, rgb, raw, reset, step, band[0], band[1], band[2], band[3]))
                     depthInferMs = depthInferMs * .9 + (System.nanoTime() - started) / 1e6 * .1
                     // Black bars in the page (a portrait video in fullscreen), filled before inference, are no
                     // more picture than the letterbox: only the picture sets the near band, as in the player.
-                    val band = content.copyOf()
                     inferred.optJSONArray("picture")?.takeIf { it.length() == 4 && it.getInt(2) > 0 && it.getInt(3) > 0 }?.let { picture ->
                         val x0 = maxOf(band[0], picture.getInt(0)); val y0 = maxOf(band[1], picture.getInt(1))
                         val x1 = minOf(band[0] + band[2], picture.getInt(0) + picture.getInt(2))
                         val y1 = minOf(band[1] + band[3], picture.getInt(1) + picture.getInt(3))
                         if (x1 > x0 && y1 > y0) { band[0] = x0; band[1] = y0; band[2] = x1 - x0; band[3] = y1 - y0 }
                     }
-                    val reset = modelRevision != generation
-                    val result = JSONObject(DepthNative.stabilize(model, raw, rgb, near.left, reset, if (reset) 1 else (frame - modelFrame).coerceIn(1L, 1000L).toInt(),
-                        band[0], band[1], band[2], band[3]))
+                    val result = JSONObject(DepthNative.stabilize(model, raw, rgb, near.left, reset, step,
+                        band[0], band[1], band[2], band[3], inferred.optInt("scene", -1)))
                     modelRevision = generation; modelFrame = frame
                     if (result.optString("state") != "ready") { submittedRevision = -1; return@post }
                     near.right.clear(); near.right.put(near.left.duplicate().apply { clear() }); near.right.clear()
@@ -504,6 +505,7 @@ object WebBrowserDepthBridge {
                 }
             }
             copy.clear(); copy.put(out.duplicate().apply { clear() }); copy.clear()
+            RenderBridgeNative.prepareNear(renderer, betweenNear.left)
             movedFrames++; moveMs = moveMs * .95 + (System.nanoTime() - began) / 1e6 * .05
             return true
         }
@@ -534,7 +536,8 @@ object WebBrowserDepthBridge {
             if (near != null && strength > 0f && depthEnabled) {
                 // Steady edges (edge stretching only) and flat frame edges follow the player's preferences.
                 val fade = MpvVideoBridge.depthFade
-                val view = Limit(.0175f * strength, MpvVideoBridge.depthSteady && !fill, fade, if (fade) convergence else .35f, foreground, convergence)
+                // The screen plane is part of each eye's map (its lift stops at the picture's edges), faded or not.
+                val view = Limit(.0175f * strength, MpvVideoBridge.depthSteady && !fill, fade, convergence, foreground, convergence)
                 if (!maskUploaded) {
                     // The upload limits (and steadies, and fades) the map itself: set all three first.
                     RenderBridgeNative.steadyEdges(renderer, view.steady); RenderBridgeNative.edgeFade(renderer, view.fade, view.plane)
@@ -631,7 +634,7 @@ object WebBrowserDepthBridge {
 out vec2 uv;
 void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); uv=vec2(p.x,1.0-p.y); gl_Position=vec4(p*2.0-1.0,0,1); }
 """
-    // Same bounded inverse warp as video_rvm_pair.gdshader; model input is letterboxed.
+    // Same inverse warp as video_rvm_pair.gdshader, over each eye's own near map; model input is letterboxed.
     private const val FRAGMENT = """#version 300 es
 precision highp float;
 uniform sampler2D color; uniform sampler2D depth; uniform vec4 content;
@@ -639,16 +642,18 @@ uniform float shift; uniform float convergence; uniform bool stereo_pair;
 uniform sampler2D matte_map; uniform bool matte_enabled; uniform vec4 matte_content;
 in vec2 uv; out vec4 result;
 """ + WebBrowserScreenEdge.GLSL + """
-float nearAt(vec2 p){vec2 size=vec2(textureSize(depth,0))*vec2(0.5,1.0); vec2 q=clamp(content.xy+p*content.zw,vec2(0.5)/size,1.0-vec2(0.5)/size); return texture(depth,vec2(q.x*0.5,q.y)).r;}
+float nearAt(vec2 p,float eye){vec2 size=vec2(textureSize(depth,0))*vec2(0.5,1.0); vec2 q=clamp(content.xy+p*content.zw,vec2(0.5)/size,1.0-vec2(0.5)/size); return texture(depth,vec2((q.x+eye)*0.5,q.y)).r;}
 void main(){
  float eye=step(0.5,uv.x); vec2 p=vec2(fract(uv.x*2.0),uv.y);
  // The edge belongs to the displayed plane, before either eye's depth displacement.
  float coverage=screen_coverage(p);
  if(stereo_pair){result=texture(color,uv);result.a*=coverage;return;}
- if(shift>0.0){float side=1.0-2.0*eye; float k=shift*0.5;
- float a=p.x-side*(1.0-convergence)*k,b=p.x+side*convergence*k; float lo=min(a,b),hi=max(a,b);
- for(int i=0;i<6;i++){float x=(lo+hi)*0.5; if(x+side*(nearAt(vec2(x,p.y))-convergence)*k>p.x)hi=x;else lo=x;}
- p.x=p.x-side*(nearAt(vec2((lo+hi)*0.5,p.y))-convergence)*k;}
+ if(shift>0.0){float side=1.0-2.0*eye,k=shift*0.5,origin=p.x-side*(1.0-convergence)*k,width=float(textureSize(depth,0).x)*0.5;
+ float columns=content.z*width,span=k*columns,first=(content.x+origin*content.z)*width-0.5,next=1.0-fract(side*first);
+ float t0=0.0,t=0.0,g0=nearAt(vec2(origin,p.y),eye)-1.0;
+ if(g0<0.0&&span>0.001){t=span; for(int i=0;i<48;i++){float t1=min(next+float(i),span),g1=nearAt(vec2(origin+side*t1/columns,p.y),eye)-(1.0-t1/span);
+ if(g1>=0.0||t1>=span){t=t0+(t1-t0)*clamp(-g0/max(g1-g0,0.00001),0.0,1.0);break;} t0=t1;g0=g1;}}
+ p.x=origin+side*t/columns;}
  p=clamp(p,vec2(0),vec2(1)); float a=1.0;
  if(matte_enabled){vec2 half_pixel=0.5/vec2(textureSize(matte_map,0));a=texture(matte_map,clamp(matte_content.xy+p*matte_content.zw,half_pixel,1.0-half_pixel)).r;}
  result=vec4(texture(color,p).rgb*a,a*coverage);

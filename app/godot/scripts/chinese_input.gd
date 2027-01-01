@@ -58,10 +58,13 @@ static func open(host: Node, id: String, action: Callable, valid: Callable, prev
 	var keyboard := ensure(host.get_tree().root)
 	keyboard.head_provider = head_provider
 	if not layout: Keyboard.Pinyin.begin_load()
+	# Another field of the same page or form: the keyboard stays where it is being used.
+	var stays: bool = active() and keyboard.owner_id == id
 	if active(): keyboard.close()
 	keyboard.present(id, action, valid, preview, english, allow_system, layout)
 	var head: Variant = head_provider.call() if head_provider.is_valid() else null
-	if head is Transform3D:
+	if stays: pass
+	elif head is Transform3D:
 		var frame := Keyboard.Move.menu_head(head, keyboard.following_head())
 		var offset := Transform3D(Basis.from_scale(Vector3.ONE * Keyboard.WINDOW_SCALE), Vector3(0, -0.38, -1.20))
 		keyboard.global_transform = frame * (keyboard.placement if keyboard.placement is Transform3D else offset)

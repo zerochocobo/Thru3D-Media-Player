@@ -105,6 +105,7 @@ internal class DepthVideoProbe(
     @Volatile private var cuts = 0L
     @Volatile private var flatFrames = 0L // maps repeated because the model's output was flat
     @Volatile private var inputGain = 1.0 // exposure gain of the model input (dark pictures)
+    private var lastRun = -1L // worker thread only: source frame of the previous inference
     private var lastInferred = -1L // post thread only: source frame of the previous stabilized map
     private var inferred = 0L
     private val dims = listOf(model.width, model.height)
@@ -370,8 +371,12 @@ internal class DepthVideoProbe(
             val active = handle
             if (active <= 0L || synchronized(lock) { closed }) return
             val started = System.nanoTime()
+            val reset = lastRun < 0 || frameId <= lastRun
+            val step = if (reset) 1 else (frameId - lastRun).coerceIn(1L, 1000L).toInt()
+            lastRun = frameId
             val kernel = try {
-                JSONObject(DepthNative.infer(active, job.rgb, job.raw))
+                JSONObject(DepthNative.infer(active, job.rgb, job.raw, reset, step,
+                    job.content[0], job.content[1], job.content[2], job.content[3]))
             } catch (failure: Throwable) {
                 failed(active, failure); return
             }
@@ -379,6 +384,7 @@ internal class DepthVideoProbe(
             inferStages = kernel.optJSONObject("stages")?.toString() ?: "{}"
             inputGain = kernel.optDouble("input_gain", inputGain)
             if (kernel.optString("state") != "ready") return
+            val scene = kernel.optInt("scene", -1)
             kernel.optJSONArray("picture")?.takeIf { it.length() == 4 && it.getInt(2) > 0 && it.getInt(3) > 0 }?.let { picture ->
                 // Bars burned into the frame (filled before inference) are no more picture than the letterbox.
                 val x0 = maxOf(job.content[0], picture.getInt(0)); val y0 = maxOf(job.content[1], picture.getInt(1))
@@ -387,7 +393,7 @@ internal class DepthVideoProbe(
                 if (x1 > x0 && y1 > y0) { job.content[0] = x0; job.content[1] = y0; job.content[2] = x1 - x0; job.content[3] = y1 - y0 }
             }
             // Handler order keeps the stabilizer in source order.
-            DepthPost.handler.post { stabilize(active, job, started) }
+            DepthPost.handler.post { stabilize(active, job, started, scene) }
             handed = true
         } finally {
             val next = synchronized(lock) {
@@ -405,7 +411,7 @@ internal class DepthVideoProbe(
     }
 
     /** CPU stage on [DepthPost]. The stabilizer's rates are per source frame: skipped frames count. */
-    private fun stabilize(active: Long, job: Job, started: Long) {
+    private fun stabilize(active: Long, job: Job, started: Long, scene: Int) {
         val frameId = job.frameId
         try {
             if (synchronized(lock) { closed } || handle != active) return
@@ -415,7 +421,7 @@ internal class DepthVideoProbe(
             lastInferred = frameId
             val kernel = try {
                 JSONObject(DepthNative.stabilize(active, job.raw, job.rgb, near, reset, step,
-                    job.content[0], job.content[1], job.content[2], job.content[3]))
+                    job.content[0], job.content[1], job.content[2], job.content[3], scene))
             } catch (failure: Throwable) {
                 if (!synchronized(lock) { closed }) failed(active, failure)
                 return
@@ -552,12 +558,12 @@ internal object DepthWarmup {
 
     /** A session started now opens without a long compile: a CPU session has none, a GPU one needs its cache. */
     fun ready(context: Context): Boolean = DepthNative.unavailable == null && (DepthNative.cpu || (DepthNative.videoModelFile(context)?.isFile
-        ?: (gpuCache(context, DepthNative.own).length() > 4096)))
+        ?: (gpuCache(context, VideoDepthProfiles.forBackend(cpu = false, DepthNative.own, DepthNative.memory)).length() > 4096)))
     /** A GPU graph's program cache. Its name hashes the model's bytes (a moment), and the menus ask while
      * 3D starts (the first-use note), so each is found once. */
-    private val caches = java.util.concurrent.ConcurrentHashMap<Boolean, File>()
-    private fun gpuCache(context: Context, own: Boolean) =
-        caches.getOrPut(own) { File(DepthNative.cachePath(context.assets, cacheDirectory(context).absolutePath, own)) }
+    private val caches = java.util.concurrent.ConcurrentHashMap<String, File>()
+    private fun gpuCache(context: Context, profile: VideoDepthProfiles.Profile) =
+        caches.getOrPut(profile.asset) { File(DepthNative.cachePath(context.assets, cacheDirectory(context).absolutePath, profile)) }
 
     /** The latest scheduled warm-up; open until it is over. */
     @Volatile private var pending: CountDownLatch? = null
@@ -574,8 +580,8 @@ internal object DepthWarmup {
         DepthWorker.handler.post {
             val base = JSONObject().put("profile_key", "depth").put("model", "depth")
             try {
-                // Both models keep theirs: going back to the other one must not compile it again.
-                val keep = listOf(true, false).map { gpuCache(app, it) }
+                // Every model keeps its own: going back to another one must not compile it again.
+                val keep = listOf(VideoDepthProfiles.MEMORY, VideoDepthProfiles.OWN, VideoDepthProfiles.COMPATIBLE).map { gpuCache(app, it) }
                 cacheDirectory(app).listFiles { file -> file !in keep }?.forEach { it.delete() }
                 if (ready(app)) { report(base.put("state", "cached")); return@post }
                 report(JSONObject(base.toString()).put("state", "warming"))

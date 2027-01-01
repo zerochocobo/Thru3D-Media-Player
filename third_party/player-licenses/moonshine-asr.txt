@@ -9,6 +9,8 @@ Optional downloads on standalone headsets
   Spanish     tiny-streaming-es
   Arabic      tiny-streaming-ar
 
+The PC version includes the Japanese, English and Mandarin models.
+
 MIT License
 
 Copyright (c) 2025 Useful Sensors, Inc. (dba Moonshine AI)

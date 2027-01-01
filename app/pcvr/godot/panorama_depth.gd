@@ -58,8 +58,8 @@ float pano_source(vec2 p, float side) {
 	return (source + 0.5) / width;
 }
 // Mip level from the ray, not from where it landed: a jump at an edge would pick the coarsest one.
-vec4 view_color(vec2 p, vec2 ray) {
-	if (!pano_depth) { return photo_color(p); }
+vec4 view_color(vec2 p, vec2 ray, bool moved) {
+	if (!pano_depth) { return still_color(p, ray, moved); }
 	vec2 dx = dFdx(ray), dy = dFdy(ray);
 	dx.x -= round(dx.x);
 	dy.x -= round(dy.x);
@@ -71,14 +71,10 @@ vec4 view_color(vec2 p, vec2 ray) {
 static func shader() -> Shader:
 	if _shader: return _shader
 	var code: String = load("res://shaders/photo.gdshader").code
-	for swap: Array in [["float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {",LOOKUP+"\nfloat slideshow_amount(vec2 frame_uv, vec2 photo_uv) {",1],
-			["	bool outside = any(lessThan(shown","	vec2 ray = shown;\n	if (pano_depth) { shown.x = pano_source(shown, mirror_view() == 0 ? 1.0 : -1.0); if (video_geometry == 3) { shown.x = fract(shown.x); } }\n	bool outside = any(lessThan(shown",1],
-			["vec4 color = photo_color(shown);","vec4 color = view_color(shown, ray);",1],
-			["fwidth(shown)","fwidth(pano_depth ? ray : shown)",1],
-			["			photo_color(shown + vec2(0.0, step_uv.y)).rgb","			view_color(shown + vec2(0.0, step_uv.y), ray).rgb",1],
-			["			photo_color(shown - vec2(0.0, step_uv.y)).rgb","			view_color(shown - vec2(0.0, step_uv.y), ray).rgb",1],
-			["			photo_color(shown + vec2(step_uv.x, 0.0)).rgb","			view_color(shown + vec2(step_uv.x, 0.0), ray).rgb",1],
-			["			photo_color(shown - vec2(step_uv.x, 0.0)).rgb","			view_color(shown - vec2(step_uv.x, 0.0), ray).rgb",1]]:
+	# Over what photo_shader in tools/pcvr/flat.py made of it: ray is the flat picture's place there.
+	for swap: Array in [["vec4 view_color(","vec4 still_color(",1],
+			["float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {",LOOKUP+"\nfloat slideshow_amount(vec2 frame_uv, vec2 photo_uv) {",1],
+			["	bool outside = any(lessThan(shown","	if (pano_depth) { shown.x = pano_source(shown, mirror_view() == 0 ? 1.0 : -1.0); if (video_geometry == 3) { shown.x = fract(shown.x); } }\n	bool outside = any(lessThan(shown",1]]:
 		if code.count(swap[0])!=swap[2]:
 			push_error("Review the shared photo shader: "+swap[0])
 			return null

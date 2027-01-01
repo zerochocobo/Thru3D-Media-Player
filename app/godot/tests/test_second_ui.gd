@@ -286,7 +286,7 @@ func same_offer(menu: Node3D, name: String, visit: Callable, ignored: Array) -> 
 func settings_room(script: GDScript = Player) -> void:
 	var state := Demo.video_state().merged({"depth_available": true, "depth_requested": true, "alpha_available": true, "flat_passthrough_requested": true,
 		"portrait_requested": true, "screen_curve_modes_available": true, "screen_curve_available": true, "can_mirror": true, "skip_range": {"available": true},
-		"danmaku": {"api": true}, "media_format": {"width": 3840, "height": 2160}, "depth_steady": true}, true)
+		"danmaku": {"api": true}, "media_format": {"width": 3840, "height": 2160}}, true)
 	var menu: Node3D = script.new()
 	menu.state_provider = func(): return state
 	root.add_child(menu)

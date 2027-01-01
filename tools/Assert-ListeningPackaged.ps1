@@ -21,10 +21,17 @@ try {
     if ($zip.Entries.FullName -match '^assets/listening/.+|moonshine-[a-z]+-[0-9a-f]+\.zip') {
         throw 'Downloaded Moonshine weights must stay outside the player package.'
     }
+    if ($zip.Entries.FullName -match '\.tzf$|tinyasr-[a-z-]+-[0-9a-f]+\.zip') {
+        throw 'Downloaded live caption models must stay outside the player package.'
+    }
     $packs = Join-Path $root 'app/godot/i18n/listening_packs.json'
+    $live = Join-Path $root 'app/godot/i18n/live_caption_packs.json'
+    $liveManifest = Join-Path $root 'third_party/tinyasr/model.json'
     $catalog = Get-Content -LiteralPath $packs -Raw | ConvertFrom-Json
     $checks = @(
         @{ name="assets/listening_packs.json"; bytes=(Get-Item -LiteralPath $packs).Length; sha256=(Get-FileHash -LiteralPath $packs).Hash },
+        @{ name="assets/live_caption_packs.json"; bytes=(Get-Item -LiteralPath $live).Length; sha256=(Get-FileHash -LiteralPath $live).Hash },
+        @{ name="assets/tinyasr/model.json"; bytes=(Get-Item -LiteralPath $liveManifest).Length; sha256=(Get-FileHash -LiteralPath $liveManifest).Hash },
         @{ name="assets/moonshine/model.json"; bytes=(Get-Item -LiteralPath $manifestPath).Length; sha256=(Get-FileHash -LiteralPath $manifestPath).Hash },
         @{ name="$prefix/arm64-v8a/libmoonshine.so"; bytes=$runtime.bytes; sha256=$runtime.sha256 }
     )
@@ -41,6 +48,12 @@ try {
             $listed = $catalog.$language.files.($file.Name)
             if ($listed.bytes -ne $file.Value.bytes -or $listed.sha256 -ne $file.Value.sha256) { throw "Listening download differs from its manifest: $language/$($file.Name)" }
         }
+    }
+    $liveCatalog = Get-Content -LiteralPath $live -Raw | ConvertFrom-Json
+    $liveModels = (Get-Content -LiteralPath $liveManifest -Raw | ConvertFrom-Json).models
+    foreach ($language in $liveModels.PSObject.Properties) {
+        $listed = $liveCatalog.($language.Name).files.($language.Value.file)
+        if ($listed.bytes -ne $language.Value.bytes -or $listed.sha256 -ne $language.Value.sha256) { throw "Live caption download differs from its manifest: $($language.Name)" }
     }
     foreach ($item in $checks) {
         $entry = $zip.GetEntry($item.name)

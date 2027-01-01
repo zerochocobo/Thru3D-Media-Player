@@ -4,6 +4,49 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.17 — 2027-01-01
+
+### Standalone headsets
+
+- Thru3D now uses previous frames to keep depth steadier when converting videos, web pages and streams to 3D. It starts fresh at each cut. Still photos and ZipDepth are unchanged.
+- **Quest** · On Quest 2, GPU conversion of 60 fps video may run at a lower frame rate than before.
+- Tap either side of the PS5 touch pad, swipe or press and drag. Hold PS, Create or Options for a long press. Hold PS to go home.
+- To sprint automatically while streaming from PS5, choose the game's sprint button and push the left stick all the way.
+- A paired PS5 stays paired when its IP address changes. You can put the console in rest mode when you end the stream.
+- PS5 streaming now offers 540p and 360p, with bitrates as low as 2 Mbps. Fixed video errors that could occur after receiving about 34 GB in one session.
+- The PS5 pairing page explains how the account ID differs from your PSN online ID and shows how to sign in to get it.
+- You can now load external TTML and SBV subtitles. For flat videos, you can also load SUP and IDX+SUB image subtitles.
+- Choose a language from a multilingual IDX+SUB file for flat videos. Emby and Jellyfin can also load SUP subtitles stored alongside the video.
+- Switch between continuous scrolling and page turns in vertical comics. Set stick scrolling speed from 0.5× to 4×. In page mode, long pages advance one screen at a time.
+- Switching videos is less likely to stall while searching for or loading on-screen comments. Dense comments scroll more smoothly, and comments and playback menus are easier to read.
+- Live captions for AirPlay screen mirroring now use TinyASR. Download the Mandarin, English or Japanese model as needed. Transcription for videos and other casting modes is unchanged.
+- You can click web pages while the built-in keyboard is open. Fixed the keyboard popping back up after dismissal.
+- Cinema walls, ceilings and carpets now look cleaner.
+- Web pages, picture-in-picture, small casting windows and books move with you when you change seats, walk or turn with the stick in a cinema. Spatially locked controls stay in place.
+- Fixed concert light sticks disappearing after a grip press. Light sticks and the control panel also work during PC streaming.
+- **PICO** · Fixed a disconnected controller appearing in front of you on PICO Space Pro when only one controller was connected.
+- Fixed an issue that prevented some recordings and re-encoded clips from being saved.
+- Reopening a video on 115 during full transcription is more reliable. Stalled reads retry over another connection. Fixed playback of the wrong cloud file when names match.
+- Leaving a DLNA list while covers are still loading is less likely to cause a freeze.
+- Opening a video on a USB drive now prompts for read access when needed. Messages distinguish a disconnected drive, a read error and a headset on the wrong network.
+
+### Windows PCVR beta
+
+- Thru3D now uses previous frames to keep depth steadier when converting videos, web pages and streams to 3D. It starts fresh at each cut. Still photos and ZipDepth are unchanged.
+- You can now load external TTML and SBV subtitles.
+- SUP and IDX+SUB image subtitles can now be loaded from shared folders and cloud drives. Emby and Jellyfin can also load SUP subtitles stored alongside the video. If an IDX+SUB file has several languages, you can choose one.
+- Switch between continuous scrolling and page turns in vertical comics. Set stick scrolling speed from 0.5× to 4×. In page mode, long pages advance one screen at a time.
+- Switching videos is less likely to stall while searching for or loading on-screen comments. Dense comments scroll more smoothly, and comments and playback menus are easier to read.
+- Saved A–B loop clips now start at point A, without a few extra seconds. Clips from 3D and 180°/360° videos include format tags to help other players recognize them.
+- When you play streamed PC games with the VR controllers, you can sprint automatically. Choose the game's sprint button, then push the left stick all the way.
+- You can click web pages while the built-in keyboard is open.
+- Cinema walls, ceilings and carpets now look cleaner.
+- Web pages, picture-in-picture, small casting windows and books move with you when you change seats, walk or turn with the stick in a cinema. Spatially locked controls stay in place.
+- Fixed concert light sticks disappearing after a grip press. Light sticks and the control panel also work during PC streaming.
+- Stalled reads on 115 retry over another connection. Fixed playback of the wrong cloud file when names match.
+- Leaving a DLNA list while covers are still loading is less likely to cause a freeze.
+- Fixed DLNA casting to this PC not working when IPv6 is turned off on its network adapter.
+
 ## 0.20.16 — 2026-12-31
 
 ### Standalone headsets

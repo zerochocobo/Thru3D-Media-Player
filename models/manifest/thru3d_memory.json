@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "backend": "MNN 3.6.1 OpenCL/Vulkan",
+  "model": "Thru3D depth b6m",
+  "weights_sha256_start": "73eb9f3f",
+  "architecture": "MobileNetV4-Conv-Small encoder, project decoder with a memory at three scales",
+  "license": "project model; notices for its encoder and training material in third_party/player-licenses/thru3d-depth.txt",
+  "input": "src float32 1x3x224x384 RGB 0..1; r1i..r3i the r1o..r3o of the frame before; alive 1, or 0 to ignore them",
+  "output": "depth float32 1x1x224x384 relative inverse depth (larger = nearer); r1o..r3o",
+  "width": 384,
+  "height": 224,
+  "network_size": [
+    512,
+    288
+  ],
+  "usage": "video",
+  "mnn_file": "thru3d_memory.mnn",
+  "compute_precision": "fp16",
+  "weight_precision": "fp16",
+  "gpu_mode": 16,
+  "frozen_onnx_sha256": "2137ff5d4b2ad052b0ff6745e1f6d326d1efe6f9d631fa807823cb2159cfe802",
+  "mnn_sha256": "5a7ab1fa083f8f09c30492deecfe76d527b3bd827d173791c599779ef4c896a9",
+  "validation": {
+    "input": "48 frames, the memory emptied at the 25th",
+    "relative_max": 0.008555634880807832,
+    "relative_mean": 0.0009949828833766229
+  }
+}

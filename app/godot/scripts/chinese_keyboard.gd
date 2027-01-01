@@ -145,6 +145,7 @@ func _draw_pointer(hand: String, origin: Vector3, endpoint: Vector3, valid: bool
 	super(hand, origin, endpoint, valid, hit)
 
 func has_pointer_capture() -> bool: return not _repeat_hand.is_empty() or not title_move.capture.is_empty()
+func holds(hand: String) -> bool: return hand == _repeat_hand or title_move.capture.get("hand", "") == hand
 
 func composition_root() -> Node3D: return self
 

@@ -67,7 +67,7 @@ func _ready() -> void:
 	_label = Label3D.new()
 	_label.font = Menu.ui_font()
 	Menu.set_label_size(_label, FONT_SIZE)
-	_label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_label.texture_filter = Menu.text_filter
 	_label.no_depth_test = false
 	_label.render_priority = 12
 	_label.outline_size = 0
@@ -132,7 +132,7 @@ func refresh(force: bool = false) -> void:
 func _brand_label(text: String, size: int, color: Color) -> Label3D:
 	var label := Label3D.new()
 	label.text = text; Menu.set_label_size(label, size)
-	label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	label.texture_filter = Menu.text_filter
 	label.no_depth_test = false; label.render_priority = 12; label.outline_size = 0
 	label.modulate = color; add_child(label)
 	return label

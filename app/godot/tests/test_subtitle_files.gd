@@ -51,7 +51,8 @@ func run() -> void:
 	check(video.open_local(URI, "Film", 0, true, false, "film.mp4"), "Open a video without touching the actual media source")
 	for uri in [URI, "usb://disk/film.mp4", "smb://server/share/film.mp4", "cloud://account/film.mp4", "content://com.android.externalstorage.documents/tree/ABCD%3AFilms/document/ABCD%3AFilms%2Ffilm.mp4"]:
 		video.local_uri = uri; check(video.subtitle_files_available(), "Directory picker is available: " + uri)
-	for uri in ["https://example.test/film.mp4", "dlna://server/123", "medialib://server/123", "content://media/external/video/42"]:
+	video.local_uri = "medialib://server/scene/123"; check(video.subtitle_files_available(), "A media server names its SUP files")
+	for uri in ["https://example.test/film.mp4", "dlna://server/123", "content://media/external/video/42"]:
 		video.local_uri = uri; check(not video.subtitle_files_available(), "A stream or single-document grant does not claim sibling access")
 	video.local_uri = URI
 	var main := Main.new(); main.video = video

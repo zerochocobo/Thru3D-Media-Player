@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -705,8 +706,11 @@ uniform samplerExternalOES source;
 // Edge stretching ("stretch", the default video 2D->3D view) as a stereo pair: the video shader's
 // inverse warp (video_rvm_pair.gdshader depth_parallax), rendered once per video frame so the pair
 // can go to the compositor layer instead of being resampled into both eye buffers each display frame.
+// Each eye has its own near map (quest::photo_eye_map): what it uncovers is taken up softly over a wide stretch, what it
+// covers folds, and of the surfaces that land on a pixel the nearest is drawn. The map is straight between two of its
+// columns, so the search goes from column to column and the crossing is exact however large the parallax is.
 constexpr const char* stretch_frame_body = R"(
-uniform highp sampler2D near_map; // R8 pair mask (linear sampler); the left half is the (limited) near map
+uniform highp sampler2D near_map; // R8 pair mask (linear sampler): the left and the right eye's near map
 uniform vec2 uv_scale;
 uniform ivec2 size;     // eye width/height of the pair
 uniform ivec2 model;
@@ -731,12 +735,12 @@ vec2 unturn(vec2 p) {
     if (photo_rotation == 3) return vec2(1.0-p.y, p.x);
     return p;
 }
-// One filtered tap over the left half, clamped to the model's own centres (as the shader's filter_linear).
-float near_at(vec2 uv) {
+// One filtered tap over this eye's half, clamped to the model's own centres (as the shader's filter_linear).
+float near_at(vec2 uv, int view) {
     if (!near_upright) uv = unturn(uv);
     vec2 m = vec2(model);
     vec2 q = clamp(content.xy + uv * content.zw, vec2(0.5) / m, vec2(1.0) - vec2(0.5) / m);
-    float n = texture(near_map, vec2(q.x * 0.5, q.y)).r;
+    float n = texture(near_map, vec2((q.x + float(view)) * 0.5, q.y)).r;
     vec2 feather = vec2(2.0) / vec2(size);
     vec2 padding = vec2(abs(shift) * 0.5 * max(convergence, 1.0 - convergence), feather.y);
     if (!near_upright && photo_rotation % 2 == 1) { feather = feather.yx; padding = padding.yx; } // source UV
@@ -775,17 +779,41 @@ void main() {
     vec2 shown = vec2((float(o.x - view * size.x) + 0.5) / float(size.x), (float(o.y) + 0.5) / float(size.y));
     float side = view == 0 ? 1.0 : -1.0; // left eye: near content moves right, in front of the screen
     float k = shift * 0.5;
-    float a = shown.x - side * (1.0 - convergence) * k, b = shown.x + side * convergence * k;
-    float lo = min(a, b), hi = max(a, b);
-    vec2 p = shown;
-    for (int i = 0; i < 6; i++) {
-        p.x = 0.5 * (lo + hi);
-        if (p.x + side * (near_at(p) - convergence) * k > shown.x) { hi = p.x; } else { lo = p.x; }
+    // Columns of the near map along the turned picture's rows, and where this pixel's search starts among them: at the
+    // place the nearest possible surface would have come from. g is how far a place is from landing here (>= 0: it does).
+    bool across = near_upright || photo_rotation % 2 == 0;
+    float columns = across ? content.z * float(model.x) : content.w * float(model.y);
+    float first = (across ? content.x * float(model.x) : content.y * float(model.y)) - 0.5;
+    bool back = !near_upright && (photo_rotation == 1 || photo_rotation == 2); // the source's columns run the other way
+    float origin = shown.x - side * (1.0 - convergence) * k, span = k * columns;
+    float column = first + (back ? 1.0 - origin : origin) * columns;
+    float next = 1.0 - fract(back == (side < 0.0) ? column : -column);
+    float t0 = 0.0, t = span, slope = 1.0, missed = -1e6, edge_at = 0.0;
+    float g0 = near_at(vec2(origin, shown.y), view) - 1.0;
+    if (g0 >= 0.0 || span < 1e-3) t = 0.0;
+    else for (int i = 0; i < 48; ++i) {
+        float t1 = min(next + float(i), span);
+        float g1 = near_at(vec2(origin + side * t1 / columns, shown.y), view) - (1.0 - t1 / span);
+        float run = max(t1 - t0, 1e-4);
+        if (g1 >= 0.0 || t1 >= span) { slope = (g1 - g0) / run * span; t = t0 + run * clamp(-g0 / max(g1 - g0, 1e-5), 0.0, 1.0); break; }
+        if (g1 < g0 && g0 > missed) { missed = g0; edge_at = t0; }
+        t0 = t1; g0 = g1;
     }
-    p.x = 0.5 * (lo + hi);
-    p.x = shown.x - side * (near_at(p) - convergence) * k;
     vec2 half_texel = vec2(0.5) / vec2(size);
-    result = vec4(colour(clamp(p, half_texel, vec2(1.0) - half_texel)), 1.0);
+    vec2 p = clamp(vec2(origin + side * t / columns, shown.y), half_texel, vec2(1.0) - half_texel);
+    // Where the picture is drawn narrower than it is, a pixel takes all of its share.
+    float share = clamp(1.0 / max(slope, 0.1), 1.0, 8.0) - 1.0;
+    vec3 rgb;
+    if (share < 0.5) rgb = colour(p);
+    else {
+        rgb = vec3(0.0);
+        for (int i = 0; i < 4; ++i) rgb += colour(clamp(p + vec2((float(i) - 1.5) * 0.25 * share / float(size.x), 0.0), half_texel, vec2(1.0) - half_texel));
+        rgb *= 0.25;
+    }
+    // A nearer surface's edge that ends within this pixel covers part of it.
+    float cover = clamp(1.0 + missed * k * float(size.x), 0.0, 1.0);
+    if (cover > 0.0) rgb = mix(rgb, colour(clamp(vec2(origin + side * edge_at / columns, shown.y), half_texel, vec2(1.0) - half_texel)), cover);
+    result = vec4(rgb, 1.0);
 })";
 // Steady edges (2D->3D, optional): the near map as a local linear function of the picture's own
 // luma, at the map's resolution. This is the guided filter, written here from its publication:
@@ -800,7 +828,8 @@ void main() {
 // luma * near); a box across, then a box down that ends in the line's slope and offset; the same
 // two boxes over those, the last one evaluating the line with this texel's luma.
 constexpr const char* steady_pack_body = R"(
-uniform highp sampler2D near_map; // R8 pair mask (linear sampler); the left half is the limited near map
+uniform highp sampler2D near_map; // R8 pair mask (linear sampler): the limited near map, of one eye each where they differ
+uniform int eye;
 uniform vec2 uv_scale;
 uniform ivec2 model;
 uniform vec4 content;   // model = content.xy + uv * content.zw
@@ -817,7 +846,7 @@ void main() {
     for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i)
         sum += texture(source, clamp(p + (vec2(float(i), float(j)) + 0.5) * footprint * 0.25 - footprint * 0.5, lo, hi) * uv_scale).rgb;
     float g = dot(sum / 16.0, vec3(0.2126, 0.7152, 0.0722));
-    float d = texture(near_map, vec2(m.x * 0.5, m.y)).r;
+    float d = texture(near_map, vec2((m.x + float(eye)) * 0.5, m.y)).r;
     result = vec4(g, d, g * g, g * d);
 })";
 constexpr const char* steady_box_fragment = R"(#version 300 es
@@ -828,6 +857,7 @@ uniform ivec2 size;   // the model's width and height
 uniform ivec2 axis;
 uniform int radius;
 uniform int stage;    // 0: box; 1: box, then slope and offset; 2: box, then the near value
+uniform bool soft;    // stage 2 reads the line with the luma evened over the neighbours: no steps along a cut contour
 uniform float epsilon;
 out vec4 result;
 void main() {
@@ -848,7 +878,13 @@ void main() {
         result = vec4(slope, mean.y - slope * mean.x, 0.0, 0.0);
         return;
     }
-    result = vec4(clamp(mean.x * texelFetch(packed, at, 0).r + mean.y, 0.0, 1.0));
+    float luma = texelFetch(packed, at, 0).r;
+    if (soft) {
+        luma = 0.0;
+        for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i)
+            luma += texelFetch(packed, clamp(at + ivec2(i, j), ivec2(0), size - 1), 0).r * float((2 - abs(i)) * (2 - abs(j))) / 16.0;
+    }
+    result = vec4(clamp(mean.x * luma + mean.y, 0.0, 1.0));
 })";
 GLuint shader(GLenum kind, const char* source) {
     const GLuint id = glCreateShader(kind);
@@ -1132,6 +1168,7 @@ struct Slot {
     GLsync fence = nullptr, alpha_fence = nullptr;
     bool alpha_valid = false;
     std::vector<unsigned char> near; // last uploaded mask bytes (2D->3D: the near map)
+    bool near_eyes = true; // alpha holds a near map for each eye, not one for both (Bridge::near_form)
     std::vector<float> text_regions, text_weights; // immutable source UV protection for this colour token
     GLuint warp = 0;                 // 2D->3D stereo pair (2W x H) of this color
     // The size `warp` was made at by video edge stretching or the layered fill once a playback set its own
@@ -1144,10 +1181,124 @@ struct Slot {
 };
 // See Bridge::ordered_publication. Bridges created afterwards take it.
 std::atomic<bool> ordered_publication_runtime{false};
-struct Bridge final {
+// What shapes a 2D->3D near map for the view: on its own, so that a worker can take a copy and make the map outside the
+// registry lock (prepareNear). app/pcvr/native/layered.py takes the part between the two marks.
+struct NearMaps {
+    const int input_width, input_height;
+    std::array<float, 4> content_rect{{0, 0, 1, 1}};
+    NearMaps(int w, int h) : input_width(w), input_height(h) {}
+    // Video 2D->3D: the near texture's falls are limited for the parallax being shown, as
+    // photo_limit_gradient. Steeper falls make the video shader's fixed-point lookup (edge stretch)
+    // fold back, and the warp's hole fill reach across the silhouette (fill); both repeat the
+    // subject's contour beside it. slot.near keeps the model's map.
+    float near_limit_shift = 0.f;
+    // A map for each eye (quest::photo_eye_map) in the two halves of the near texture: edge stretching here and in the
+    // shaders that read the texture. false: one map for both, its falls limited on both sides, which the backward-map fill
+    // needs (near_form). near_even: the maps are evened here, where no steady-edge pass does it.
+    bool near_eyes = true, near_even = true;
+    // The screen's clockwise quarter turns (GitHub issue 18; RenderBridgeNative.turns): the eyes separate
+    // across the turned picture, so the near map is limited (and faded at the edges) along the turned
+    // picture's rows, and the pair is made in that direction. Only the layered fill and edge stretching
+    // have a turned form; the backward-map fill gives no pair, so the eye-buffer parallax shows it.
+    int view_turns = 0;
+    // Both the limit and the edge fade are symmetric across a row: an odd turn transposes the map for them.
+    template <typename Apply>
+    void along_view_rows(std::vector<float>& plane, int w, int h, int cx, int cy, int cw, int ch, Apply&& apply) const {
+        if (view_turns % 2 == 0) { apply(plane.data(), w, h, cx, cy, cw, ch); return; }
+        std::vector<float> turned(plane.size());
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) turned[static_cast<size_t>(x)*h+y] = plane[static_cast<size_t>(y)*w+x];
+        apply(turned.data(), h, w, cy, cx, ch, cw);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) plane[static_cast<size_t>(y)*w+x] = turned[static_cast<size_t>(x)*h+y];
+    }
+    // Flat frame edges (near_edge_fade.h), optional: with the limit, the map is held near the screen plane
+    // (edge_plane, the convergence) at the picture's left and right edges.
+    bool edge_fade = false; float edge_plane = 0.35f;
+    // Margins in the unturned source. The decoder and depth coordinates
+    // remain registered to the full picture, including its hidden edges.
+    std::array<float, 4> depth_trim{};
+    void fade_view_edges(float* p, int stride, int x, int y, int w, int h) const {
+        const int axis = view_turns % 2; // along_view_rows transposes odd turns without a flip
+        quest::near_edge_fade(p, stride, x, y, w, h, near_limit_shift, edge_plane,
+                              depth_trim[axis], depth_trim[axis + 2]);
+    }
+    // Foreground scale (near_foreground.h), first: the fade and the limit see the curved map.
+    float foreground_exponent = 1.f, foreground_table_plane = 0.35f; std::array<float, 256> foreground_table = quest::near_foreground_table(1.f, 0.35f);
+    // together: the second eye on a thread of its own, for a caller that is waiting to draw.
+    std::vector<unsigned char> limited_near(const std::vector<unsigned char>& packed, bool together = false) const {
+        const float half = near_limit_shift * 0.5f * (view_turns % 2 ? content_rect[3] * input_height : content_rect[2] * input_width);
+        if (half <= 0.f) return packed;
+        const int w = input_width, h = input_height;
+        std::vector<float> plane(static_cast<size_t>(w) * h);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+            plane[static_cast<size_t>(y)*w+x] = foreground_table[packed[static_cast<size_t>(y)*w*2+x]];
+        const int cx = std::clamp(static_cast<int>(std::lround(content_rect[0] * w)), 0, w - 1);
+        const int cy = std::clamp(static_cast<int>(std::lround(content_rect[1] * h)), 0, h - 1);
+        const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
+        const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
+        std::vector<unsigned char> result(packed);
+        if (!near_eyes) {
+            along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int ph, int x, int y, int xw, int yh) {
+                if (edge_fade) fade_view_edges(p, pw, x, y, xw, yh);
+                quest::photo_limit_gradient(p, pw, ph, x, y, xw, yh, half);
+            });
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+                result[static_cast<size_t>(y)*w*2+x] = result[static_cast<size_t>(y)*w*2+w+x] =
+                    static_cast<unsigned char>(std::lround(std::clamp(plane[static_cast<size_t>(y)*w+x], 0.f, 1.f) * 255.f));
+            return result;
+        }
+        const int axis = view_turns % 2; // as fade_view_edges
+        const bool back = view_turns == 1 || view_turns == 2; // the turned picture's columns run against the source's
+        const auto make = [&](int eye) {
+            static thread_local std::vector<float> scratch;
+            std::vector<float> own(plane);
+            along_view_rows(own, w, h, cx, cy, cw, ch, [&](float* p, int pw, int ph, int x, int y, int xw, int yh) {
+                if (edge_fade) fade_view_edges(p, pw, x, y, xw, yh);
+                quest::photo_eye_map(p, pw, ph, x, y, xw, yh, half, (eye == 0) != back, edge_plane,
+                                     depth_trim[axis], depth_trim[axis + 2], near_even, &scratch);
+            });
+            for (int y = 0; y < h; ++y) {
+                const float* from = &own[static_cast<size_t>(y) * w]; unsigned char* to = &result[(static_cast<size_t>(y) * 2 + eye) * w];
+                for (int x = 0; x < w; ++x) to[x] = static_cast<unsigned char>(static_cast<int>(std::clamp(from[x], 0.f, 1.f) * 255.f + .5f));
+            }
+        };
+        if (together) { std::thread other(make, 1); make(0); other.join(); }
+        else { make(0); make(1); }
+        return result;
+    }
+    // limited_near without the gradient limit: the layered fill cuts at the map's steps itself, a limited
+    // step would reach it as a ramp wider than its snap window.
+    std::vector<unsigned char> curved_near(const std::vector<unsigned char>& packed) const {
+        const int w = input_width, h = input_height;
+        std::vector<float> plane(static_cast<size_t>(w) * h);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+            plane[static_cast<size_t>(y)*w+x] = foreground_table[packed[static_cast<size_t>(y)*w*2+x]];
+        if (edge_fade && near_limit_shift > 0.f) {
+            const int cx = std::clamp(static_cast<int>(std::lround(content_rect[0] * w)), 0, w - 1);
+            const int cy = std::clamp(static_cast<int>(std::lround(content_rect[1] * h)), 0, h - 1);
+            const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
+            const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
+            along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int, int x, int y, int xw, int yh) {
+                fade_view_edges(p, pw, x, y, xw, yh);
+            });
+        }
+        std::vector<unsigned char> result(packed);
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            const auto value = static_cast<unsigned char>(std::lround(std::clamp(plane[static_cast<size_t>(y)*w+x], 0.f, 1.f) * 255.f));
+            result[static_cast<size_t>(y)*w*2+x] = value; result[static_cast<size_t>(y)*w*2+w+x] = value;
+        }
+        return result;
+    }
+    // end of the shared near maps
+    bool same(const NearMaps& o) const {
+        return input_width == o.input_width && input_height == o.input_height && content_rect == o.content_rect && near_limit_shift == o.near_limit_shift &&
+            near_eyes == o.near_eyes && near_even == o.near_even && view_turns == o.view_turns && edge_fade == o.edge_fade && edge_plane == o.edge_plane &&
+            depth_trim == o.depth_trim && foreground_table == o.foreground_table;
+    }
+};
+struct Bridge final : NearMaps {
     const EGLContext context = eglGetCurrentContext();
     const std::thread::id thread = std::this_thread::get_id();
-    const int width, height, input_width, input_height;
+    const int width, height;
     // 0 mono, 1 side by side (left half first), 2 top-bottom (top half first; canonical row 0 is top).
     const int layout;
     bool abandoned = false;
@@ -1173,7 +1324,6 @@ struct Bridge final {
     uint64_t copies = 0, opaque_copies = 0, opaque_uploads = 0, alpha_uploads = 0;
     uint64_t ordered_opaque_publications = 0;
     uint64_t input_stages = 0, copy_pending_polls = 0, retire_pending_polls = 0, slot_exhaustions = 0;
-    std::array<float, 4> content_rect{{0, 0, 1, 1}};
     bool zero_copy = false;
     // Stereo zero-copy display inputs and Alpha as one width x (2 * height) buffer, left eye on top:
     // RVM runs both eyes as one batch-2 inference (rvm_mnn_backend process_ahb_batched). Scouts stay per eye.
@@ -1204,6 +1354,7 @@ struct Bridge final {
     int stretch_taps = 4; // debug.vrpp.stretch.taps 1: one colour tap when scaled
     uint64_t stretch_frames = 0;
     // Steady edges (see steady_pack_body): set per upload with the near limit; off leaves the map as limited.
+    int eye_maps = -1; // debug.vrpp.stretch.wide, read with the first map
     bool steady = false, steady_failed = false;
     int steady_radius = 3; float steady_epsilon = 2.5e-4f;
     GLuint steady_pack_2d = 0, steady_pack_oes = 0, steady_box = 0, steady_sampler = 0;
@@ -1239,83 +1390,6 @@ struct Bridge final {
     std::vector<unsigned char> ease_near; // near map the lifted maps were built from
     float ease_half = -1.f, ease_convergence = -1.f; int ease_turns = 0;
     uint64_t ease_frames = 0, ease_maps = 0;
-    // Video 2D->3D: the near texture's falls are limited for the parallax being shown, as
-    // photo_limit_gradient. Steeper falls make the video shader's fixed-point lookup (edge stretch)
-    // fold back, and the warp's hole fill reach across the silhouette (fill); both repeat the
-    // subject's contour beside it. slot.near keeps the model's map.
-    float near_limit_shift = 0.f;
-    // The screen's clockwise quarter turns (GitHub issue 18; RenderBridgeNative.turns): the eyes separate
-    // across the turned picture, so the near map is limited (and faded at the edges) along the turned
-    // picture's rows, and the pair is made in that direction. Only the layered fill and edge stretching
-    // have a turned form; the backward-map fill gives no pair, so the eye-buffer parallax shows it.
-    int view_turns = 0;
-    // Both the limit and the edge fade are symmetric across a row: an odd turn transposes the map for them.
-    template <typename Apply>
-    void along_view_rows(std::vector<float>& plane, int w, int h, int cx, int cy, int cw, int ch, Apply&& apply) const {
-        if (view_turns % 2 == 0) { apply(plane.data(), w, h, cx, cy, cw, ch); return; }
-        std::vector<float> turned(plane.size());
-        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) turned[static_cast<size_t>(x)*h+y] = plane[static_cast<size_t>(y)*w+x];
-        apply(turned.data(), h, w, cy, cx, ch, cw);
-        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) plane[static_cast<size_t>(y)*w+x] = turned[static_cast<size_t>(x)*h+y];
-    }
-    // Flat frame edges (near_edge_fade.h), optional: with the limit, the map is held near the screen plane
-    // (edge_plane, the convergence) at the picture's left and right edges.
-    bool edge_fade = false; float edge_plane = 0.35f;
-    // Margins in the unturned source. The decoder and depth coordinates
-    // remain registered to the full picture, including its hidden edges.
-    std::array<float, 4> depth_trim{};
-    void fade_view_edges(float* p, int stride, int x, int y, int w, int h) const {
-        const int axis = view_turns % 2; // along_view_rows transposes odd turns without a flip
-        quest::near_edge_fade(p, stride, x, y, w, h, near_limit_shift, edge_plane,
-                              depth_trim[axis], depth_trim[axis + 2]);
-    }
-    // Foreground scale (near_foreground.h), first: the fade and the limit see the curved map.
-    float foreground_exponent = 1.f, foreground_table_plane = 0.35f; std::array<float, 256> foreground_table = quest::near_foreground_table(1.f, 0.35f);
-    std::vector<unsigned char> limited_near(const std::vector<unsigned char>& packed) const {
-        const float half = near_limit_shift * 0.5f * (view_turns % 2 ? content_rect[3] * input_height : content_rect[2] * input_width);
-        if (half <= 0.f) return packed;
-        const int w = input_width, h = input_height;
-        std::vector<float> plane(static_cast<size_t>(w) * h);
-        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
-            plane[static_cast<size_t>(y)*w+x] = foreground_table[packed[static_cast<size_t>(y)*w*2+x]];
-        const int cx = std::clamp(static_cast<int>(std::lround(content_rect[0] * w)), 0, w - 1);
-        const int cy = std::clamp(static_cast<int>(std::lround(content_rect[1] * h)), 0, h - 1);
-        const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
-        const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
-        along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int ph, int x, int y, int xw, int yh) {
-            if (edge_fade) fade_view_edges(p, pw, x, y, xw, yh);
-            quest::photo_limit_gradient(p, pw, ph, x, y, xw, yh, half);
-        });
-        std::vector<unsigned char> result(packed);
-        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-            const auto value = static_cast<unsigned char>(std::lround(std::clamp(plane[static_cast<size_t>(y)*w+x], 0.f, 1.f) * 255.f));
-            result[static_cast<size_t>(y)*w*2+x] = value; result[static_cast<size_t>(y)*w*2+w+x] = value;
-        }
-        return result;
-    }
-    // limited_near without the gradient limit: the layered fill cuts at the map's steps itself, a limited
-    // step would reach it as a ramp wider than its snap window.
-    std::vector<unsigned char> curved_near(const std::vector<unsigned char>& packed) const {
-        const int w = input_width, h = input_height;
-        std::vector<float> plane(static_cast<size_t>(w) * h);
-        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
-            plane[static_cast<size_t>(y)*w+x] = foreground_table[packed[static_cast<size_t>(y)*w*2+x]];
-        if (edge_fade && near_limit_shift > 0.f) {
-            const int cx = std::clamp(static_cast<int>(std::lround(content_rect[0] * w)), 0, w - 1);
-            const int cy = std::clamp(static_cast<int>(std::lround(content_rect[1] * h)), 0, h - 1);
-            const int cw = std::clamp(static_cast<int>(std::lround(content_rect[2] * w)), 1, w - cx);
-            const int ch = std::clamp(static_cast<int>(std::lround(content_rect[3] * h)), 1, h - cy);
-            along_view_rows(plane, w, h, cx, cy, cw, ch, [&](float* p, int pw, int, int x, int y, int xw, int yh) {
-                fade_view_edges(p, pw, x, y, xw, yh);
-            });
-        }
-        std::vector<unsigned char> result(packed);
-        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-            const auto value = static_cast<unsigned char>(std::lround(std::clamp(plane[static_cast<size_t>(y)*w+x], 0.f, 1.f) * 255.f));
-            result[static_cast<size_t>(y)*w*2+x] = value; result[static_cast<size_t>(y)*w*2+w+x] = value;
-        }
-        return result;
-    }
     GpuTimer map_timer, frame_timer, portrait_timer;
     uint64_t portrait_frames = 0;
     GLuint portrait_program = 0;
@@ -1327,7 +1401,7 @@ struct Bridge final {
     int portrait_input_width = 0, portrait_input_height = 0;
     GLuint portrait_input_pbo = 0;
     GLsync portrait_input_fence = nullptr;
-    Bridge(int w, int h, int iw, int ih, int l) : width(w), height(h), input_width(iw), input_height(ih), layout(l) {}
+    Bridge(int w, int h, int iw, int ih, int l) : NearMaps(iw, ih), width(w), height(h), layout(l) {}
     // Adapted from JZW5614's Dream Pro community fork (https://github.com/JZW5614/Thru3D-Media-Player-for-dream-pro,
     // d47eb9d5b): an owned opaque copy is sampled on the same owner context right after it is issued, so GL
     // command order already protects it; publish it without waiting a frame for its fence (the copy-path
@@ -1825,8 +1899,8 @@ struct Bridge final {
         slot.portrait_valid = false;
         if (!slot.alpha) image(slot.alpha, input_width*2, input_height, GL_R8);
         glBindTexture(GL_TEXTURE_2D, slot.alpha);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, input_width*2, input_height, GL_RED, GL_UNSIGNED_BYTE, limited_near(packed).data());
         slot.near = std::move(packed);
+        put_near(slot);
         slot.opaque_cached = false;
         if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Alpha upload GL error");
         steady_near(slot);
@@ -1834,6 +1908,48 @@ struct Bridge final {
         if (!slot.alpha_fence) throw std::runtime_error("Alpha upload fence unavailable");
         alpha_uploads++;
         glFlush();
+    }
+    // `setprop debug.vrpp.stretch.wide 0`: one map for both eyes, limited on both sides, for A/B
+    bool wide_maps() {
+        if (eye_maps < 0) {
+            char value[PROP_VALUE_MAX] = {};
+            eye_maps = __system_property_get("debug.vrpp.stretch.wide", value) > 0 && std::strcmp(value, "0") == 0 ? 0 : 1;
+        }
+        return eye_maps == 1;
+    }
+    // Maps made ahead of their upload by the thread that has the depth (prepareNear), oldest first: a map for each eye takes
+    // milliseconds on the CPU, too long for the thread that draws. One made for other settings is left unused.
+    struct Prepared { NearMaps shape; std::vector<unsigned char> near, made; };
+    std::list<Prepared> prepared; // under the registry lock
+    NearMaps near_shape() {
+        NearMaps shape = *this;
+        shape.near_eyes = near_eyes && wide_maps(); shape.near_even = !steady || steady_failed;
+        return shape;
+    }
+    // The slot's near map in the form the view reads, into its bound texture. Steady edges follow (steady_near).
+    void put_near(Slot& slot) {
+        near_eyes = near_eyes && wide_maps(); near_even = !steady || steady_failed;
+        slot.near_eyes = near_eyes;
+        const auto send = [&](const std::vector<unsigned char>& map) { glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, input_width*2, input_height, GL_RED, GL_UNSIGNED_BYTE, map.data()); };
+        for (auto it = prepared.begin(); it != prepared.end(); ++it) if (it->near == slot.near) {
+            const bool fits = it->shape.same(*this);
+            if (fits) { send(it->made); ++near_ahead; }
+            prepared.erase(prepared.begin(), std::next(it)); // maps come in the order of their frames
+            if (fits) return;
+            break;
+        }
+        ++near_late;
+        send(limited_near(slot.near, true));
+    }
+    uint64_t near_ahead = 0, near_late = 0; // uploads that found their map made, and those that waited for it here
+    // Edge stretching reads a map for each eye, the backward-map fill one for both; a change makes the held one again.
+    void near_form(Slot& slot, bool eyes) {
+        near_eyes = eyes && eye_maps != 0;
+        if (slot.near_eyes == near_eyes || slot.near.empty() || near_limit_shift <= 0.f) return;
+        glBindTexture(GL_TEXTURE_2D, slot.alpha);
+        put_near(slot);
+        steady_near(slot);
+        map_half = -1.f;
     }
     // Rewrites the just uploaded (limited) near map of a 2D->3D slot or a still with its steady-edge version.
     // The caller holds the GL state and renews the slot's fence. Any GL refusal turns the feature off
@@ -1864,6 +1980,7 @@ struct Bridge final {
                 }
                 if (glGetError() != GL_NO_ERROR) throw std::runtime_error("steady edge allocation GL error");
             }
+            for (int eye = 0; eye < (slot.near_eyes ? 2 : 1); ++eye) {
             // 0: luma and near of every model texel.
             target(steady_packed, w, h);
             const GLuint pack = slot.decoder_texture ? steady_pack_oes : steady_pack_2d;
@@ -1879,6 +1996,7 @@ struct Bridge final {
             glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, slot.alpha); glBindSampler(1, steady_sampler);
             glActiveTexture(GL_TEXTURE0);
             glUniform1i(glGetUniformLocation(pack, "source"), 0); glUniform1i(glGetUniformLocation(pack, "near_map"), 1);
+            glUniform1i(glGetUniformLocation(pack, "eye"), eye);
             glUniform2i(glGetUniformLocation(pack, "model"), w, h);
             glUniform4fv(glGetUniformLocation(pack, "content"), 1, content_rect.data());
             glUniform2f(glGetUniformLocation(pack, "footprint"), 1.f / (w * content_rect[2]), 1.f / (h * content_rect[3]));
@@ -1892,10 +2010,12 @@ struct Bridge final {
             glUniform2i(glGetUniformLocation(steady_box, "size"), w, h);
             glUniform1i(glGetUniformLocation(steady_box, "radius"), steady_radius);
             glUniform1f(glGetUniformLocation(steady_box, "epsilon"), steady_epsilon);
+            glUniform1i(glGetUniformLocation(steady_box, "soft"), slot.near_eyes ? 1 : 0);
             glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, steady_packed); glBindSampler(1, 0);
             glActiveTexture(GL_TEXTURE0);
             auto pass = [&](GLuint from, GLuint to, int tw, int ax, int ay, int stage) {
                 target(to, tw, h);
+                if (stage == 2 && slot.near_eyes) glViewport(eye * w, 0, w, h); // this eye's half; the other keeps what it has
                 glBindTexture(GL_TEXTURE_2D, from);
                 glUniform2i(glGetUniformLocation(steady_box, "axis"), ax, ay);
                 glUniform1i(glGetUniformLocation(steady_box, "stage"), stage);
@@ -1905,6 +2025,7 @@ struct Bridge final {
             pass(steady_scratch, steady_line, w, 0, 1, 1);
             pass(steady_line, steady_scratch, w, 1, 0, 0);
             pass(steady_scratch, slot.alpha, w * 2, 0, 1, 2);
+            }
             if (glGetError() != GL_NO_ERROR) throw std::runtime_error("steady edge GL error");
             steady_maps++;
         } catch (const std::exception& failure) {
@@ -1924,7 +2045,7 @@ struct Bridge final {
         if (slot.phase != Phase::held || !slot.alpha || slot.near.empty()) return;
         State state;
         glBindTexture(GL_TEXTURE_2D, slot.alpha);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, input_width*2, input_height, GL_RED, GL_UNSIGNED_BYTE, limited_near(slot.near).data());
+        put_near(slot);
         if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Near limit GL error");
         steady_near(slot);
         glFlush();
@@ -2118,6 +2239,7 @@ struct Bridge final {
                 glSamplerParameteri(stretch_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 glSamplerParameteri(stretch_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             }
+            near_form(slot, true);
             if (!slot.warp) {
                 image(slot.warp, W * 2, H);
                 if (glGetError() != GL_NO_ERROR) throw std::runtime_error("2D->3D stretch allocation GL error");
@@ -2410,7 +2532,7 @@ struct Bridge final {
         glActiveTexture(GL_TEXTURE2); glGetIntegerv(GL_TEXTURE_BINDING_2D, &unit2_2d); glGetIntegerv(GL_SAMPLER_BINDING, &unit2_sampler);
         glBindSampler(2, 0); glActiveTexture(GL_TEXTURE0);
         GLuint result = 0;
-        try { result = render_warp(slot, shift, convergence, -1.f, 0, matte, matte_content); }
+        try { near_form(slot, false); result = render_warp(slot, shift, convergence, -1.f, 0, matte, matte_content); }
         catch (const std::exception& failure) {
             warp_failed = true;
             __android_log_print(ANDROID_LOG_WARN, "QuestRenderBridge", "2D->3D warp unavailable: %s", failure.what());
@@ -2985,6 +3107,12 @@ jint photo_stereo(const unsigned char* rgba, int w, int h, const float* near, in
     char ease_value[PROP_VALUE_MAX] = {};
     bool layered = !stretch && !(__system_property_get("debug.vrpp.fill.ease", ease_value) > 0 && std::strcmp(ease_value, "0") == 0);
     std::vector<float> right(layered ? unlimited : limited);
+    if (stretch) { // a map for each eye, in the turned picture's own orientation
+        limited = unlimited; right = unlimited;
+        for (int eye = 0; eye < 2; ++eye)
+            quest::photo_eye_map(eye ? right.data() : limited.data(), rmw, rmh, cx, cy, cw, ch, half * rotated_rect[2] * rmw / rw,
+                                 eye == 0, convergence, 0.f, 0.f, !(steady && turns == 0));
+    }
     // Steady edges guide the map with the still's own colour, which is not turned: upright stills only;
     // edge stretching only (with the hole fill the snapped steps follow texture and shred).
     bridge.steady = steady && stretch && turns == 0;
@@ -3472,6 +3600,7 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_stats(JNIEnv* env, jclass
         for (const auto& s : b.slots) phases[static_cast<size_t>(s.phase)]++;
         auto json = "{\"copies\":" + std::to_string(b.copies) + ",\"opaque_copies\":" + std::to_string(b.opaque_copies) + ",\"level_builds\":" + std::to_string(b.level_builds) +
             ",\"opaque_initial_uploads\":" + std::to_string(b.opaque_uploads) + ",\"regular_alpha_uploads\":" + std::to_string(b.alpha_uploads) +
+            ",\"near_maps_ahead\":" + std::to_string(b.near_ahead) + ",\"near_maps_late\":" + std::to_string(b.near_late) +
             ",\"ordered_opaque_publications\":" + std::to_string(b.ordered_opaque_publications) +
             ",\"input_stages\":" + std::to_string(b.input_stages) + ",\"copy_pending_polls\":" + std::to_string(b.copy_pending_polls) +
             ",\"retire_pending_polls\":" + std::to_string(b.retire_pending_polls) + ",\"slot_exhaustions\":" + std::to_string(b.slot_exhaustions) + ",\"borrowed_captures\":" + std::to_string(b.borrows) + ",\"decoder_captures\":" + std::to_string(b.decoder_captures) +
@@ -3548,6 +3677,35 @@ Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_retired(JNIEnv* env, jcla
         }
         throw std::runtime_error("Render bridge retirement token unknown");
     } catch (const std::exception& e) { error(env, e.what()); return JNI_FALSE; }
+}
+// Any thread, before uploadAlpha of the same map: makes it with the settings of the last upload. false: the upload makes it.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_prepareNear(JNIEnv* env, jclass, jlong id, jobject left) {
+    try {
+        std::unique_ptr<NearMaps> shape;
+        {
+            std::lock_guard<std::mutex> guard(registry_mutex); const auto it = registry.find(id);
+            if (it == registry.end()) return JNI_FALSE;
+            shape = std::make_unique<NearMaps>(it->second->near_shape());
+        }
+        if (!shape->near_eyes || shape->near_limit_shift <= 0.f) return JNI_FALSE;
+        const size_t w = static_cast<size_t>(shape->input_width), h = static_cast<size_t>(shape->input_height);
+        const auto* from = static_cast<const float*>(env->GetDirectBufferAddress(left));
+        if (!from || env->GetDirectBufferCapacity(left) != static_cast<jlong>(w * h * sizeof(float))) return JNI_FALSE;
+        std::vector<unsigned char> near(w * h * 2); // as upload_alpha packs it
+        for (size_t y = 0; y < h; ++y) for (size_t x = 0; x < w; ++x) {
+            const float value = from[y * w + x];
+            if (!(value >= 0.f && value <= 1.f)) return JNI_FALSE;
+            near[y * w * 2 + x] = near[y * w * 2 + w + x] = static_cast<unsigned char>(std::lround(value * 255.f));
+        }
+        std::vector<unsigned char> made = shape->limited_near(near);
+        std::lock_guard<std::mutex> guard(registry_mutex); const auto it = registry.find(id);
+        if (it == registry.end()) return JNI_FALSE;
+        auto& ahead = it->second->prepared;
+        ahead.push_back({*shape, std::move(near), std::move(made)});
+        if (ahead.size() > 4) ahead.pop_front();
+        return JNI_TRUE;
+    } catch (const std::exception&) { return JNI_FALSE; }
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_vrpassthroughplayer_plugin_RenderBridgeNative_uploadAlpha(JNIEnv* env, jclass, jlong id, jlong token, jobject left, jobject right) {

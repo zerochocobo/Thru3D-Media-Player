@@ -359,7 +359,7 @@ func _run() -> void:
 	if not asr.is_empty():
 		menu._choose(asr[0])
 		var asr_text := "".join(panel.license_lines)
-		check(panel.view == "license" and asr_text.contains("tiny-streaming-ja") and asr_text.contains("tiny-streaming-ar"), "Reader names bundled and downloadable models")
+		check(panel.view == "license" and asr_text.contains("tiny-streaming-ja") and asr_text.contains("tiny-streaming-ar"), "Reader names the downloadable models")
 		check(asr_text.contains("Copyright (c) 2025 Useful Sensors, Inc.") and asr_text.contains("Permission is hereby granted"), "Reader shows the Moonshine model copyright and MIT grant")
 		panel.action(Accounts.BASE)
 	check(menu._desktop_license_text("moss-tts").contains("INT8"), "Narration identifies the adapted bundled model")

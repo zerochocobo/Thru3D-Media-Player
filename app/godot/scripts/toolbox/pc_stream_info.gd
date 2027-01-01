@@ -7,12 +7,18 @@ const COLUMNS := [
 	[["Resolution","size"],["Frame rate","fps"],["Video encoding","codec"],["Input / decoded","frames"],["Target bitrate","bitrate"]],
 	[["Receive speed","rate"],["Fastest so far","peak"],["Network latency","rtt"],["Wi-Fi","link"]]
 ]
+const LOSS := [["Packet loss","loss"]] # a PS5's
+
 var values := {}
 var overlay := "— FPS    %s —    — Mbps" % I18n.t("Network latency")
 var _last := []
 var _at := 0
 var _link_due := 0
 var _peak := -1.0
+
+static func rows(column: int, ps5: bool) -> Array:
+	var all: Array = COLUMNS[column]
+	return all.slice(0,3)+LOSS+all.slice(3) if ps5 and column == 1 else all
 
 func sample(now: int, stats: Array, platform: Object) -> bool:
 	if stats.size() < 13 or (not _last.is_empty() and now-_at < Network.SAMPLE_MS): return false
@@ -34,6 +40,11 @@ func sample(now: int, stats: Array, platform: Object) -> bool:
 		values.peak = Network.rate_text(_peak)
 		values.frames = "%.1f / %.1f fps" % [(int(stats[0])-int(_last[0]))/seconds,(int(stats[1])-int(_last[1]))/seconds]
 		overlay = "%d FPS    %s %s    %.1f Mbps" % [roundi((int(stats[1])-int(_last[1]))/seconds),I18n.t("Network latency"),values.rtt,bps*8e-6]
+		# Packets of a PS5's picture and how many were lost, both from the start.
+		if stats.size() > 24 and int(stats[23]) > 0:
+			var sent := (int(stats[23])-int(_last[23])) & 0xffffffff
+			values.loss = "%.1f %%" % (100.0*((int(stats[24])-int(_last[24])) & 0xffffffff)/sent) if sent else "—"
+			overlay += "    %s %s" % [I18n.t("Packet loss"),values.loss]
 	_at = now
 	_last = stats.duplicate()
 	return true

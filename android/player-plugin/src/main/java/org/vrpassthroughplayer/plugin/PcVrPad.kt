@@ -9,7 +9,8 @@ internal class PcVrPad(
 ) {
     companion object {
         /** Bits of the D-pad, Start, Back and the Xbox key: the row under the picture. */
-        fun rowKey(bit: Int) = bit in 0..5 || bit == 10
+        private const val ROW = 0x43f
+        fun rowKey(bit: Int) = bit in 0..15 && ROW shr bit and 1 == 1
         private const val CAN_VIBRATE = 1
     }
 
@@ -70,9 +71,9 @@ internal class PcVrPad(
         update()
     }
 
-    /** One key of the row goes down, or -1 lets it go. A held VR key stays as it is. */
-    @Synchronized fun rowKey(bit: Int, down: Boolean) {
-        val next = if (down && Companion.rowKey(bit)) 1 shl bit else 0
+    /** All keys of the row that are down. A held VR key stays as it is. */
+    @Synchronized fun rowKeys(mask: Int) {
+        val next = mask and ROW
         if (next == row) return
         row = next
         update()

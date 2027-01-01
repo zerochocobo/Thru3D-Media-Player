@@ -1,5 +1,6 @@
 package org.vrpassthroughplayer.plugin
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Media-time policy, independent of Android/network/model execution. */
@@ -53,6 +54,20 @@ internal object ListeningPolicy {
         }
         if(text.isEmpty())return null
         return if(text==cue.text && spoken==cue.language)cue else cue.copy(text=text,language=spoken)
+    }
+    /** The lines of a live stream (LiveCaptionNative.recognize), cleaned like those of films. */
+    fun live(stretches: JSONArray,language: String): List<String> = (0 until stretches.length()).mapNotNull { index ->
+        val stretch=stretches.getJSONObject(index);val pieces=stretch.getJSONArray("words")
+        val line=StringBuilder()
+        for(p in 0 until pieces.length()) {
+            val words=pieces.getJSONArray(p)
+            for(w in 0 until words.length()) {
+                val word=words.getJSONObject(w)
+                if(line.isNotEmpty()&&!word.optBoolean("join"))line.append(' ')
+                line.append(word.optString("text"))
+            }
+        }
+        clean(Cue(0.0,stretch.getDouble("seconds"),line.toString().trim()),language)?.text
     }
     /** Languages whose look-ahead recognition uses Silero segments (measured on
      * Japanese films, 2026-11-23); others keep Moonshine's streaming VAD. */

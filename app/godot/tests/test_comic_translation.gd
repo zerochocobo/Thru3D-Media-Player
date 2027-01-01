@@ -316,8 +316,30 @@ func run() -> void:
 	check(not menu.choices.targets.values().any(func(field): return field.get("key") == "comic_language"), "Translated speech panel follows target instead of exposing conflicting language picker")
 	menu.free()
 	scheduling()
+	await silence()
 	print("Comic translation: %d checks, %d failures" % [checks,failures.size()])
 	quit(0 if failures.is_empty() else 1)
+
+## Turning the page never waits for a service that took the request and has not answered.
+func silence() -> void:
+	var Gate = Translator.WorkGate
+	var silent := preload("res://tests/test_danmaku_api.gd").Silent.new()
+	silent.start(18968, 1500)
+	for old in [false, true]:
+		Gate.legacy = old
+		var owner := Node3D.new(); root.add_child(owner)
+		var client := Translator.new(owner, false); client.enabled = true; client.target = "zh-Hans"; client.epoch = 1
+		var before := silent.asked
+		client._send("session", "http://127.0.0.1:18968/translator", PackedStringArray(), HTTPClient.METHOD_GET)
+		var until := Time.get_ticks_msec() + 700
+		while silent.asked == before and Time.get_ticks_msec() < until: await process_frame
+		check(silent.asked > before, "The silent service was asked")
+		var start := Time.get_ticks_msec()
+		client.observe([], [], 2)
+		check(Time.get_ticks_msec() - start < 200 and client._request == null, "A page turn waited %d ms for a silent service" % (Time.get_ticks_msec() - start))
+		client.close(); owner.free()
+	Gate.legacy = false
+	silent.thread.wait_to_finish()
 
 ## 2026-11-24 scheduling fixes; Gate.legacy restores the previous behaviour.
 func bing_ready(client: FakeTranslator) -> void:

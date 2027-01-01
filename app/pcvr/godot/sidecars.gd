@@ -5,15 +5,19 @@ const Captions := preload("res://pcvr/captions.gd")
 const MOST := 8
 const COMMENTS := [".xml",".danmaku.xml",".danmu.xml",".弹幕.xml",".彈幕.xml"]
 
-static func _subtitle(name: String) -> bool:
-	var ext := name.get_extension().to_lower()
-	return Captions.CODECS.has(ext) or Captions.BITMAP.has(ext)
+static func _subtitle(name: String) -> bool: return Captions.known(name.get_extension().to_lower())
+
+## An IDX stands for itself and its SUB. Without one it shows nothing.
+static func _whole(name: String,names: Array) -> bool:
+	if name.get_extension().to_lower()!="idx": return true
+	var sub := Captions.beside_index(name).to_lower()
+	return names.any(func(n): return n.to_lower()==sub)
 
 ## Of the names in the film's own folder: its own name first, then with a language, text formats by preference.
 static func ranked(film: String,names: Array) -> Array:
 	var stem := film.get_basename().to_lower()
 	if stem.is_empty(): return []
-	var found := names.filter(func(n): return _subtitle(n) and n.to_lower().begins_with(stem+"."))
+	var found := names.filter(func(n): return _subtitle(n) and n.to_lower().begins_with(stem+".") and _whole(n,names))
 	var order := func(n: String) -> Array:
 		return [n.get_basename().to_lower()!=stem,{"srt":0,"ass":1}.get(n.get_extension().to_lower(),2),n.to_lower()]
 	found.sort_custom(func(a,b): return order.call(a)<order.call(b))
@@ -56,7 +60,8 @@ static func around(film: String) -> Dictionary:
 	var own := _folder(folder.path_join(subs),film.get_file().get_basename()) if not subs.is_empty() else ""
 	if own.is_empty(): return result
 	var taken := found.map(func(n): return n.to_lower())
-	var inside := Array(DirAccess.get_files_at(folder.path_join(subs).path_join(own))).filter(_subtitle)
+	var there := Array(DirAccess.get_files_at(folder.path_join(subs).path_join(own)))
+	var inside := there.filter(func(n): return _subtitle(n) and _whole(n,there))
 	inside.sort_custom(func(a,b): return a.to_lower()<b.to_lower())
 	for name: String in inside:
 		if found.size()>=MOST: break

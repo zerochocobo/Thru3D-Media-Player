@@ -281,6 +281,7 @@ func _run() -> void:
 	await _check_whole_folder()
 	await _check_network_pace()
 	await _check_declared_covers()
+	await _check_silent_covers()
 	Cache.clear()
 	Cache.finish()
 	print("Local thumbnail prefetch: %d failures" % failures)
@@ -568,6 +569,30 @@ func _check_declared_covers() -> void:
 	_check(range(page).all(func(i): return menu._picture(menu.rows[i], false) != null or Cache.has(menu.rows[i].cover)), "The page in view is complete")
 	_check(fixture.calls.is_empty(), "Nothing is decoded where the server has a cover")
 	server.stop()
+	menu.free()
+
+## Leaving the list never waits for a server that took the request and has not answered.
+func _check_silent_covers() -> void:
+	var silent := preload("res://tests/test_danmaku_api.gd").Silent.new()
+	silent.start(18967, 1500)
+	var menu := _folder_menu(Fixture.new(), "/Silent", 0, Menu.Section.DLNA)
+	menu._dlna_server = "silent-fixture"
+	var base := "http://127.0.0.1:18967/%d-" % Time.get_ticks_usec()
+	for i in 4: menu._dlna_entries.append({"kind": "video", "title": "%d.mkv" % i, "id": str(i), "uri": base + "%d.mkv" % i, "cover": base + "%d.png" % i})
+	menu.refresh()
+	var until := Time.get_ticks_msec() + 1200
+	while silent.asked == 0 and Time.get_ticks_msec() < until:
+		Cache.poll()
+		menu.thumbnail_prefetch.tick(0.016)
+		menu._folder_covers.tick()
+		await process_frame
+	_check(silent.asked > 0 and not menu._folder_covers._active.is_empty(), "The silent server was asked for a cover")
+	menu.hide()
+	var start := Time.get_ticks_msec()
+	menu._folder_covers.tick()
+	_check(Time.get_ticks_msec() - start < 200 and menu._folder_covers._active.is_empty(),
+		"Leaving the list waited %d ms for a silent server" % (Time.get_ticks_msec() - start))
+	silent.thread.wait_to_finish()
 	menu.free()
 
 func _check_manual_refresh(menu: Menu, fixture: Fixture) -> void:

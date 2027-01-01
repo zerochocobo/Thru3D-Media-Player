@@ -173,7 +173,7 @@ static func search_page(q: Dictionary,result: Dictionary) -> Dictionary:
 		if not path.begins_with("/") or name.is_empty() or path.get_file()!=name or path.simplify_path()!=path: continue
 		var full := "/" + str(q.path).get_slice("/",1) + path
 		var uri := "cloud://" + Sources.encoded(full.trim_prefix("/"))
-		var row := Sources.directory_entry(full,name,raw.is_dir,uri,int(raw.size),q.get("kind")=="subtitle" or (resolve and name.get_extension().to_lower() in Sources.Subtitles),true)
+		var row := Sources.directory_entry(full,name,raw.is_dir,uri,int(raw.size),q.get("kind")=="subtitle" or (resolve and Sources.Captions.known(name.get_extension().to_lower())),true)
 		if row.is_empty(): continue
 		if resolve:
 			row.cloud_id = str(raw.id)
@@ -239,7 +239,8 @@ func page(q: Dictionary, result: Dictionary) -> Dictionary:
 		var uri := "cloud://" + Sources.encoded(path.trim_prefix("/"))
 		var row := Sources.directory_entry(path,item.name,item.folder,uri,int(item.size),q.subtitle,true)
 		# Never listed, but a film of this page may want it (names_beside).
-		if not item.folder and row.is_empty() and str(item.name).get_extension().to_lower() in ["srt","ass","ssa","vtt","xml","m4a"]:
+		var ext := str(item.name).get_extension().to_lower()
+		if not item.folder and row.is_empty() and (Sources.Captions.known(ext) or ext in ["sub","xml","m4a"]):
 			_remember(uri,{"object_id":str(item.id),"size":int(item.size),"modified":int(item.modified),"folder_id":q.folder_id})
 		row = Sources.disc_row(row if not row.is_empty() else {"id":path,"size":int(item.size)},item.name,uri,q.subtitle)
 		if not row.has("title"): continue
@@ -262,7 +263,18 @@ func page(q: Dictionary, result: Dictionary) -> Dictionary:
 
 func _remember(uri: String,facts: Dictionary) -> void:
 	if _hints.size() >= 4096: _hints.erase(_hints.keys()[0])
+	# A drive may hold two files of one name in a folder, and both have this address.
+	var before: Dictionary = _hints.get(uri,{})
+	if not str(before.get("object_id","")).is_empty() and before.object_id!=facts.object_id:
+		if _twins.size()>=256: _twins.clear()
+		_twins.get_or_add(uri,{}).merge({before.object_id:before,facts.object_id:facts},true)
 	_hints[uri] = facts
+
+var _twins := {} ## address -> {object id: its facts}
+## The row that was pressed, of two with one address.
+func choose(uri: String,object_id: String) -> void:
+	var facts: Dictionary = _twins.get(uri,{}).get(object_id,{})
+	if not facts.is_empty(): _hints[uri] = facts
 
 static func dav_page(q: Dictionary, result: Dictionary) -> Dictionary:
 	if not q.has("offset") or not result.has("entries"): return result

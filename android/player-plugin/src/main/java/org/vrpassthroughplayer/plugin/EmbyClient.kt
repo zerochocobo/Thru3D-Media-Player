@@ -1337,6 +1337,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         val refusal = if (remote) remoteRefusal(source.optString("Path"), url) else ""
         val identity = selectedId + ":" + source.optLong("Size") + ":" + source.optString("ETag")
         val subtitles = runCatching { subtitleLinks(id, source) }.getOrDefault(emptyList())
+        val pictures = runCatching { pictureLinks(id, source) }.getOrDefault(emptyList())
         val audio = runCatching { audioLinks(source) }.getOrDefault(emptyList())
         val streamArgs = mapOf("Static" to true, "MediaSourceId" to selectedId,
             "PlaySessionId" to playback.playSessionId)
@@ -1346,14 +1347,14 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
                 if (source.optString("Container").equals("iso", true)) "video.iso" else ""
             }
         val server = MediaStreamLink(account.endpoint("Videos/${pathId(id)}/stream?" + mediaQuery(streamArgs)),
-            identity, subtitles, audio, basename, playback = playback, refusal = refusal)
+            identity, subtitles, audio, basename, playback = playback, refusal = refusal, pictures = pictures)
         if (url != null && refusal.isEmpty()) {
             val headerData = source.optJSONObject("RequiredHttpHeaders") ?: JSONObject()
             val headers = headerData.keys().asSequence().associateWith { headerData.getString(it) }
             // The source's own address may resolve only on the server's side (a Docker name, a LAN-only
             // host behind a .strm file); the server can still read it for us (Space Pro, 2026-12-11).
             return MediaStreamLink(url, identity, subtitles, audio,
-                url.path.substringAfterLast('/'), remote = true, headers = headers, playback = playback, server = server)
+                url.path.substringAfterLast('/'), remote = true, headers = headers, playback = playback, server = server, pictures = pictures)
         }
         return server
     }
@@ -1411,10 +1412,33 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return subtitleLinks(id, source)
     }
 
-    private fun subtitleLinks(id: String, source: JSONObject): List<MediaSubtitleLink> {
+    private fun subtitleUrl(id: String, source: JSONObject, index: Int, extension: String): URI {
         val sourceId = source.getString("Id")
         mediaRequire(sourceId != "." && sourceId != "..")
         val segment = URLEncoder.encode(sourceId, "UTF-8").replace("+", "%20")
+        return account.endpoint("Videos/${pathId(id)}/$segment/Subtitles/$index/Stream.$extension")
+    }
+    /** Both servers hand out a SUP as it is (Jellyfin 12.2, Emby 4.10.3). Of an IDX with its SUB, Jellyfin gives
+     *  only the index and Emby only the pictures, so those stay out. */
+    private fun pictureLinks(id: String, source: JSONObject): List<MediaSubtitleLink> {
+        if (account.provider !in setOf("emby", "jellyfin")) return emptyList()
+        val names = HashSet<String>()
+        return (source.optJSONArray("MediaStreams") ?: JSONArray()).objects().filter {
+            it.optString("Type") == "Subtitle" && it.optBoolean("IsExternal") && it.optInt("Index", -1) >= 0 &&
+                it.optString("Codec").lowercase() in setOf("sup", "pgssub", "hdmv_pgs_subtitle")
+        }.distinctBy { it.getInt("Index") }.take(8).map { caption ->
+            val index = caption.getInt("Index")
+            val language = caption.optString("Language").take(80)
+            // Named like a file beside the film: the language is read from it, and a choice is remembered by it.
+            val stem = caption.optString("Path").substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.').ifBlank {
+                listOf(caption.optString("DisplayTitle"), language).filter(String::isNotBlank).joinToString(".")
+            }.map { if (it == '/' || it == '\\' || it.code < 32) ' ' else it }.joinToString("").trimStart('.', ' ').take(900).ifBlank { "PGS" }
+            val title = "$stem.sup".takeIf { names.add(it.lowercase()) } ?: "$stem.$index.sup".also { names.add(it.lowercase()) }
+            MediaSubtitleLink(subtitleUrl(id, source, index, "sup"), title, "sup", language)
+        }
+    }
+
+    private fun subtitleLinks(id: String, source: JSONObject): List<MediaSubtitleLink> {
         val textCodecs = setOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt", "smi", "sami", "subviewer", "microdvd", "mov_text")
         return (source.optJSONArray("MediaStreams") ?: JSONArray()).objects().filter {
             it.optString("Type") == "Subtitle" && it.optBoolean("IsExternal") && it.optInt("Index", -1) >= 0 &&
@@ -1423,7 +1447,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
             val index = caption.getInt("Index")
             val title = caption.optString("DisplayTitle").ifBlank { caption.optString("Title") }
                 .ifBlank { caption.optString("Language").ifBlank { "SRT ${index + 1}" } }.take(150)
-            MediaSubtitleLink(account.endpoint("Videos/${pathId(id)}/$segment/Subtitles/$index/Stream.srt"), title,
+            MediaSubtitleLink(subtitleUrl(id, source, index, "srt"), title,
                 language = caption.optString("Language").take(80))
         }
     }

@@ -290,6 +290,8 @@ internal class MpvVideoBridge(
         val subtitleTrackIds = ConcurrentHashMap<String, Int>()
         val subtitleText = SubtitleTextSources(SubtitleCharsetDetector::detect)
         @Volatile var danmaku: Map<Int, String> = emptyMap()
+        /** Picture subtitles beside a film without text ones. Only named: the player asks for the one it wants. */
+        @Volatile var pictureSubtitles: List<String> = emptyList()
         @Volatile var subtitleEncodingLoad: SubtitleEncodingLoad? = null
         @Volatile var subtitleFileLoad: SubtitleFileLoad? = null
         @Volatile var subtitleMemoryId = ""
@@ -464,7 +466,7 @@ internal class MpvVideoBridge(
         var portraitDepthAllowed: Boolean? = null
         var borrow = false // GL thread: pairs show the MPV slot itself; no 8K copy per captured frame
         var copyingProducer = 0L // GL thread: producer lease held by the slot being staged
-        var renderer = 0L // GL only under lock
+        @Volatile var renderer = 0L // GL only under lock
         var bridgeWaitLogged = false
         var bridgeWaitNs = 0L
         var owner: EGLContext? = null
@@ -766,6 +768,7 @@ internal class MpvVideoBridge(
                 // Select once on the worker, after resolving .strm, aliases and local stream leases.
                 // The MPV handle and all independent header probes must use the same route.
                 val proxyUrl = NetworkProxy.playback.proxyUrlFor(path)
+                host.subtitleText.usePictures(NativeSubtitleFile.pictures(app.cacheDir))
                 if (proxyUrl.isNotEmpty()) host.subtitleText.useDescriptors { bytes -> NativeSubtitleFile.open(app.cacheDir, bytes) }
                 val documentName = if (source.scheme == "content") StorageDocumentReader.displayName(app.contentResolver, source).orEmpty() else ""
                 var iso = Uri.parse(path).path.orEmpty().lowercase().endsWith(".iso") ||
@@ -1167,6 +1170,8 @@ internal class MpvVideoBridge(
     /** Model result -> GL upload into the pair's mask. True hands the color lease to the uploader. */
     private fun deliver(session: Session, pair: JSONObject, left: ByteBuffer, right: ByteBuffer): Boolean {
         if (!active(session)) return false
+        // Here, not in the upload: each eye's near map takes milliseconds, and the upload runs on the thread that draws.
+        if (session.depth && session.renderer != 0L && pair.optBoolean("depth_ran")) RenderBridgeNative.prepareNear(session.renderer, left)
         render(Runnable {
             synchronized(session.lock) {
                 if (!active(session)) { retire(session, pair.getLong("slot_token")); return@synchronized }
@@ -1540,6 +1545,8 @@ internal class MpvVideoBridge(
                 if (!host.closing && !stopped) host.danmaku = packets
             }
         }
+        if (tracks.isEmpty() && SidecarSubtitles.offersFiles(host.uri)) host.pictureSubtitles =
+            if (SidecarSubtitles.supportsDirectory(host.uri)) danmaku.pictures else runCatching { subtitleFiles(host.uri) }.getOrDefault(emptyList())
         return prepareSubtitles(host, tracks)
     }
 
@@ -1620,7 +1627,7 @@ internal class MpvVideoBridge(
     }
     fun listSubtitleFiles(id: Int, request: Int): Boolean {
         val session = sessions[id] ?: return false
-        if (!active(session) || request <= 0 || !SidecarSubtitles.supportsDirectory(session.host.uri)) return false
+        if (!active(session) || request <= 0 || !SidecarSubtitles.offersFiles(session.host.uri)) return false
         subtitleWorker.execute {
             if (!active(session)) return@execute
             val result = try {
@@ -1688,7 +1695,7 @@ internal class MpvVideoBridge(
         val key = uri.ifEmpty { name }
         synchronized(host) {
             if (!active(session) || host.handle <= 0 || request <= 0 || host.subtitleFileLoad != null || host.subtitleEncodingLoad != null ||
-                (uri.isEmpty() && !SidecarSubtitles.supportsDirectory(host.uri)) || !SidecarSubtitles.supportedFile(name)) return false
+                (uri.isEmpty() && !SidecarSubtitles.offersFiles(host.uri)) || !SidecarSubtitles.supportedFile(name)) return false
             host.subtitleFileLoad = SubtitleFileLoad(id, request, key)
         }
         subtitleWorker.execute {
@@ -1715,12 +1722,22 @@ internal class MpvVideoBridge(
                     }
                 }
                 if (queued != null) return@execute
-                val raw = when {
-                    uri.isEmpty() -> openSubtitleFile(host.uri, name)
-                    uri.startsWith(DownloadedSubtitleStore.PREFIX) -> downloads.open(host.downloadKey(), uri)
-                    else -> openSubtitleUri(uri)
-                }
-                location = try { host.subtitleText.prepare(raw).location } finally { releaseNetwork(raw.location) }
+                val opened = ArrayList<SidecarSubtitles.Track>()
+                val raw = try {
+                    when {
+                        uri.isEmpty() -> openSubtitleFile(host.uri, name)
+                        uri.startsWith(DownloadedSubtitleStore.PREFIX) -> downloads.open(host.downloadKey(), uri)
+                        else -> openSubtitleUri(uri)
+                    }.also { first ->
+                        opened.add(first)
+                        location = host.subtitleText.prepare(first, { host.closing || !active(session) }) { extension ->
+                            listOf(extension, extension.uppercase()).firstNotNullOfOrNull { half -> runCatching {
+                                if (uri.isEmpty()) openSubtitleFile(host.uri, name.substringBeforeLast('.') + "." + half)
+                                else openSubtitleUri(uri.substringBeforeLast('.') + "." + half)
+                            }.getOrNull() }?.also(opened::add)
+                        }.location
+                    }
+                } finally { opened.forEach { releaseNetwork(it.location) } }
                 synchronized(host) {
                     if (!active(session) || host.closing || host.handle <= 0) {
                         host.subtitleText.release(location); host.subtitleFileLoad = null; return@execute
@@ -1757,7 +1774,10 @@ internal class MpvVideoBridge(
             track.put(if (name.contains("://")) "source_uri" else "source_file", name)
             if (track.optString("codec") in setOf("subrip", "ass", "ssa", "webvtt", "sami", "microdvd", "subviewer", "text", "ttml"))
                 host.subtitleTrackIds[name] = track.getInt("id")
+            else if (track.optString("codec") in WindowSubtitles.PICTURES)
+                host.subtitleTrackIds.putIfAbsent(name, track.getInt("id")) // an IDX can hold several languages
         }
+        if (host.pictureSubtitles.isNotEmpty()) details?.put("picture_subtitles", JSONArray(host.pictureSubtitles))
         subtitleEncodingResult(session, tracks)
         val pending = host.subtitleFileLoad ?: return
         if (pending.serial == AWAIT_QUEUED) {
@@ -2027,18 +2047,15 @@ internal class MpvVideoBridge(
                     if (status.optString("state") == "failed" || status.optBoolean("render_failed")) {
                         val failure = PlaybackFailure.native(status)
                         // Whether the all-files permission was there when the system refused the file.
-                        if (failure.reason == "file_access_denied") runCatching {
-                            android.util.Log.w("QuestPlayer", "Local file refused: all_files=" +
-                                (if (android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) 1 else 0) +
-                                " sdk=" + android.os.Build.VERSION.SDK_INT)
-                        }
+                        if (failure.reason == "file_access_denied") traceFileRefusal()
                         // The parser found no MP4 index. Before saying the file is incomplete, look at its
                         // boxes through the same input, off this thread and while the source's reader still exists.
                         // A format nothing recognised: record what its first bytes look like (zero fill,
                         // an archive, another container) the same way.
                         val index = failure.reason == "media_incomplete"
-                        if (!index && failure.reason != "unknown_format") throw PlaybackFailureException(failure)
                         val host = session.host
+                        val unexplained = PlaybackFailure.unexplainedFile(failure, host.narrationPath)
+                        if (!index && !unexplained && failure.reason != "unknown_format") throw PlaybackFailureException(failure)
                         val check = host.boxCheck ?: java.util.concurrent.FutureTask {
                             if (index) Mp4BoxCheck.inspect(host.narrationPath) else Mp4BoxCheck.inspectHead(host.narrationPath)
                         }.also {
@@ -2048,7 +2065,10 @@ internal class MpvVideoBridge(
                         if (check.isDone || System.nanoTime() - host.boxCheckNs > BOX_CHECK_WAIT_NS) {
                             val result = if (check.isDone) runCatching { check.get() }.getOrNull() else null
                             android.util.Log.w("QuestPlayer", result?.line ?: if (index) "MP4 box check unavailable: timeout" else "File head check unavailable: timeout")
-                            throw PlaybackFailureException(if (index) PlaybackFailure.indexChecked(failure, result) else PlaybackFailure.headChecked(failure, result))
+                            val checked = if (index) PlaybackFailure.indexChecked(failure, result)
+                                else if (unexplained) PlaybackFailure.fileChecked(failure, result) else PlaybackFailure.headChecked(failure, result)
+                            if (checked.reason == "file_access_denied") traceFileRefusal()
+                            throw PlaybackFailureException(checked)
                         }
                     }
                     } finally { Trace.endSection() }
@@ -2081,6 +2101,11 @@ internal class MpvVideoBridge(
         }
         reportStuckCloses()
     }
+    private fun traceFileRefusal() { runCatching {
+        android.util.Log.w("QuestPlayer", "Local file refused: all_files=" +
+            (if (android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) 1 else 0) +
+            " sdk=" + android.os.Build.VERSION.SDK_INT)
+    } }
     private fun closingMs(host: Host) =
         if (host.closeRequestedMs < 0) -1L else android.os.SystemClock.elapsedRealtime() - host.closeRequestedMs
     private fun emitSource(id: Int, json: JSONObject) = emit("mpv_source_diagnostic", id, json.toString())

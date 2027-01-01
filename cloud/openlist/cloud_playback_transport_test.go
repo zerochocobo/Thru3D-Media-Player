@@ -3,9 +3,12 @@ package cloudcore
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +25,7 @@ import (
 type rangeOrigin struct {
 	payload  []byte
 	policy   func(conn int32, request int) (time.Duration, int)
+	refusal  string // The body of a status other than 206.
 	listener net.Listener
 	conns    atomic.Int32
 	answered atomic.Int32
@@ -75,7 +79,7 @@ func (o *rangeOrigin) serve(conn net.Conn, id int32) {
 		}
 		time.Sleep(delay)
 		if status != 206 {
-			fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\n\r\n", status, http.StatusText(status))
+			fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nContent-Length: %d\r\n\r\n%s", status, http.StatusText(status), len(o.refusal), o.refusal)
 			continue
 		}
 		var start, end int
@@ -209,5 +213,135 @@ func TestOnlyWebDavPlaybackUsesTheHedgedClient(t *testing.T) {
 	}
 	if !hedgedPlayback(webdav()) {
 		t.Fatal("WebDAV playback does not use the hedged client")
+	}
+}
+
+func racedPlaybackFixture(t *testing.T, policy func(int32, int) (time.Duration, int)) (*rangeOrigin, *playbackProxyFixture, http.Handler, string, []byte) {
+	t.Helper()
+	origin, d, handler, uri, payload := hedgedPlaybackFixture(t, time.Hour, policy)
+	hedgedPlayback = func(driver.Driver) bool { return false } // Put back by the fixture.
+	previous := playbackSilentAnswerWait
+	playbackSilentAnswerWait = 200 * time.Millisecond
+	t.Cleanup(func() { playbackSilentAnswerWait = previous })
+	return origin, d, handler, uri, payload
+}
+
+func TestA115ReadWithoutAnAnswerIsAskedForOnAnotherConnection(t *testing.T) {
+	origin, d, handler, uri, payload := racedPlaybackFixture(t, func(conn int32, _ int) (time.Duration, int) {
+		if conn == 1 {
+			return -1, 0
+		}
+		return 0, 206
+	})
+	ConfigureRequestDiagnostics(true)
+	t.Cleanup(func() { ConfigureRequestDiagnostics(false) })
+	code, body, elapsed := timedPlaybackRequest(t, handler, uri, 5*time.Second)
+	if code != 206 || !bytes.Equal(body, payload[42:104]) {
+		t.Fatal("the silent connection decided the read", code)
+	}
+	if elapsed < 200*time.Millisecond || elapsed > 2*time.Second || origin.conns.Load() != 2 || d.links.Load() != 1 {
+		t.Fatal("expected one more connection and the same address", elapsed, origin.conns.Load(), d.links.Load())
+	}
+	if got := readTimingLinesLogged(); len(got) != 1 || !strings.Contains(got[0], " again=1 by=1") || strings.Contains(got[0], "wait_ms=-1") || !strings.Contains(got[0], "result=complete") {
+		t.Fatal("the log does not say which connection answered", got)
+	}
+}
+
+func TestA115ReadTriesAThirdConnectionButNoFourth(t *testing.T) {
+	origin, _, handler, uri, payload := racedPlaybackFixture(t, func(conn int32, _ int) (time.Duration, int) {
+		if conn < 3 {
+			return -1, 0
+		}
+		return 500 * time.Millisecond, 206 // Later than the wait: whoever is asked last is waited for.
+	})
+	code, body, _ := timedPlaybackRequest(t, handler, uri, 5*time.Second)
+	if code != 206 || !bytes.Equal(body, payload[42:104]) || origin.conns.Load() != 3 {
+		t.Fatal("expected the third connection's answer", code, origin.conns.Load())
+	}
+}
+
+func TestA115AnswerThatIsOnlyLateIsStillTheFirst(t *testing.T) {
+	origin, _, handler, uri, payload := racedPlaybackFixture(t, func(conn int32, _ int) (time.Duration, int) {
+		if conn == 1 {
+			return 350 * time.Millisecond, 206
+		}
+		return -1, 0
+	})
+	code, body, elapsed := timedPlaybackRequest(t, handler, uri, 5*time.Second)
+	if code != 206 || !bytes.Equal(body, payload[42:104]) || elapsed > time.Second || origin.conns.Load() != 2 {
+		t.Fatal("a late answer was thrown away", code, elapsed, origin.conns.Load())
+	}
+}
+
+// Two connections of the film are all 115 grants: the next one goes on in place of the silent one.
+func TestA115ReadThatMayNotHaveAThirdConnectionReplacesTheSilentOne(t *testing.T) {
+	origin, _, handler, uri, payload := racedPlaybackFixture(t, func(conn int32, _ int) (time.Duration, int) {
+		switch conn {
+		case 1:
+			return -1, 0
+		case 2:
+			return 0, http.StatusForbidden
+		}
+		return 0, 206
+	})
+	origin.refusal = `{"message":"115 pmt 3-2"}`
+	code, body, _ := timedPlaybackRequest(t, handler, uri, 5*time.Second)
+	if code != 206 || !bytes.Equal(body, payload[42:104]) || origin.conns.Load() != 3 {
+		t.Fatal("the silent connection was not given up for another", code, origin.conns.Load())
+	}
+}
+
+func TestA115ReadRefusedEverywhereKeepsTheRefusal(t *testing.T) {
+	origin, _, handler, uri, _ := racedPlaybackFixture(t, func(conn int32, _ int) (time.Duration, int) {
+		if conn == 1 {
+			return -1, 0
+		}
+		return 0, http.StatusForbidden
+	})
+	origin.refusal = `{"message":"115 pmt 3-2"}`
+	w := playbackRecoveryRequest(handler, uri)
+	if w.Code != http.StatusForbidden || w.Header().Get("X-Thru3D-Upstream-Reason") != "cdn_connections_limited" || origin.conns.Load() != 3 {
+		t.Fatal("the client cannot tell why", w.Code, w.Header().Get("X-Thru3D-Upstream-Reason"), origin.conns.Load())
+	}
+}
+
+func TestA115RefusalIsReportedAtOnce(t *testing.T) {
+	origin, _, handler, uri, _ := racedPlaybackFixture(t, func(int32, int) (time.Duration, int) { return 0, http.StatusForbidden })
+	origin.refusal = `{"message":"115 pmt 3-2"}`
+	code, body, elapsed := timedPlaybackRequest(t, handler, uri, 5*time.Second)
+	if code != http.StatusForbidden || len(body) != 0 || elapsed > 150*time.Millisecond || origin.conns.Load() != 1 {
+		t.Fatal("a refusal was asked again", code, elapsed, origin.conns.Load())
+	}
+}
+
+func TestA115ReadThePlayerDropsEndsEveryConnection(t *testing.T) {
+	origin, _, handler, uri, _ := racedPlaybackFixture(t, func(int32, int) (time.Duration, int) { return -1, 0 })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r := httptest.NewRequest("GET", uri, nil).WithContext(ctx)
+		r.Header.Set("User-Agent", "fixture-player")
+		r.Header.Set("Range", "bytes=42-103")
+		handler.ServeHTTP(httptest.NewRecorder(), r)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a jump elsewhere still waits for the silent connections")
+	}
+	if origin.conns.Load() != 2 {
+		t.Fatal("unexpected connections", origin.conns.Load())
+	}
+}
+
+func TestOnly115IsAskedAgainOnANewConnection(t *testing.T) {
+	for name, want := range map[string]int{"115 Open": 2, "115 Client": 2, "WebDav": 1, "QuarkOpen": 0, "AliyundriveOpen": 0, "PikPakPlayer": 0} {
+		patience, raced := patienceFor(&playbackProxyFixture{driverName: name})
+		if raced != (want > 0) || patience.spare != want || patience.fresh != (want == 2) {
+			t.Fatal(name, patience, raced)
+		}
 	}
 }

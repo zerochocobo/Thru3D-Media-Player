@@ -222,7 +222,8 @@ internal class MediaSources(
     private fun smbFailure(error: Throwable): JSONObject {
         android.util.Log.w("ThruSmb", "failure ${SmbClientPolicy.failureChain(error)}")
         return JSONObject().put("state", "error")
-            .put("error", SmbClientPolicy.nameFailure(error) ?: SmbClientPolicy.FULL.takeIf { SmbRecovery.full(error) } ?: error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
+            .put("error", SmbClientPolicy.nameFailure(error) ?: SmbClientPolicy.FULL.takeIf { SmbRecovery.full(error) } ?:
+                SmbClientPolicy.OTHER_NETWORK.takeIf { generateSequence<Throwable>(error) { it.cause }.take(16).any { SmbNetworks.apart(it.message.orEmpty()) } } ?: error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
     }
     fun smbBrowse(serverId: String, path: String, subtitlesOnly: Boolean = false): Int {
         val id = nextId()
@@ -508,6 +509,8 @@ internal class MediaSources(
     }
 
     fun playable(uri: String): String = playable(uri, null)
+    /** The film the viewer opened, and nothing read beside it: here a missing permission may be asked for. */
+    fun filmSource(uri: String, cancellation: CloudCancellation?): String = try { playable(uri, cancellation) } catch (error: Exception) { usb.askAccess(error); throw error }
 
     fun playable(uri: String, cancellation: CloudCancellation?): String {
         val target = strm.resolve(uri) { readStrm(it, cancellation) }
@@ -839,6 +842,7 @@ internal class MediaSources(
 
     /** Raw sibling names only; no media-library filter, network resolution or stream publication. */
     fun subtitleFiles(uri: String): List<String> {
+        if (uri.startsWith("medialib://")) return mediaServers.pictureSubtitles(uri)
         require(SidecarSubtitles.supportsDirectory(uri))
         val names = when {
             uri.startsWith("file://") -> {
@@ -881,7 +885,7 @@ internal class MediaSources(
 
     /** Revalidate against the original video's parent, never a caller-supplied path or proxy URL. */
     fun openSubtitleFile(uri: String, name: String): SidecarSubtitles.Track {
-        require(SidecarSubtitles.supportsDirectory(uri) && SidecarSubtitles.supportedFile(name))
+        require(SidecarSubtitles.offersFiles(uri) && SidecarSubtitles.supportedFile(name))
         return when {
             uri.startsWith("file://") -> {
                 val folder = java.io.File(android.net.Uri.parse(uri).path ?: "").parentFile ?: error("No parent folder")
@@ -900,6 +904,7 @@ internal class MediaSources(
                 SidecarSubtitles.Track(usb.stream(usb.sibling(uri, name), streams()), name)
             }
             uri.startsWith("smb://") -> smb.openSubtitleFile(uri, name)
+            uri.startsWith("medialib://") -> mediaServers.openPictureSubtitle(uri, name)
             else -> {
                 CloudLibrary.start(context() ?: error("Activity unavailable"))
                 CloudLibrary.openSubtitleFile(uri, name, streams())

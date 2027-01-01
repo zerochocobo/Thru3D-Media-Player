@@ -143,7 +143,7 @@ internal class AnimatedPhotoDepth(
             } catch (failure: Throwable) { close(); throw failure }
         }
         override fun process(rgb: ByteBuffer, rect: IntArray, reset: Boolean, step: Int): ByteArray {
-            val kernel = JSONObject(DepthNative.infer(handle, rgb, raw!!))
+            val kernel = JSONObject(DepthNative.infer(handle, rgb, raw!!, reset, step, rect[0], rect[1], rect[2], rect[3]))
             check(kernel.optString("state") == "ready")
             kernel.optJSONArray("picture")?.takeIf { it.length() == 4 }?.let {
                 val x = maxOf(rect[0], it.getInt(0)); val y = maxOf(rect[1], it.getInt(1))
@@ -151,7 +151,7 @@ internal class AnimatedPhotoDepth(
                 val bottom = minOf(rect[1] + rect[3], it.getInt(1) + it.getInt(3))
                 if (right > x && bottom > y) { rect[0] = x; rect[1] = y; rect[2] = right - x; rect[3] = bottom - y }
             }
-            check(JSONObject(DepthNative.stabilize(handle, raw!!, rgb, near!!, reset, step, rect[0], rect[1], rect[2], rect[3])).optString("state") == "ready")
+            check(JSONObject(DepthNative.stabilize(handle, raw!!, rgb, near!!, reset, step, rect[0], rect[1], rect[2], rect[3], kernel.optInt("scene", -1))).optString("state") == "ready")
             return ByteArray(width * height * 4).also { near!!.duplicate().apply { clear() }.get(it) }
         }
         override fun close() {

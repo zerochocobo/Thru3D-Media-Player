@@ -8,6 +8,56 @@ func check(ok: bool, label: String) -> void:
 	checks += 1
 	if not ok: failures.append(label)
 
+## Space Pro with only the right controller on: both hands carry the controller profile
+## and a fully tracked pose, and only the right one has a runtime model.
+func check_absent(left: XRControllerTracker, right: XRControllerTracker) -> void:
+	for tracker: XRControllerTracker in [left, right]:
+		tracker.profile = "/interaction_profiles/bytedance/pico4s_controller"
+		tracker.set_input("trigger", 0.0); tracker.set_input("primary", Vector2.ZERO)
+		tracker.set_pose("aim", Transform3D.IDENTITY, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	var one := {"left_hand": false, "right_hand": true}
+	var none := {"left_hand": false, "right_hand": false}
+	var presence := Presence.new()
+	presence.pico = true; presence.space_pro = true
+	for i in 20: presence.note_models(none, 0.1)
+	check(not presence.absent("left_hand") and not presence.absent("right_hand"), "No runtime models at all says nothing about either controller")
+	for i in 9: presence.note_models(one, 0.1)
+	check(not presence.absent("left_hand"), "A model that loads a moment later is waited for")
+	presence.note_models(one, 0.2)
+	check(presence.absent("left_hand") and not presence.absent("right_hand"), "The hand without a model has no controller")
+	presence.update("left_hand", 0.1)
+	left.set_pose("aim", Transform3D(Basis(), Vector3(0.5, 0, 0)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	presence.update("left_hand", 0.1)
+	check(not presence.engaged("left_hand") and not presence.controllers_only(), "A pose that drifts with the head does not count as a controller in use")
+	check(not presence.blocks_hand_route("left_hand"), "The bare hand on that side keeps its gestures")
+	left.profile = "/interaction_profiles/ext/hand_interaction_ext"
+	presence.note_models(one, 0.1)
+	check(not presence.absent("left_hand"), "A tracked hand is not an absent controller")
+	left.profile = right.profile
+	presence.note_models(none, 0.1)
+	check(presence.absent("left_hand"), "Back from hand tracking the verdict holds without a flash")
+	presence.note_models({"left_hand": true, "right_hand": true}, 0.1)
+	check(not presence.absent("left_hand"), "Switching the second controller on brings it back at once")
+	for i in 12: presence.note_models(one, 0.1)
+	check(presence.absent("left_hand"), "Switching it off again takes it away")
+	presence.touch("left_hand")
+	check(not presence.absent("left_hand") and presence.engaged("left_hand"), "A button press proves a controller the runtime has no model for")
+	for i in 20: presence.note_models(one, 0.1)
+	check(not presence.absent("left_hand"), "It stays believed after the press")
+	left.profile = "/interaction_profiles/ext/hand_interaction_ext"; presence.note_models(one, 0.1)
+	left.profile = right.profile
+	for i in 12: presence.note_models(one, 0.1)
+	check(presence.absent("left_hand"), "One press does not keep a missing controller for the whole session")
+	presence = Presence.new(); presence.pico = true; presence.space_pro = true
+	for i in 12: presence.note_models(one, 0.1)
+	left.set_input("primary", Vector2(0.8, 0)); presence.note_models(one, 0.1)
+	check(not presence.absent("left_hand"), "Pushing the stick proves it too")
+	left.set_input("primary", Vector2.ZERO)
+	for pico in [true, false]:
+		presence = Presence.new(); presence.pico = pico
+		for i in 50: presence.note_models(one, 0.1)
+		check(not presence.absent("left_hand") and not presence.absent("right_hand"), "Every other headset is left alone: pico %s" % pico)
+
 func _initialize() -> void:
 	var tracker := XRControllerTracker.new()
 	tracker.type = XRServer.TRACKER_CONTROLLER
@@ -94,6 +144,7 @@ func _initialize() -> void:
 	right.invalidate_pose("aim")
 	presence.update("right_hand", 0.1)
 	check(not presence.controllers_only(), "Losing the last controller pose returns both hands immediately")
+	check_absent(tracker, right)
 	XRServer.remove_tracker(right)
 	XRServer.remove_tracker(tracker)
 	print("controller presence checks: %d, failures: %d" % [checks, failures.size()])

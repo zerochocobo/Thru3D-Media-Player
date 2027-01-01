@@ -3,27 +3,47 @@ package org.vrpassthroughplayer.plugin
 import java.net.URI
 import java.io.File
 
-/** Text subtitles associated with a video. Keep discovery separate from media filtering:
- * SRT/ASS files should become CC tracks, not playable library entries. */
+/** Subtitles associated with a video. Keep discovery separate from media filtering:
+ * SRT/ASS files should become CC tracks, not playable library entries. Only text goes to MPV with the
+ * film; a picture subtitle is large and is named to the player, which asks for it when it wants it. */
 internal object SidecarSubtitles {
     data class Track(val location: String, val title: String, val language: String = "")
     private const val automaticTrackLimit = 8 // MPV startup accepts eight external tracks.
     // .sub is ambiguous: MPV's detected codec decides whether it is text or bitmap.
-    private val extensions = setOf("srt", "ass", "ssa", "vtt", "smi", "sami", "sub")
+    private val extensions = setOf("srt", "ass", "ssa", "vtt", "smi", "sami", "sub", "ttml", "sbv")
+
+    private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
+    /** A SUB with an IDX of its name holds pictures. Both are one subtitle, named by its IDX. */
+    private fun withoutHalves(names: Collection<String>): List<String> {
+        val indexes = names.filter { extension(it) == "idx" }.mapTo(HashSet()) { it.substringBeforeLast('.').lowercase() }
+        return names.filterNot { extension(it) == "sub" && it.substringBeforeLast('.').lowercase() in indexes }
+    }
+
+    /** The SUP and IDX files of a film, the one of its own name first. */
+    fun pictures(video: String, names: Collection<String>): List<String> {
+        val stem = video.substringBeforeLast('.')
+        if (stem.isEmpty()) return emptyList()
+        val subs = names.filter { extension(it) == "sub" }.mapTo(HashSet()) { it.substringBeforeLast('.').lowercase() }
+        return names.filter { supportedFile(it) && it.startsWith("$stem.", ignoreCase = true) && extension(it) in PictureSubtitles.extensions &&
+            (extension(it) != "idx" || it.substringBeforeLast('.').lowercase() in subs) }.distinct()
+            .sortedWith(compareBy({ !it.substringBeforeLast('.').equals(stem, ignoreCase = true) }, { it.lowercase() })).take(automaticTrackLimit)
+    }
+
+    fun localPictures(video: File): List<Track> = pictures(video.name, video.parentFile?.list()?.toList().orEmpty())
+        .map { Track(File(video.parentFile, it).absolutePath, it) }
 
     fun supportedFile(name: String): Boolean = name.length in 1..1024 && !name.startsWith('.') &&
         name.none { it == '/' || it == '\\' || it.code < 32 } &&
-        name.substringAfterLast('.', "").lowercase() in extensions
+        extension(name).let { it in extensions || it in PictureSubtitles.extensions }
 
     /** Manual discovery has no basename restriction or automatic-track limit. */
-    fun files(names: Collection<String>): List<String> = names.filter(::supportedFile).distinct()
+    fun files(names: Collection<String>): List<String> = withoutHalves(names.filter(::supportedFile)).distinct()
         .sortedWith(compareBy<String> { it.lowercase() }.thenBy { it })
 
     fun directoryEntries(entries: org.json.JSONArray): org.json.JSONArray = org.json.JSONArray().apply {
-        for (index in 0 until entries.length()) {
-            val row = entries.getJSONObject(index)
-            if (row.optBoolean("container") || supportedFile(row.optString("title"))) put(row)
-        }
+        val rows = (0 until entries.length()).map(entries::getJSONObject)
+        val names = files(rows.filter { !it.optBoolean("container") }.map { it.optString("title") }).toHashSet()
+        rows.filter { it.optBoolean("container") || it.optString("title") in names }.forEach { put(it) }
     }
 
     fun sourceName(uri: String): String {
@@ -44,12 +64,15 @@ internal object SidecarSubtitles {
         else -> false
     }
 
+    /** A media server has no folder to look through, but names the picture files of a film. */
+    fun offersFiles(uri: String): Boolean = supportsDirectory(uri) || uri.startsWith("medialib://")
+
     fun select(video: String, names: Collection<String>): List<String> = ranked(video, names).take(automaticTrackLimit)
 
     private fun ranked(video: String, names: Collection<String>): List<String> {
         val stem = video.substringBeforeLast('.')
         if (stem.isEmpty()) return emptyList()
-        return names.filter {
+        return withoutHalves(names).filter {
             '/' !in it && '\\' !in it && it.startsWith("$stem.", ignoreCase = true) &&
                 it.substringAfterLast('.', "").lowercase() in extensions
         }.sortedWith(compareBy({ !it.substringBeforeLast('.').equals(stem, ignoreCase = true) },

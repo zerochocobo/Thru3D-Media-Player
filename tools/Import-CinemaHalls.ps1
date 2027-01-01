@@ -24,7 +24,8 @@ foreach ($name in @('grand_cinema','scope_cinema','studio_cinema','vhs_cinema','
     $directory = Join-Path $project "environments/$name"
     foreach ($file in Get-ChildItem -LiteralPath $directory -Filter '*.import') {
         # The giant hall's older textures keep the settings they were tuned with.
-        if ($name -eq 'grand_cinema' -and $file.Name -notin @('cinema_seat_near.glb.import','cinema_surroundings.png.import')) { continue }
+        # Its house light too needs ASTC: ETC2 gave the smooth walls and ceiling reddish and greenish blocks.
+        if ($name -eq 'grand_cinema' -and $file.Name -notin @('cinema_seat_near.glb.import','cinema_surroundings.png.import','cinema_light.jpg.import')) { continue }
         $raw = [IO.File]::ReadAllText($file.FullName)
         if ($file.Name -in @('cinema.glb.import','cinema_seat_near.glb.import')) {
             $text = $raw -replace 'meshes/ensure_tangents=true','meshes/ensure_tangents=false' -replace 'meshes/create_shadow_meshes=true','meshes/create_shadow_meshes=false' -replace 'meshes/light_baking=\d+', 'meshes/light_baking=0'

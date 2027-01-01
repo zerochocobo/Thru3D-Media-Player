@@ -147,7 +147,7 @@ const AUDIO_TYPES := {"mpeg":"mp3","mp4":"m4a","x-m4a":"m4a","flac":"flac","x-fl
 static func _named(name: String) -> String:
 	var kind: String = Files.media_kind(name)
 	var ext := name.get_extension().to_lower()
-	return kind if not kind.is_empty() else "subtitle" if TEXT.CODECS.has(ext) or TEXT.BITMAP.has(ext) else ""
+	return kind if not kind.is_empty() else "subtitle" if TEXT.known(ext) else ""
 
 static func _documents_named() -> Array:
 	return ["pdf"]+Files.BOOK_FORMATS+preload("res://pcvr/volume.gd").FORMATS+Files.Scenes.EXTENSIONS+TEXT.CODECS.keys()+TEXT.BITMAP.keys()
@@ -396,7 +396,7 @@ func _announce(film: String,captions: Array) -> void:
 	var tracks := []
 	for i in captions.size():
 		var row: Dictionary = captions[i]
-		if str(row.get("extension","")) not in TEXT.CODECS: continue
+		if not TEXT.known(str(row.get("extension",""))) or row.extension=="idx": continue
 		# The name stays the same the next time, so that a remembered choice finds it.
 		var uri := "sidecar://%s/%d.%s"%[film.sha256_text().left(16),i,row.extension]
 		_links[uri] = {"url":str(row.url),"headers":str(row.get("headers",""))}
@@ -426,9 +426,7 @@ const Sidecars := preload("res://pcvr/sidecars.gd")
 
 static func _sidecar_uris(film: String,found: Dictionary) -> Dictionary:
 	var place := func(name: String) -> String: return film.get_base_dir()+"/"+(name if film.begins_with("smb://") else Sources.encoded(name))
-	# Picture subtitles are read from this PC only.
-	var files: Array = found.files.filter(func(n): return TEXT.CODECS.has(n.get_extension().to_lower()))
-	return {"tracks":files.map(func(n): return {"uri":place.call(n),"title":n.get_file()}),
+	return {"tracks":found.files.map(func(n): return {"uri":place.call(n),"title":n.get_file()}),
 		"comments":place.call(found.comments) if not found.comments.is_empty() else "","sounds":found.sounds}
 
 func _find_beside(a: Dictionary,uri: String) -> Dictionary:
@@ -446,13 +444,18 @@ func fetch_comments(uri: String,callback: Callable) -> int:
 	if a.get("kind") not in ["cloud","smb"] or uri.get_slice("://",0)!=a.kind or uri.get_extension().to_lower()!="xml": return 0
 	return _dispatch("caption",a,{"uri":uri,"ext":"xml"},callback)
 
-func fetch_caption(uri: String, callback: Callable) -> int:
+## [stream], [pick]: which language of an IDX, as captions.gd takes them.
+func fetch_caption(uri: String, callback: Callable, stream := -1, pick := Callable()) -> int:
 	if _links.has(uri): return _dispatch("caption",{"loopback":_links[uri].url},{"uri":uri,"ext":uri.get_extension(),"headers":_links[uri].headers,"loose":true},callback)
 	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
 	if a.get("kind") not in ["cloud","smb"] or uri.get_slice("://",0) != a.kind: return 0
 	var ext := Sources.MediaUri.filename(uri).get_extension().to_lower()
-	if ext not in TEXT.CODECS: return 0
-	return _dispatch("caption",a,{"uri":uri,"ext":ext},callback)
+	if not TEXT.known(ext): return 0
+	var q := {"uri":uri,"ext":ext,"stream":stream,"pick":pick}
+	if ext!="idx": return _dispatch("caption",a,q,callback)
+	# The pictures first, and then the index that says where each of them is.
+	return _dispatch("caption",a,{"uri":TEXT.beside_index(uri),"ext":"sub"},func(found: Dictionary):
+		if not found.has("bytes") or _dispatch("caption",a,q.merged({"sub":found.bytes}),callback)<=0: callback.call({}))
 
 # Same page-session ownership as PdfDocuments. The menu and the image viewer
 # hold separate references. Pages and credentials are never written to disk.
@@ -718,10 +721,17 @@ func _read_remote(a: Dictionary,q: Dictionary,limit: int) -> PackedByteArray:
 	return bytes if bytes.size()<=limit else PackedByteArray()
 
 func _caption_data(a: Dictionary,q: Dictionary) -> Dictionary:
-	var bytes := _read_remote(a,q,TEXT.MAX_BYTES)
+	var pictures: bool = q.ext in ["sup","sub"]
+	var bytes := _read_remote(a,q,TEXT.MAX_BITMAP if pictures else TEXT.MAX_BYTES)
 	if bytes.is_empty(): return {}
-	if q.ext=="xml": return {"bytes":bytes}
-	var events := TEXT.new().parse(TEXT.decode(bytes),q.ext in ["ssa","ass"])
+	if q.ext in ["xml","sub"]: return {"bytes":bytes}
+	var reader := TEXT.new()
+	if TEXT.BITMAP.has(q.ext):
+		reader.stream = q.get("stream",-1)
+		reader.pick = q.get("pick",Callable())
+		var shown := reader.read_fetched(q.ext,bytes,q.get("sub",PackedByteArray()))
+		return {} if shown.is_empty() else shown.merged({"path":q.uri})
+	var events := reader.read_text(bytes,q.ext)
 	return {} if events.is_empty() else {"path":q.uri,"rows":events,"bytes":bytes}
 
 var _shares := {}
@@ -1649,7 +1659,7 @@ func _dispatch(op: String, account: Dictionary, query: Dictionary, callback := C
 	_pending[id] = {"begin_ms":Time.get_ticks_msec(),"op":op,"args":query,"callback":callback,"owner":account.get("id","")}
 	if op=="stream" and query.get("stream"): preload("res://pcvr/surround.gd").mark(query.stream)
 	if op=="folder" and ticket==0: get_tree().create_timer(DISC_MS/1000.0).timeout.connect(_expire_stream.bind(id))
-	if op in ["photo","caption","document"]: get_tree().create_timer(60.0 if op=="photo" else 35.0 if op=="document" else 25.0).timeout.connect(_expire_stream.bind(id))
+	if op in ["photo","caption","document"]: get_tree().create_timer(60.0 if op=="photo" else 35.0 if op=="document" else 120.0 if query.get("ext") in ["sup","sub"] else 25.0).timeout.connect(_expire_stream.bind(id))
 	if op in ["stream","photo"] and account.get("kind")=="dlna":
 		query.dlna = true
 		get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
@@ -2120,6 +2130,8 @@ func media_cloud_page_options(path: String, offset: int, refresh: bool, order: S
 	var actual := order if order in orders else ("name_asc" if a.provider == "quark_open" else "source")
 	return _dispatch("cloud",a,{"path":path,"subtitle":subtitle,"offset":offset,"page_size":size,"folder_id":folder_id,
 		"order":actual,"orders":orders,"fallback":actual!=order,"refresh":refresh})
+
+func media_cloud_choose(uri: String, object_id: String) -> void: _cloud.choose(uri,object_id)
 
 func media_cloud_remove(id: String) -> int:
 	var account: Dictionary = _saved.get(id,{})

@@ -1202,6 +1202,13 @@ func recenter() -> void:
 	_carried = null
 	_place()
 
+## The scene carried the reader elsewhere: the tome and its open controls keep their place before them.
+func relocate_view(motion: Transform3D) -> void:
+	if not _placed: return
+	_frame = motion * _frame
+	_place()
+	if bar.visible: bar.global_transform = motion * bar.global_transform
+
 ## Whether the tome can be taken hold of: it has finished arriving and stands where it was placed.
 func movable() -> bool:
 	return active and visible and _placed and _arrive >= 1.0

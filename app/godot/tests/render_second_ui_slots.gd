@@ -16,6 +16,9 @@ func measure(capture: Node, tag: String, scale: float, expected_slot: int) -> vo
 		check(density >= Capture.DENSITY * scale * (0.92 if slot.index == Capture.WIDE_SLOT and slot.rect.size.y < 1.5 else 0.95 if slot.index != Capture.WIDE_SLOT else 0.85), "%s density %.0f" % [tag, density])
 	print(tag, " ", summary, " ", pixels(active), " pixels")
 	check(active.any(func(slot): return slot.index == expected_slot), tag + " wrong slot")
+	# A layer is drawn head-on and stays still: the softened small copies of the glyphs have no place in it.
+	for slot in active:
+		check(slot.nodes.all(func(node): return not node is Label3D or node.texture_filter == BaseMaterial3D.TEXTURE_FILTER_LINEAR), "%s slot %d has soft text" % [tag, slot.index])
 	if active.any(func(slot): return slot.index == Capture.WIDE_SLOT):
 		var classic := Capture.slot_pixels(Capture.SLOT_METRES[0], scale); var column := Capture.slot_pixels(Capture.SLOT_METRES[1], scale)
 		check(pixels(active) <= (classic.x * classic.y + column.x * column.y) * 1.01, "%s reads no more than the classic page: %d" % [tag, pixels(active)])

@@ -38,9 +38,3 @@ struct PadMotion {
         pad.orient_x = values[6]; pad.orient_y = values[7]; pad.orient_z = values[8]; pad.orient_w = values[9];
     }
 };
-
-// The console's notes about the pad (light bar, player number) carry a flag when the game takes the way
-// the pad is held right now as its new middle, as many do on aiming. chiaki-ng reads both sizes.
-inline bool padInfoRecentres(const uint8_t* note, size_t size) {
-    return note && ((size == 0x19 && note[12]) || (size == 0x11 && note[4]));
-}

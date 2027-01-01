@@ -1,29 +1,33 @@
 package org.vrpassthroughplayer.plugin
 
-/** Cancellation and publication share one gate: an accepted cancel can never publish a file. */
-internal class ClipExportTask {
-    @Volatile var cancelled = false
-        private set
-    private var finished = false
+import java.util.concurrent.atomic.AtomicReference
 
-    @Synchronized fun cancel(interrupt: () -> Unit): Boolean {
-        if (finished || cancelled) return false
-        cancelled = true
+/** Either a cancel or the publication wins, and neither waits for the other: cancel comes from the render thread, and
+ * a publication can take the system gallery a long time. */
+internal class ClipExportTask {
+    private enum class Phase { RUNNING, PUBLISHING, CANCELLED, FINISHED }
+    private val phase = AtomicReference(Phase.RUNNING)
+    val cancelled get() = phase.get() == Phase.CANCELLED
+    /** Past the point where it can still be called off. */
+    val publishing get() = phase.get() == Phase.PUBLISHING
+
+    fun cancel(interrupt: () -> Unit): Boolean {
+        if (!phase.compareAndSet(Phase.RUNNING, Phase.CANCELLED)) return false
         interrupt()
         return true
     }
 
     fun checkActive() = check(!cancelled) { "Clip export cancelled" }
 
-    @Synchronized fun commit(publish: () -> Unit) {
-        checkActive()
+    fun commit(publish: () -> Unit) {
+        check(phase.compareAndSet(Phase.RUNNING, Phase.PUBLISHING)) { "Clip export cancelled" }
         publish()
-        finished = true
+        phase.set(Phase.FINISHED)
     }
 
-    /** Called after cleanup, before the terminal result and free worker slot become visible. */
-    @Synchronized fun finish(): Boolean {
-        finished = true
-        return cancelled
+    /** Called before the terminal result and free worker slot become visible. */
+    fun finish(): Boolean {
+        val before = phase.getAndUpdate { if (it == Phase.CANCELLED) it else Phase.FINISHED }
+        return before == Phase.CANCELLED
     }
 }

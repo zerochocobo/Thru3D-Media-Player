@@ -21,7 +21,22 @@ internal object PipClipNative {
     @JvmStatic external fun close(handle: Long)
     @JvmStatic external fun render(source: Bitmap, images: Array<Bitmap>, mode: IntArray, windows: FloatArray,
         planes: Array<ByteBuffer>, rows: IntArray, strides: IntArray, cancelled: BooleanSupplier): Boolean
-    @JvmStatic external fun mux(video: String, source: String, output: String, mode: String, eye: IntArray?, pip: Boolean, cancelled: BooleanSupplier): Boolean
+    @JvmStatic external fun mux(video: String, source: String, output: String, mode: String, eye: IntArray?, pip: Boolean, cancelled: BooleanSupplier): String?
+}
+
+/** A finished recording the native side could not write, with its own account: the step and the system's number.
+ * One recording session lost four of them and the log only said "Clip export failed". */
+internal class CaptureSaveFailure(val report: JSONObject) :
+    IllegalStateException(report.optString("error").takeIf { it == "Not enough storage" } ?: "Capture save failed") {
+    companion object {
+        /** For the log: the step and the number, wherever in the chain the native account is. */
+        fun trace(failure: Throwable, line: JSONObject): JSONObject {
+            val chain = generateSequence(failure) { it.cause }.take(5).toList()
+            chain.firstNotNullOfOrNull { it as? CaptureSaveFailure }?.report?.let { line.put("stage", it.optString("stage")).put("code", it.optInt("code")) }
+            chain.firstNotNullOfOrNull { it as? android.system.ErrnoException }?.let { line.put("errno", it.errno) }
+            return line
+        }
+    }
 }
 
 /** Offline composition on the clip worker; the playback decoder and render thread are untouched. */
@@ -119,11 +134,13 @@ internal object PipClipEncoder {
             val cut = if (composed) view?.cut else null
             var whole = composed && view != null && cut == null
             fun mux(kept: JSONObject, eye: IntArray?) = PipClipNative.mux(encoded.path, source.path, output, kept.toString(), eye, composed, cancelled)
-            if (!mux(if (whole) mode else view?.mode ?: mode, cut)) {
+            var refused = mux(if (whole) mode else view?.mode ?: mode, cut)
+            if (!refused.isNullOrEmpty()) {
                 check(!cancelled.asBoolean) { "Clip export cancelled" }
-                check(cut != null && mux(mode, null)) { "Capture save failed" }
-                whole = true
+                if (cut != null) { refused = mux(mode, null); whole = true }
             }
+            check(refused != null) { "Clip export cancelled" }
+            if (refused.isNotEmpty()) throw CaptureSaveFailure(JSONObject(refused))
             return JSONObject().put("state", "saved").put("extension", "mkv").put("pip_composed", composed).put("both_eyes", whole)
                 .put("width", plan.width).put("height", plan.height).put("max_fps", 30).put("video_frames", count)
         } finally {

@@ -246,14 +246,16 @@ func _initialize() -> void:
 	setting(qiyu.wanted_level() == "sustained_low", "Boost ends with the demand")
 	qiyu_controller.runtime = was_runtime
 	var capture := preload("res://scripts/menu_composition.gd")
-	setting(capture.capture_scale(true, true) == capture.YVR_SCALE and capture.capture_scale(true, false) == capture.LOW_END_SCALE
-		and capture.capture_scale(false, false) == 1.0, "Only YVR captures its menus denser than its class")
+	setting(capture.capture_scale(true) == capture.LOW_END_SCALE and capture.DENSITY * capture.LOW_END_SCALE >= 908.0 * 1.2 and capture.capture_scale(false) == 1.0,
+		"Low-end headsets capture their menus clearly denser than their display")
 	# At boost and still short, the eye buffer renders smaller: a step per two short seconds.
 	var scaler := Display.new(); scaler.climb_enabled = true
 	var at := [10000000]
+	# A GPU-bound scene: each step down brings frames, as on the headsets that need it.
 	var go := func(seconds: float, fps: float) -> void:
-		for frame in int(seconds * fps):
-			at[0] += int(1000000.0 / fps)
+		var until: int = at[0] + int(seconds * 1000000.0)
+		while at[0] < until:
+			at[0] += int(1000000.0 / minf(fps * (1.0 + (1.0 - scaler.render_fraction()) * .7), 72.0))
 			scaler.note_frame(at[0], 72.0, true)
 	go.call(4.5, 50.0)
 	setting(scaler.wanted_level() == "boost" and scaler.render_fraction() == 1.0, "Clocks climb before the scale drops")
@@ -331,6 +333,27 @@ func _initialize() -> void:
 		worked.note_menu_input(now[0])
 		play.call(1.5, 40.0); play.call(30.0, 72.0)
 		setting(worked.render_fraction() == 1.0, name + ": one hitch after a press leaves the size alone")
+	# A flat film short on the CPU (Quest 2, dense comments): a smaller picture brings nothing and softens the text.
+	var flat := Display.new(); var beat := [10000000]
+	var film := func(seconds: float, fps: float) -> Array:
+		var until: int = beat[0] + int(seconds * 1000000.0); var small := 0; var frames := 0
+		while beat[0] < until:
+			beat[0] += int(1000000.0 / fps); flat.note_frame(beat[0], 72.0, true)
+			frames += 1; small += int(flat.render_fraction() < 1.0)
+		return [float(small) / frames, flat.render_fraction()]
+	flat.set_scene_key("dark")
+	var tried: Array = film.call(20.0, 61.0)
+	setting(tried[0] > 0.0 and tried[1] == 1.0, "No frames gained: the full size comes back")
+	flat.set_scale_allowed(false); flat.set_menu_layers(true); film.call(3.0, 61.0)
+	flat.set_scale_allowed(true); flat.set_menu_layers(false)
+	setting(film.call(30.0, 63.0) == [0.0, 1.0], "Opening and closing the bar does not start another try")
+	setting(film.call(600.0, 61.0)[0] < .08, "Later tries stay rare")
+	film.call(30.0, 72.0)
+	tried = film.call(5.0, 45.0)
+	setting(tried[1] < 1.0, "A clearly heavier load is tried at once")
+	film.call(15.0, 45.0)
+	flat.set_scene_key("beach")
+	setting(film.call(4.0, 61.0)[1] < 1.0, "So is another scene")
 	# Space Pro the film and controls are on layers. The user can keep
 	# the scenery at full size without losing the clock boost.
 	space.climb_enabled = true
@@ -343,7 +366,7 @@ func _initialize() -> void:
 		space.set_performance_demand(hz == 90)
 		setting(space.dynamic_resolution and space.scale_allowed, "Space Pro also defaults to dynamic resolution")
 		for frame in 900:
-			tick += 15625 # 64 fps
+			tick += int(1000000.0 / (50.0 * (1.0 + (1.0 - space.render_fraction()) * .7)))
 			space.set_scale_allowed(true)
 			space.note_frame(tick, hz, true)
 		setting(space.wanted_level() == "boost" and is_equal_approx(space.render_fraction(), .7) and space.render_scale == 1.1,
@@ -355,7 +378,7 @@ func _initialize() -> void:
 		space.set_scale_allowed(true)
 		space.set_performance_demand(hz != 90)
 		for frame in 600:
-			tick += 15625
+			tick += 15625 # 64 fps
 			space.note_frame(tick, hz, true)
 		setting(space.wanted_level() == "boost" and space.render_fraction() == 1.0, "Off survives media changes and still permits boost")
 		space.dynamic_resolution = true

@@ -69,6 +69,17 @@ func lists() -> void:
 	check(drive.known(at).get("folder_id")=="7" and drive.known(str(named.BDMV.disc_uri)).get("folder_id")=="id-BDMV","Each folder's own ID")
 	q.subtitle = true
 	check(drive.page(q,{"items":items,"total":5,"offset":0,"page_size":100,"next_offset":-1}).entries.all(func(r): return r.container and not r.has("disc_uri")),"Not among subtitles")
+	# Two films of one name have one address: the row that was pressed is the one that opens.
+	var twin := func(id: String,size: int) -> Dictionary: return {"id":id,"name":"Same.mp4","folder":false,"size":size,"modified":size,"created":0}
+	q.subtitle = false
+	var same: Array = drive.page(q,{"items":[twin.call("first",10),twin.call("second",20)],"total":2,"offset":0,"page_size":100,"next_offset":-1}).entries
+	check(same.size()==2 and same[0].uri==same[1].uri,"Two rows, one address")
+	for row in [same[0],same[1],same[0]]:
+		drive.choose(row.uri,row.cloud_id)
+		check(drive.known(row.uri).object_id==row.cloud_id and drive.known(row.uri).size==row.size,"The pressed one "+str(drive.known(row.uri)))
+	for other in ["","gone"]:
+		drive.choose(same[0].uri,other)
+		check(drive.known(same[0].uri).object_id=="first","An unknown one changes nothing")
 	for reason in ["disc_incomplete","bluray_incomplete"]:
 		var told := Failure.report({"kind":"source","reason":reason},"cloud")
 		check(told.reason==reason and Failure.message(told).contains("folder is incomplete"),"What is said: "+reason)

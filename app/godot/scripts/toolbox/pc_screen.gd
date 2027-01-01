@@ -28,7 +28,8 @@ const FULL := Rect2(0, 0, 1, 1)
 # Keep the stream and its local tools below the standard menu hole (9)
 # and the eye-buffer fallback backdrop (10), including on cinema screens.
 const VIDEO_PRIORITY := 1
-const RESOLUTIONS := [Vector2i(1920,1080), Vector2i(1280,720), Vector2i(2560,1440), Vector2i(3840,2160), Vector2i(3840,1080)]
+const RESOLUTIONS := [Vector2i(1920,1080), Vector2i(1280,720), Vector2i(2560,1440), Vector2i(3840,2160), Vector2i(3840,1080),
+	Vector2i(960,540), Vector2i(640,360)] # the last two only from a PS5
 enum SBS { OFF, FULL, HALF }
 var sbs := SBS.OFF
 var swap_eyes := false
@@ -98,15 +99,17 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 	const KEYBOARD := 2
 	const KEYBOARD_X := .085
 	## Keys of the PS5's controller that the VR controllers lack, around the panel's Menu key: the D-pad
-	## to its left, the other four to its right. Target, icon, place in the row, name.
+	## to its left, the other four to its right. Target, icon, place in the row, name. The touchpad takes two places.
 	const CONSOLE := [[7,"ps_left",-4,""],[8,"ps_up",-3,""],[9,"ps_down",-2,""],[10,"ps_right",-1,""],
-		[3,"ps_create",1,"Create"],[4,"ps_touchpad",2,""],[5,"ps_logo",3,""],[6,"ps_options",4,"Options"]]
+		[3,"ps_create",1,"Create"],[4,"ps_touchpad",2.5,""],[5,"ps_logo",4,""],[6,"ps_options",5,"Options"]]
 	## A gamepad on the headset has every other key itself.
-	const PAD_CONSOLE := [[5,"ps_logo",-1,""],[4,"ps_touchpad",1,""]]
+	const PAD_CONSOLE := [[5,"ps_logo",-1,""],[4,"ps_touchpad",1.5,""]]
 	## The same row while the VR controllers are a computer's Xbox gamepad. The keyboard key ends it.
 	const COMPUTER := [[7,"ps_left",-4,""],[8,"ps_up",-3,""],[9,"ps_down",-2,""],[10,"ps_right",-1,""],
 		[3,"pad_back",1,"Back"],[5,"pad_xbox",2,""],[6,"ps_options",3,"Start"]]
 	const CONSOLE_PITCH := .078
+	const PAD_FACE := Vector2(.144,.06)
+	const PAD_TIP := "Press its left or right side · Drag to swipe"
 	const CREATE := 3
 	const TOUCHPAD := 4
 	const PS := 5
@@ -122,6 +125,7 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 	var _keyboard_open := false
 	var _pressed := 0
 	var _size_scale := 1.0
+	var _finger: MeshInstance3D
 
 	func composition_root() -> Node3D: return self
 
@@ -147,6 +151,9 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 			for button in _buttons: button.rect = Rect2(button.rect.get_center()-reach*.5,reach)
 			for key in console:
 				var centre := Vector2(key[2]*CONSOLE_PITCH,0)
+				if key[0] == TOUCHPAD:
+					_touchpad(key[1],centre)
+					continue
 				_round(key[0],"",centre,.036,true)
 				var button: Dictionary = _buttons.back()
 				_icon(key[1],Vector3(0,0,.004),.028 if key[3] or key[2] < 0 else .032,button.foreground,button.node)
@@ -157,6 +164,34 @@ class MenuShortcut extends "res://scripts/ray_menu.gd":
 					name.outline_modulate = Color(0,0,0,.75)
 					name.modulate = Color.WHITE
 		apply_scene_overlay()
+
+	## As wide as it is on a gamepad, with a mark for the thumb on each side.
+	func _touchpad(icon: String, centre: Vector2) -> void:
+		_button(TOUCHPAD,"",centre,PAD_FACE)
+		var button: Dictionary = _buttons.back()
+		_style_face(button.node,Finish.FLOATING)
+		button.node.material_override.set_shader_parameter("corner_radius",.016)
+		_icon(icon,Vector3(0,0,.004),.032,button.foreground,button.node)
+		for side in [-1,1]:
+			var mark := _quad(Vector2.ONE*.009,Vector3(side*PAD_FACE.x*.3,0,.004),Color(button.foreground,.55),12)
+			mark.material_override.set_shader_parameter("corner_radius",.0045)
+			button.node.add_child(mark)
+		_finger = _quad(Vector2.ONE*.016,Vector3.ZERO,button.foreground,13)
+		_finger.material_override.set_shader_parameter("corner_radius",.008)
+		_finger.hide()
+		button.node.add_child(_finger)
+		button.rect = Rect2(centre-Vector2(CONSOLE_PITCH,.04),Vector2(2*CONSOLE_PITCH,.08))
+		_tips[TOUCHPAD] = I18n.t(PAD_TIP)
+
+	func show_finger(at: Vector2) -> void:
+		if not is_instance_valid(_finger) or (not at.is_finite() and not _finger.visible): return
+		_finger.visible = at.is_finite()
+		if at.is_finite(): _finger.position = Vector3((at.x-.5)*PAD_FACE.x,(.5-at.y)*PAD_FACE.y,.006)
+		composition_changed.emit()
+
+	## A key that is held keeps the row where it is, wherever the ray goes meanwhile.
+	func keep(now: int) -> void:
+		if visible: _until = now + KEEP_MS
 
 	## The key under this hand's ray, 0 for none.
 	func pointed(hand: String) -> int:

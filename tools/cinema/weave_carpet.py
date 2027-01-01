@@ -73,9 +73,8 @@ def weave(pattern, contrast, seed):
     value = tone[which[:, 0]] * (.80 + .20 * np.clip(gap / .5, 0, 1))
     value = value.reshape(SIZE, SIZE) * (1 + .10 * rng.standard_normal((SIZE, SIZE)).clip(-2, 2))
     value = gaussian_filter(value, .62, mode="wrap")
-    # Footsteps and the vacuum leave the pile lying one way here, the other way there.
-    trodden = np.tanh(smooth(rng, 62) * 1.3) * .07 + smooth(rng, 150) * .035
-    return value * (1 + trodden)
+    # No broad lighter and darker patches: meant as trodden pile, in the headset they read as dirt.
+    return value
 
 
 if __name__ == "__main__":

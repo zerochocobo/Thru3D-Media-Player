@@ -542,9 +542,59 @@ func check_pico_mixed_input(main: Node3D, library: Node3D, row_pose: Transform3D
 		XRServer.remove_tracker(gesture)
 		joints.has_tracking_data = true
 	await check_pico_release_after_handover(main, library, row_pose)
+	await check_absent_controller(main, row_pose)
 	main.controller_presence.pico = previous_pico
 	XRServer.remove_tracker(left_joints)
 	library.dismiss()
+
+## Space Pro reports a controller that is switched off as tracked: it must not aim, hover or act.
+func check_absent_controller(main: Node3D, pose: Transform3D) -> void:
+	var earlier: RefCounted = main.controller_presence
+	main.controller_presence = preload("res://scripts/controller_presence.gd").new()
+	main.controller_presence.pico = true
+	main.controller_presence.space_pro = true
+	# The real node reports which hands have a runtime model; the models themselves are stood in for.
+	var visuals: Node3D = preload("res://scripts/input_visuals.gd").new()
+	visuals.use_runtime_models = false
+	visuals.presence = main.controller_presence
+	main.xr_origin.add_child(visuals)
+	main.input_visuals = visuals
+	var tracked := {}
+	for side in ["left", "right"]:
+		var joints := XRServer.get_tracker("/user/hand_tracker/" + side) as XRHandTracker
+		tracked[joints] = joints.has_tracking_data
+		joints.has_tracking_data = false
+	var nodes := {}
+	var trackers := {}
+	for side in ["left_hand", "right_hand"]:
+		var tracker := make_action_hand("/interaction_profiles/bytedance/pico4s_controller")
+		tracker.name = side
+		tracker.set_pose("aim", pose, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+		var node := XRController3D.new()
+		node.tracker = side; node.pose = "aim"
+		main.xr_origin.add_child(node)
+		main.set("left_controller" if side == "left_hand" else "right_controller", node)
+		XRServer.add_tracker(tracker)
+		nodes[side] = node; trackers[side] = tracker
+	await physics_frame
+	await process_frame
+	main._update_hand_input(0.02)
+	check(main._controller_allowed("left_hand") and main._device_ray("left_hand") != null, "Both reported controllers aim before the runtime tells them apart")
+	visuals.hands.right_hand["ext_ready"] = true
+	for frame in 55: main._update_hand_input(0.02)
+	check(not main._controller_allowed("left_hand") and main._device_ray("left_hand") == null and main._move_pose("left_hand") == null, "An absent controller neither aims nor acts")
+	check(main._controller_allowed("right_hand") and main._device_ray("right_hand") != null, "The controller that is on works as before")
+	trackers.left_hand.set_input("primary", Vector2(0.9, 0))
+	main._update_hand_input(0.02)
+	check(main._controller_allowed("left_hand") and main._device_ray("left_hand") != null, "Using it brings it back in the same frame")
+	for side in nodes:
+		main.set("left_controller" if side == "left_hand" else "right_controller", null)
+		nodes[side].free()
+		XRServer.remove_tracker(trackers[side])
+	for joints in tracked: joints.has_tracking_data = tracked[joints]
+	main.input_visuals = null
+	visuals.free()
+	main.controller_presence = earlier
 
 ## A button held while the runtime turns that hand into a gesture still ends with its release.
 func check_pico_release_after_handover(main: Node3D, library: Node3D, row_pose: Transform3D) -> void:

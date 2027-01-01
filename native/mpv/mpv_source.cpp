@@ -272,6 +272,7 @@ std::string capture_metadata(mpv_handle* core) {
     if (value.empty()) value = property(core, "metadata/by-key/THRU3D_MODE");
     return value.size() <= 4096 ? value : "";
 }
+bool hidden_lead(mpv_handle* core) { return !property(core, "metadata/by-key/thru3d_lead").empty(); }
 std::string seconds_property(mpv_handle* core, const char* key) {
     double value = 0;
     if (mpv_get_property(core, key, MPV_FORMAT_DOUBLE, &value) < 0 || !std::isfinite(value)) return "";
@@ -293,6 +294,12 @@ const mpv_node* member(const mpv_node& node, const char* key) {
 std::string node_text(const mpv_node& node, const char* key) {
     const auto* value = member(node, key);
     return value && value->format == MPV_FORMAT_STRING ? value->u.string : "";
+}
+/** sub-add gives the tracks of a file no language, and one IDX holds several: its own header still names it. */
+std::string track_language(const mpv_node& track) {
+    auto language = node_text(track, "lang");
+    const auto* metadata = language.empty() && node_text(track, "codec") == "dvd_subtitle" ? member(track, "metadata") : nullptr;
+    return metadata && metadata->format == MPV_FORMAT_NODE_MAP ? node_text(*metadata, "language") : language;
 }
 bool node_flag(const mpv_node& node, const char* key) {
     const auto* value = member(node, key);
@@ -573,7 +580,7 @@ struct Source final {
     double narration_gain = 1.0; bool narration_gain_dirty = false; // temporary; never changes aid/base volume
     uint64_t snapshot_sequence = 0; // control thread only
     std::string http_proxy; // Immutable after create. The handle owns only this one network source.
-    std::string state = "opening", details = "{}", error, render_error, tls_ca_file, failure_reason, failure_stage;
+    std::string state = "opening", details = "{}", refused_video = "null", error, render_error, tls_ca_file, failure_reason, failure_stage;
     int mpv_failure_code = 0; // status_mutex
     int failure_http_status = 0; // status_mutex
     quest::PlaybackFailure source_failure; // control thread, opening hints only
@@ -860,8 +867,9 @@ struct Source final {
                     !value || value->format != MPV_FORMAT_INT64 || value->u.int64 <= 0) continue;
                 const auto codec = node_text(track, "codec");
                 const bool supported = codec == "subrip" || codec == "ass" || codec == "ssa" || codec == "webvtt" ||
-                    codec == "sami" || codec == "microdvd" || codec == "subviewer" || codec == "text" || codec == "ttml";
-                if (supported) id = value->u.int64;
+                    codec == "sami" || codec == "microdvd" || codec == "subviewer" || codec == "text" || codec == "ttml" ||
+                    codec == "hdmv_pgs_subtitle" || codec == "dvd_subtitle";
+                if (supported) { if (!id) id = value->u.int64; } // the first language of an IDX
                 else {
                     const auto unwanted = std::to_string(value->u.int64);
                     const char* remove[] = {"sub-remove", unwanted.c_str(), nullptr};
@@ -946,7 +954,7 @@ struct Source final {
                 const auto* stream_index = member(track, "ff-index");
                 list += "{\"id\":" + std::to_string(id->u.int64) + ",\"title\":" + quote(node_text(track, "title")) +
                     ",\"stream_index\":" + std::to_string(stream_index && stream_index->format == MPV_FORMAT_INT64 ? stream_index->u.int64 : -1) +
-                    ",\"language\":" + quote(node_text(track, "lang")) + ",\"codec\":" + quote(node_text(track, "codec")) +
+                    ",\"language\":" + quote(track_language(track)) + ",\"codec\":" + quote(node_text(track, "codec")) +
                     ",\"filename\":" + quote(node_text(track, "external-filename")) +
                     ",\"profile\":" + quote(node_text(track, "codec-profile")) +
                     ",\"channels\":" + std::to_string(node_integer(track, "demux-channel-count")) +
@@ -1187,6 +1195,13 @@ struct Source final {
         return tall_device && hardware && !hardware_remembered_abandoned && !software_layer && !iso_input && !insv &&
             property(core, "current-tracks/video/codec") == "hevc";
     }
+    /** 8640x4320 at 90 a second, refused by the decoder first and by its size after. The report had no numbers. */
+    void refuse_size(mpv_handle* core, int64_t width, int64_t height) {
+        const auto json = "{\"codec\":" + quote(property(core, "current-tracks/video/codec")) +
+            ",\"width\":" + quote(std::to_string(width)) + ",\"height\":" + quote(std::to_string(height)) +
+            ",\"fps\":" + quote(property(core, "container-fps")) + "}";
+        std::lock_guard<std::mutex> lock(status_mutex); refused_video = json;
+    }
     bool format(mpv_handle* core) {
         int64_t width = 0, height = 0;
         const int w = mpv_get_property(core, "video-out-params/w", MPV_FORMAT_INT64, &width);
@@ -1201,8 +1216,10 @@ struct Source final {
         require(rotate >= -360 && rotate <= 360, "MPV source rotation out of range");
         const int rotation = quest::frame_rotation(static_cast<int>(rotate));
         // Software decoding of a picture only the hardware can carry ends here, with the size as its reason.
-        require(quest::source_dimensions_supported(width, height, tall_hevc(core) && property(core, "hwdec-current").find("mediacodec") == 0),
-                quest::kSourceDimensionsExceeded);
+        if (!quest::source_dimensions_supported(width, height, tall_hevc(core) && property(core, "hwdec-current").find("mediacodec") == 0)) {
+            refuse_size(core, width, height);
+            throw std::runtime_error(quest::kSourceDimensionsExceeded);
+        }
         // Before publishing dimensions, select the color path for the decoded
         // transfer function, not just the Dolby profile/container label.
         if (property(core, "current-tracks/video/dolby-vision-profile") == "5")
@@ -1722,6 +1739,7 @@ struct Source final {
                 }
                 const bool retry_seek = seek < 0 && seek_retry.floor && seek_retry.ready(epoch_floor.load(), last_epoch.load(),
                     seek_render_failure_floor.load(), startup_us());
+                if (seek >= 0 && !seek_exact) seek_exact = quest::jumps_exactly(false, seek, hidden_lead(core));
                 if (seek >= 0 || retry_seek) {
                     // Flush cannot invalidate a MediaCodec surface while the
                     // worker is mapping that surface. The worker still serves
@@ -2035,6 +2053,7 @@ struct Source final {
                         if (mpv_get_property(core, "current-tracks/video/demux-w", MPV_FORMAT_INT64, &demux_w) >= 0 &&
                             mpv_get_property(core, "current-tracks/video/demux-h", MPV_FORMAT_INT64, &demux_h) >= 0 &&
                             !quest::source_dimensions_supported(demux_w, demux_h, tall_hevc(core))) {
+                            refuse_size(core, demux_w, demux_h);
                             try { snapshot(core); } catch (...) {} // the failure report carries the stream parameters
                             throw std::runtime_error(quest::kSourceDimensionsExceeded);
                         }
@@ -2944,11 +2963,11 @@ struct Source final {
             core_log.json_fields(startup_us(), "core_") + "}";
     }
     std::string status() {
-        std::string snapshot, state_copy, error_copy, reason_copy, stage_copy, render_error_copy, final_copy = "null";
+        std::string snapshot, refused_copy, state_copy, error_copy, reason_copy, stage_copy, render_error_copy, final_copy = "null";
         int held = 0, retiring = 0, code_copy = 0, http_status_copy = 0;
         // Read the flag before render_error: the render thread writes them in the other order.
         const bool render_failed_copy = render_failed.load();
-        { std::lock_guard<std::mutex> lock(status_mutex); snapshot = details; state_copy = state; error_copy = error;
+        { std::lock_guard<std::mutex> lock(status_mutex); snapshot = details; refused_copy = refused_video; state_copy = state; error_copy = error;
             code_copy = mpv_failure_code; reason_copy = failure_reason; stage_copy = failure_stage; http_status_copy = failure_http_status; }
         { std::lock_guard<std::mutex> lock(frames_mutex); render_error_copy = render_error;
             if (core_eof.load() && final_ticket.frame_id > 0 && final_ticket.source_epoch >= epoch_floor.load())
@@ -3017,7 +3036,7 @@ struct Source final {
             ",\"layer_surface_width\":" + std::to_string(layer_width) +
             ",\"layer_surface_height\":" + std::to_string(layer_height) +
             ",\"layer_compatible\":" + (!layer() || ((software_layer || hardware_decoding.load() || dimensions.load() == 0) && !dolby_profile5.load() && !dolby_views.load() && !fel_reopen.load() && !software_fallback.load()) ? "true" : "false") +
-            ",\"details\":" + snapshot + "}";
+            ",\"refused_video\":" + refused_copy + ",\"details\":" + snapshot + "}";
     }
 };
 std::mutex registry_mutex;

@@ -654,6 +654,7 @@ func _ready() -> void:
 	display.attach_backdrop(camera)
 	input_visuals = InputVisuals.new()
 	input_visuals.name = "InputVisuals"
+	input_visuals.presence = controller_presence
 	origin.add_child(input_visuals)
 	# Long-press of the controller's Meta button recenters the runtime's space; bring the screen
 	# and menus in front of the new view, exactly as the in-app Recenter does.
@@ -1113,8 +1114,9 @@ func _ready() -> void:
 		gaze_pinch.lands = _gaze_lands
 		gaze_pinch.start(platform_plugin, OS.has_feature("pico"), not bool(settings.get_value("ui", "eye_pointing", true)))
 		# Check the device even if the gaze extension was not requested on this run.
-		_pico_wrist_aim = _pico_build and not display.on_wrong_package() and not (
-			PlatformMethods.supports(platform_plugin, "is_space_pro") and platform_plugin.is_space_pro())
+		var space_pro: bool = PlatformMethods.supports(platform_plugin, "is_space_pro") and platform_plugin.is_space_pro()
+		controller_presence.space_pro = _pico_build and space_pro
+		_pico_wrist_aim = _pico_build and not display.on_wrong_package() and not space_pro
 		# Godot creates trackers at action-set setup, even before a mouse is connected.
 		_mouse_tracker = XRServer.get_tracker(XRMouse.TRACKER) as XRPositionalTracker
 		if OS.has_feature("pico"): Log.record("xr_mouse", {"phase": "start", "tracker": _mouse_tracker != null})
@@ -1381,7 +1383,8 @@ func _concert_key(hand: String, ray: Variant) -> Dictionary:
 	if hand != "desktop" and (hand_lock.blocked(hand) or _chord_held(hand)): return {}
 	if _cinema_input_blocked() or _watch_owned or (book and book.active) or (doodle and doodle.active) \
 		or _props_live() or passthrough_window.drawing() or not screen_edit_lock.capture.is_empty() \
-		or (not display.preview and not _head_tracked()) or (pc_desktop and pc_desktop.active): return {}
+		or (not display.preview and not _head_tracked()): return {}
+	if pc_desktop and pc_desktop.active and (not pc_desktop.leaves_scene() or pc_desktop.takes_ray(hand, ray, hit.distance)): return {}
 	if recent_menu is LibraryMenu and recent_menu.web_browser.active(): return {}
 	if video and (video.disc.menu_session or video.pip.capturing() or video.pip.selecting>0 \
 		or not video.pip.hit(ray[0],ray[1]).is_empty()): return {}
@@ -1415,15 +1418,19 @@ func _update_concert_hands(delta: float) -> void:
 	if not _concert_active(): return
 	# Book turns, disc menus and tools can own input even with the transport
 	# hidden. A window that has already been placed still permits cheering.
-	var blocked: bool = _cinema_input_blocked() or (doodle != null and doodle.active) or _props_live() \
-		or (not display.preview and not _head_tracked()) or not screen_edit_lock.capture.is_empty() \
+	var streaming: bool = pc_desktop != null and pc_desktop.active
+	var blocked: bool = _cinema_input_blocked() or (streaming and not pc_desktop.leaves_scene()) \
+		or (doodle != null and doodle.active) or _props_live() or (not display.preview and not _head_tracked()) or not screen_edit_lock.capture.is_empty() \
 		or (book and book.active) or passthrough_window.drawing() \
 		or (video and (video.disc.menu_session or video.pip.capturing() or video.pip.selecting > 0)) \
 		or (is_instance_valid(airplay_session) and airplay_session.pip.capturing())
 	if blocked or not concert_environment.lights:
 		concert_environment.cheer(delta,null,null,blocked)
 	else:
-		concert_environment.cheer(delta,_concert_grip("left_hand"),_concert_grip("right_hand"),false)
+		var grips := []
+		for hand in ["left_hand", "right_hand"]:
+			grips.append(null if streaming and pc_desktop.aims(hand, delta) else _concert_grip(hand))
+		concert_environment.cheer(delta,grips[0],grips[1],false)
 
 ## Tells a one-seat scene whether its screen is in use, and shows the concert the film for its side screens.
 func _sync_scene_film() -> void:
@@ -1794,6 +1801,7 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 	if pc_desktop and pc_desktop.active:
 		controller_bindings.release(hand, action)
 		_controller_consumed.erase(hand + "/" + action)
+		if action == "trigger_click" and _concert_release(hand): return "handled.concert_release"
 		pc_desktop.release_action(hand, action)
 		return "handled.pc_release"
 	# Toolbox presses are marked consumed. Release the captured crop before
@@ -1823,7 +1831,7 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 		return "routed.passthrough_window_draw_release"
 	if action == "grip_click" and scene_props and scene_props.release(hand):
 		controller_bindings.release(hand, action); _controller_consumed.erase(hand + "/" + action); return "handled.scene_prop_release"
-	if action == "grip_click" and _grip_tap.erase(hand): _reveal_ray(hand)
+	if action == "grip_click" and _grip_tap.has(hand): _end_grip_tap(hand)
 	if action == "trigger_click" and _concert_release(hand):
 		controller_bindings.release(hand,action); return "handled.concert_release"
 	if action == "trigger_click" and _release_cabin_gift_press(hand):
@@ -1851,7 +1859,7 @@ func _route_controller_release(action: String, hand: String = "") -> String:
 		puzzle_game.button(action, hand, true); return "routed.puzzle_release"
 	controller_bindings.release(hand, action)
 	if ChineseInput.active():
-		ChineseInput.popup.release_action(hand, action)
+		_release_keyboard(hand, action)
 		_controller_consumed.erase(hand + "/" + action)
 		return "routed.keyboard_release"
 	if action == "trigger_click" and _vr_release_guard.erase(hand):
@@ -1919,7 +1927,7 @@ func _on_pointer_release(action: String, hand: String) -> void:
 		_vr_release_guard.erase(hand); stick_controls.suspend(); return
 	if action == "trigger_click" and (screen_edit_lock.release(hand) or screen_edit_lock.release_guard(hand)): return
 	if ChineseInput.active():
-		ChineseInput.popup.release_action(hand, action)
+		_release_keyboard(hand, action)
 		return
 	if action == "trigger_click" and _vr_release_guard.erase(hand):
 		_controller_consumed.erase(hand + "/" + action)
@@ -2244,6 +2252,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	if hand not in ControllerBindings.HANDS: return "ignored.invalid_hand"
 	if not _controller_allowed(hand): return "blocked.not_focused" if not _input_focused() else "blocked.hand_tracking_owns_input"
 	if pc_desktop and pc_desktop.active:
+		if action == "trigger_click" and _concert_press(hand): return "handled.concert_key"
 		pc_desktop.press_action(hand, action)
 		return "routed.pc"
 	if (toolbox and toolbox.visible) or (doodle and doodle.active):
@@ -2252,8 +2261,11 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 		_controller_consumed[hand + "/" + action] = true
 		return "routed.toolbox"
 	if ChineseInput.active():
+		# A press on the page is not consumed: its click ends on the page even if the keyboard closes first.
+		var on_page: bool = action == "trigger_click" and _hand_menu(hand) != ChineseInput.popup
 		if action == "menu_button" or (action in ControllerBindings.BUTTONS and controller_bindings.press(hand, action)):
 			_on_pointer_button(action, hand)
+		if on_page: return "routed.keyboard_page"
 		_controller_consumed[hand + "/" + action] = true
 		return "routed.keyboard"
 	if _vr_passthrough_active():
@@ -2287,7 +2299,7 @@ func _route_controller_button(action: String, hand: String = "") -> String:
 	# A plain grip on a hidden panel reveals this hand's ray on release; any other key
 	# pressed with it (a chord) keeps playback input invisible as before.
 	if action == "grip_click":
-		if first_press and controller_bindings.down[hand].size() == 1 and _ray_reveal_allowed(): _grip_tap[hand] = true
+		if first_press and controller_bindings.down[hand].size() == 1 and _ray_reveal_allowed(): _grip_tap[hand] = _ray_reveal.has(hand)
 		elif first_press: _grip_tap.erase(hand)
 	elif controller_bindings.down[hand].has("grip_click"):
 		_grip_tap.erase(hand); _ray_reveal.erase(hand)
@@ -2507,7 +2519,7 @@ func _release_browser_a(hand: String) -> bool:
 	if not recent_menu: return false
 	var browser: RefCounted = recent_menu.web_browser
 	if not browser.owns_pointer(hand, "ax_button"): return false
-	var ray: Variant = _ray(hand) if _controller_allowed(hand) and browser.active() and _active_menu() == browser.input_host() else null
+	var ray: Variant = _ray(hand) if _controller_allowed(hand) and browser.active() and _hand_menu(hand) == browser.input_host() else null
 	return browser.release(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.ZERO,
 		ray != null, "ax_button")
 
@@ -3437,7 +3449,8 @@ func _update_interface_move() -> void:
 
 ## Hands whose ray a plain grip revealed with no panel open; each fades on its own idle deadline.
 var _ray_reveal := {}
-## Grips pressed alone with no panel; another key or stick action on that hand drops the entry.
+## Grips pressed alone with no panel, and whether that hand's ray was already shown; another key or
+## stick action on that hand drops the entry.
 var _grip_tap := {}
 
 ## Watching a flat video with no panel: the only state where a grip-revealed ray applies. Immersive
@@ -3453,14 +3466,31 @@ func _reveal_ray(hand: String) -> void:
 	_ray_reveal[hand] = true
 	if controller_feedback: controller_feedback.wake(hand)
 
+## A plain grip shows this hand's ray. In the concert the ray takes the light stick's place, so the
+## next plain grip puts the ray away and the stick is back; a drag keeps the ray it was aimed with.
+func _end_grip_tap(hand: String) -> void:
+	var shown: bool = _grip_tap[hand]
+	_grip_tap.erase(hand)
+	if shown and _concert_active() and concert_environment.lights and not interface_move.capture.get("moved", false): _ray_reveal.erase(hand)
+	else: _reveal_ray(hand)
+
 func _press_keyboard(hand: String, action: String) -> void:
 	if action == "trigger_click":
 		if not _eye_handle_press(hand): _update_menu_pointer(hand, true)
 	elif action == "grip_click":
 		var ray: Variant = _ray(hand)
 		if ray != null: ChineseInput.popup.begin_grip(hand, ray[0], ray[1])
+	elif action == "ax_button" and hand == "right_hand": _press_browser_a(_hand_menu(hand), hand)
 	elif action in ["by_button", "menu_button"]: ChineseInput.popup.navigate_back()
 	stick_controls.suspend()
+
+func _release_keyboard(hand: String, action: String) -> void:
+	ChineseInput.popup.release_action(hand, action)
+	# The press may be the page's, made before the keyboard opened or beside it.
+	var page := _hand_menu(hand)
+	if action != "trigger_click" or page == ChineseInput.popup: return
+	var ray: Variant = _ray(hand)
+	page.release_pointer(hand, ray[0] if ray != null else Vector3.ZERO, ray[1] if ray != null else Vector3.ZERO, ray != null)
 
 func _on_pointer_button(action: String, hand: String, pinch: Dictionary = {}) -> void:
 	if pc_desktop and pc_desktop.active:
@@ -3690,7 +3720,7 @@ func _process_main(delta: float) -> void:
 			_refresh_session_controls()
 		_update_hand_input(delta)
 		pc_desktop.tick(delta)
-		if _concert_active(): concert_environment.cheer(delta,null,null,true)
+		_update_concert_hands(delta)
 		_sync_scene_film()
 		if pc_desktop.active:
 			pc_desktop.screen.apply_style(screen_style.pc,pc_desktop.state in ["live","controls","quit_stream","settings","keyboard","scene"])
@@ -4080,6 +4110,12 @@ func _process_stick_input(left: Vector2, right: Vector2, delta: float) -> String
 	if not screen_edit_lock.capture.is_empty(): stick_controls.suspend(); return "blocked.screen_edit_capture"
 	if ChineseInput.active():
 		stick_controls.suspend(); immersive_sticks.suspend()
+		var page := _keyboard_page()
+		if page:
+			var amount := 0.0
+			for stick in [["left_hand", left.y], ["right_hand", right.y]]:
+				if absf(stick[1]) > absf(amount) and _hand_menu(stick[0]) == page: amount = stick[1]
+			page.stick_scroll(amount, delta)
 		return "routed.keyboard"
 	if scene_props and scene_props.holding():
 		scene_props.sticks(left, right, delta); stick_controls.suspend(); immersive_sticks.suspend(); return "routed.scene_prop"
@@ -4395,7 +4431,7 @@ func _input_focused() -> bool:
 func _controller_allowed(hand: String) -> bool:
 	if not _input_focused(): return false
 	if _external_press: return true
-	if controller_presence.blocks_hand_route(hand): return false
+	if controller_presence.blocks_hand_route(hand) or controller_presence.absent(hand): return false
 	if controller_presence.suppresses_gestures(hand): return true
 	# Query current data too: XR input signals may arrive before our process callback.
 	return not HandPointer.is_optical(_hand_tracker(hand)) and not HandPointer.is_hand_profile(_hand_action_tracker(hand)) \
@@ -4404,6 +4440,7 @@ func _controller_allowed(hand: String) -> bool:
 func _controller_ray(hand: String) -> Variant:
 	var controller := left_controller if hand == "left_hand" else right_controller
 	if not controller or not controller.get_is_active() or not controller.get_has_tracking_data(): return null
+	if controller_presence.absent(hand): return null
 	var pose := controller.get_pose()
 	if not pose or pose.tracking_confidence == XRPose.XR_TRACKING_CONFIDENCE_NONE: return null
 	return [controller.global_position, -controller.global_basis.z]
@@ -4436,6 +4473,7 @@ func _update_hand_input(delta: float) -> void:
 	var space_hand := gaze_pinch.space_pro and gaze_pinch.paused
 	var other_pico := _pico_wrist_aim and (not gaze_pinch.enabled() or gaze_pinch.paused)
 	var inputs := {}
+	if input_visuals: controller_presence.note_models(input_visuals.model_ready(), delta)
 	for hand in ["left_hand", "right_hand"]: controller_presence.update(hand, delta)
 	if _mouse_tracker and xr_origin and _input_focused():
 		var head: Variant = _head_pose()
@@ -4718,8 +4756,10 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 	if ChineseInput.active():
 		pinch_reach.update(inputs, _head_pose(), XRServer.world_scale, _gripless)
 		for hand in inputs:
-			if inputs[hand].get("cancelled", false): ChineseInput.popup.cancel_pointer(hand)
-			elif inputs[hand].get("released", false): ChineseInput.popup.release_action(hand, "trigger_click")
+			if inputs[hand].get("cancelled", false):
+				ChineseInput.popup.cancel_pointer(hand)
+				if _keyboard_page(): _keyboard_page().cancel_pointer(hand)
+			elif inputs[hand].get("released", false): _release_keyboard(hand, "trigger_click")
 			elif inputs[hand].get("pressed", false): _on_pointer_button("trigger_click", hand)
 			if not ChineseInput.active(): break
 		return
@@ -4728,9 +4768,12 @@ func _dispatch_hand_input(inputs: Dictionary, _delta: float = 1.0 / 72.0) -> voi
 		pinch_reach.update(inputs, _head_pose(), XRServer.world_scale, _gripless)
 		for hand in inputs:
 			if inputs[hand].get("cancelled",false):
+				if concert_environment: concert_environment.cancel_console(hand)
 				if hand == pc_desktop._pointer_hand: pc_desktop._release_all()
-			elif inputs[hand].get("released",false): pc_desktop.release_action(hand,"trigger_click")
-			elif inputs[hand].get("pressed",false): pc_desktop.press_action(hand,"trigger_click")
+			elif inputs[hand].get("released",false):
+				if not _concert_release(hand): pc_desktop.release_action(hand,"trigger_click")
+			elif inputs[hand].get("pressed",false):
+				if not (_picture_pinch_allowed(hand) and _concert_press(hand)): pc_desktop.press_action(hand,"trigger_click")
 			if not pc_desktop.active: break
 		return
 	if doodle and doodle.active:
@@ -6053,6 +6096,7 @@ func _adjust_wrap(operation: String) -> void:
 		"recenter": photo.wrap.recenter()
 		"defaults": photo.wrap.restore_defaults()
 		"height", "width": photo.wrap.set_fit(operation)
+		"scroll", "paged": photo.wrap.set_paged(operation == "paged")
 		_: if operation.begins_with("preset_"): photo.wrap.set_preset(float(operation.trim_prefix("preset_")))
 	photo.changed.emit()
 	_save_photo_adjustments()
@@ -6096,7 +6140,7 @@ func _press_held(hand: String) -> bool:
 	return _trigger_held(hand) or (hand_pointers.has(hand) and hand_pointers[hand].down)
 
 func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
-	var menu := _active_menu()
+	var menu := _hand_menu(hand)
 	# Playback controls forward both hands to their attached library. Clearing the
 	# child between those updates discards the other hand's dwell and hover state.
 	var attached_library: bool = menu is PlayerMenu and is_instance_valid(recent_menu) and recent_menu.visible and recent_menu.get_parent() == menu
@@ -6107,6 +6151,9 @@ func _update_menu_pointer(hand: String, pressed: bool = false) -> bool:
 	if not menu or hand not in ["left_hand", "right_hand"]:
 		return false
 	var ray: Variant = _ray(hand)
+	var page := _keyboard_page()
+	# One dot for each hand: the keyboard or the page under it, whichever the ray is not on, shows none.
+	if page: (page if menu == ChineseInput.popup else ChineseInput.popup).update_pointer(hand, Vector3.ZERO, Vector3.ZERO, false)
 	_aim_menu(menu, hand)
 	if attached_library: _aim_menu(recent_menu, hand)
 	menu.idle_dot = true
@@ -7041,7 +7088,7 @@ func _on_photo_adjustment(key: String, value: Variant) -> void:
 	if not photo_active or not is_finite(float(value)): return
 	_menu_touched_ms = Time.get_ticks_msec()
 	match key:
-		"wrap_before", "wrap_after", "wrap_turn", "wrap_size", "wrap_distance", "wrap_gap":
+		"wrap_before", "wrap_after", "wrap_turn", "wrap_size", "wrap_distance", "wrap_gap", "wrap_speed":
 			if not photo.gallery.wrapping(): return
 			match key:
 				"wrap_before": photo.wrap.set_edge("from", -float(value))
@@ -7050,6 +7097,7 @@ func _on_photo_adjustment(key: String, value: Variant) -> void:
 				"wrap_size": photo.wrap.set_size(float(value))
 				"wrap_distance": photo.wrap.set_distance(float(value))
 				"wrap_gap": photo.wrap.set_gap(float(value))
+				"wrap_speed": photo.wrap.set_speed(float(value))
 			photo.changed.emit()
 		"gallery_scale":
 			photo.gallery.set_view_scale(float(value)); photo.changed.emit()
@@ -7556,6 +7604,28 @@ func _active_menu() -> Node3D:
 	if pc_desktop and pc_desktop.visible: return pc_desktop
 	if toolbox and toolbox.visible: return toolbox
 	if ChineseInput.active(): return ChineseInput.popup
+	return _menu_under_keyboard()
+
+## The web page the in-app keyboard types into. The keyboard takes only the hands that aim at it, so the
+## page can be clicked and scrolled beside it, as under a system keyboard (user, 2027-01-01). Null for
+## every other text field: there the keyboard has both hands.
+func _keyboard_page() -> Node3D:
+	if not ChineseInput.active() or ChineseInput.popup.owner_id != "browser" or _active_menu() != ChineseInput.popup: return null
+	if not recent_menu or not recent_menu.web_browser.active(): return null
+	var page: Node3D = recent_menu.web_browser.input_host()
+	return page if page.has_method("holds") and _menu_under_keyboard() == page else null
+
+## The menu this hand works. With a keyboard over a page, a press keeps its side until it ends, whatever
+## the ray crosses; otherwise the ray decides, and one that is lost is the keyboard's.
+func _hand_menu(hand: String) -> Node3D:
+	var page := _keyboard_page()
+	if page == null: return _active_menu()
+	if page.holds(hand): return page
+	if ChineseInput.popup.holds(hand): return ChineseInput.popup
+	var ray: Variant = _ray(hand)
+	return page if ray != null and ChineseInput.popup.ray_hit(ray[0], ray[1]).is_empty() else ChineseInput.popup
+
+func _menu_under_keyboard() -> Node3D:
 	if doodle and doodle.active and not doodle.music_open: return doodle.panel
 	if scenery_menu and scenery_menu.visible: return scenery_menu
 	if model_viewer and model_viewer.active and model_viewer_bar.visible: return model_viewer_bar
@@ -7960,7 +8030,6 @@ const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
-const DepthSteady := preload("res://scripts/depth_steady.gd")
 ## Where the 2D to 3D depth model runs: the user's choice, else the CPU, on PICO Space Pro the GPU.
 var depth_gpu_default := false
 var _depth_gpu_default_read := false
@@ -7988,7 +8057,6 @@ func _apply_model_settings(plugin: Object) -> void:
 	var depth_cpu := _depth_backend() == DepthBackend.CPU
 	if PlatformMethods.supports(plugin, "set_depth_backend"): plugin.set_depth_backend(depth_cpu)
 	if PlatformMethods.supports(plugin, "set_depth_model"): plugin.set_depth_model(DepthModel.load_value(settings) == DepthModel.OWN)
-	if DepthSteady.offered(plugin): plugin.set_depth_steady(DepthSteady.load_value(settings))
 	if PlatformMethods.supports(plugin, "set_matte_backend"):
 		plugin.set_matte_backend(_matte_backend() == MatteBackend.CPU)
 	if not depth_cpu and PlatformMethods.supports(plugin, "warm_depth"): plugin.warm_depth()
@@ -8655,12 +8723,6 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 				if recent_menu:
 					recent_menu.web_browser.set_depth_model(depth_model)
 					recent_menu.refresh()
-				if is_instance_valid(player_menu): player_menu.refresh()
-		DepthSteady.KEY:
-			if DepthSteady.offered(platform_plugin) and bool(value) != DepthSteady.load_value(settings):
-				settings.set_value("video", DepthSteady.KEY, bool(value)); settings.save(settings_path)
-				platform_plugin.set_depth_steady(bool(value)) # The running conversion changes with its next frame.
-				DiagnosticLog.record("depth_steady", {"new": bool(value)})
 				if is_instance_valid(player_menu): player_menu.refresh()
 		DepthBackend.KEY:
 			var backend := DepthBackend.normalize(value, depth_gpu_default)
@@ -9363,7 +9425,7 @@ func _on_player_setting(key: String, value: Variant) -> void:
 		"subtitle_delay", "secondary_subtitle_delay":
 			if value is Dictionary and not video.commit_subtitle_delay(float(value.value), str(value.source_uri), str(value.get("subtitle_key", "__current__"))):
 				if is_instance_valid(player_menu): player_menu.refresh()
-		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthMotion.KEY, DepthFullSize.KEY, DepthModel.KEY, DepthSteady.KEY, DepthBackend.KEY, MatteBackend.KEY, MatteModel.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
+		"alpha_keep_background", "alpha_mask_blend", "seek_mode", "hdr_to_sdr", "depth_render", "depth_edge_steady", "depth_edge_fade", DepthMotion.KEY, DepthFullSize.KEY, DepthModel.KEY, DepthBackend.KEY, MatteBackend.KEY, MatteModel.KEY, "video_auto_3d", "depth_text_protection", "subtitle_distance", "subtitle_follow_view", "stereo_focus_mode", "subtitle_position", "subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line": _on_setting_changed(key, value)
 		"viewing_eye": video.set_viewing_eye(int(value))
 		"auto_vertical": video.set_auto_vertical(bool(value))
 		"spatial_auto_disparity": video.set_spatial_auto_disparity(bool(value))
@@ -9482,6 +9544,8 @@ func _on_chinese_keyboard_opened() -> void:
 	stick_controls.suspend(); interface_move.cancel(); _video_control_tap.clear()
 	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu]:
 		if menu: menu.clear_pointer_visuals()
+	if recent_menu:
+		for window in recent_menu.web_browser.windows.values(): window.clear_pointer_visuals()
 
 func _on_depth_strength(strength: float, for_photo: bool) -> void:
 	var viewer: Node3D = photo if for_photo else video
@@ -9728,7 +9792,6 @@ func _menu_state() -> Dictionary:
 	result[DepthMotion.KEY] = DepthMotion.load_value(settings)
 	result[DepthFullSize.KEY] = DepthFullSize.load_enabled(settings, modern_gpu)
 	result[DepthModel.KEY] = DepthModel.load_value(settings)
-	if DepthSteady.offered(platform_plugin): result[DepthSteady.KEY] = DepthSteady.load_value(settings)
 	result[DepthBackend.KEY] = _depth_backend()
 	result[MatteBackend.KEY] = _matte_backend()
 	result[MatteModel.KEY] = MatteModel.load_value(settings)
@@ -9787,6 +9850,7 @@ func _menu_error() -> String:
 		"PERMISSION_LOST", "LOCAL_DOCUMENT_PERMISSION_LOST": error = "File access lost. Select the video again (PERMISSION_LOST)."
 		"MISSING", "LOCAL_DOCUMENT_MISSING": error = "Video no longer exists. Select another file (MISSING)."
 		"LOCAL_DOCUMENT_PROVIDER_FAILED": error = "The system file provider could not open this file. Try again."
+		"LOCAL_DOCUMENT_NO_VOLUME": error = PlaybackErrors.REASONS.volume_absent
 		"TIMEOUT", "LOCAL_DOCUMENT_TIMEOUT": error = "File access timed out. Try opening again."
 		"UNREADABLE", "LOCAL_DOCUMENT_UNREADABLE": error = "Unable to read the video. Select another file."
 	if _usb_takeover_offer(): error = USB_TAKEOVER_ERROR
@@ -10428,13 +10492,21 @@ func _process_cinema_move_stick(left: Vector2, right: Vector2, delta: float) -> 
 	elif _cinema_stick_direction.y < 0: turn.y = -1
 	host.poll_sticks(left, turn, delta)
 
+## Raising the seated view turns the tracking frame about the eyes without taking the viewer anywhere.
+var _tilting_view := false
+
+## The scene took the viewer elsewhere: another seat, a step, in or out of a hall. What they keep around
+## them comes along; the film on the scene's own screen stays where it is.
 func _on_cinema_view_relocated(previous: Transform3D, current: Transform3D) -> void:
-	if pc_desktop and pc_desktop.active and pc_desktop.screen.cinema.is_empty():
-		pc_desktop.screen.global_transform = current * previous.affine_inverse() * pc_desktop.screen.global_transform
+	var motion := current * previous.affine_inverse()
+	_carry_menus(motion)
+	view_follow.carry_windows(motion)
+	for pictures in [video.get("pip") if video else null, airplay_session.pip if airplay_session else null]:
+		if pictures: pictures.relocate_view(motion)
+	_carry_watched(previous, current)
 	# The gallery and its expanded picture are world-fixed siblings of the XR origin.
 	# Carry both, including the saved flat pose while a panorama temporarily hides the room.
 	if photo_active and photo and not photo.local_uri.is_empty():
-		var motion := current * previous.affine_inverse()
 		photo.gallery.transform_layout(motion)
 		photo.set_flat_world_pose(motion * photo.global_transform * photo.flat_pose)
 	# The beach lands the viewer after its scene loads, far from where menus were placed.
@@ -10447,6 +10519,28 @@ func _on_cinema_view_relocated(previous: Transform3D, current: Transform3D) -> v
 	if not interface_move.capture.is_empty() and interface_move.capture.targets.any(func(target): return browser.windows.values().has(target.get("node"))):
 		interface_move.cancel()
 	browser.relocate_view(previous, current)
+
+## Open menus move with the tracking frame, so a slider being dragged stays under the ray. A pinned one
+## stays where it was pinned when the viewer goes elsewhere, and only follows the view being raised.
+func _carry_menus(motion: Transform3D) -> void:
+	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, pc_desktop]:
+		if not menu or not menu.visible or (menu == recent_menu and _library_is_attached()): continue
+		var pinned: bool = menu.space_locked()
+		if pinned and not _tilting_view: continue
+		menu.global_transform = motion * menu.global_transform
+		if pinned:
+			menu.set_meta("space_pose", menu.global_transform)
+			menu.set_meta("space_head", _head_pose())
+
+## What is being read or watched in front of the viewer rather than on the scene's screen. The view is
+## raised to bring that up with the scene, so it stays with the scene then.
+func _carry_watched(previous: Transform3D, current: Transform3D) -> void:
+	portrait_screen.relocate_view(self, previous, current, not _tilting_view)
+	if _tilting_view: return
+	var motion := current * previous.affine_inverse()
+	if book and book.active: book.relocate_view(motion)
+	var lock: Variant = video.get("space_lock") if video else null
+	if lock and lock.anchor != null: lock.anchor = motion * lock.anchor
 
 func _on_cinema_environment_changed() -> void:
 	_apply_beach_curve()
@@ -11762,26 +11856,17 @@ func _view_tilt_host() -> Object:
 func _set_cinema_view_tilt(degrees: int) -> void:
 	var host := _view_tilt_host()
 	if not host or not _input_focused() or _head_pose() == null: return
-	var previous := xr_origin.global_transform
+	_tilting_view = true
 	host.set_view_tilt(degrees)
-	if host in [grand_cinema_environment, concert_environment, terrace_environment]: _move_tilt_menus(previous, xr_origin.global_transform)
+	_tilting_view = false
 	_refresh_session_controls()
 
-## Rooms also level and restore the view on movement and visibility changes.
+## Rooms are moved to the viewer, so only the tilt moves the tracking frame in them. They also level
+## and restore the view on movement and visibility changes.
 func _on_room_view_relocated(previous: Transform3D, current: Transform3D) -> void:
+	_tilting_view = true
 	_on_cinema_view_relocated(previous, current)
-	_move_tilt_menus(previous, current)
-
-func _move_tilt_menus(previous: Transform3D, current: Transform3D) -> void:
-	# Move the open controls with the tracking frame so the slider stays
-	# under the ray. The browser handles its own controls via view_relocated.
-	var delta := current * previous.affine_inverse()
-	for menu in [recent_menu, video_menu, photo_menu, music_menu, scenery_menu, pc_desktop]:
-		if not menu or not menu.visible or (menu == recent_menu and _library_is_attached()): continue
-		menu.global_transform = delta * menu.global_transform
-		if menu.space_locked():
-			menu.set_meta("space_pose", menu.global_transform)
-			menu.set_meta("space_head", _head_pose())
+	_tilting_view = false
 
 ## The viewer may be looking down at the button. Re-anchor position only,
 ## without turning the room or restoring screen and menu defaults.
@@ -13365,9 +13450,6 @@ func _on_display_debug_command(_id: int, payload: String) -> void:
 			# Debug: which depth model runs, as the settings row does it.
 			_on_setting_changed(DepthModel.KEY, str(command.depth_model))
 			print("VP_DEPTH_MODEL %s cold=%s" % [DepthModel.load_value(settings), video.model_cold()])
-		if command.has("depth_steady"):
-			_on_setting_changed(DepthSteady.KEY, bool(command.depth_steady))
-			print("VP_DEPTH_STEADY %s" % DepthSteady.load_value(settings))
 		if command.has("depth_backend"):
 			# The one exception: where the depth model runs, switched and saved exactly as the settings do it.
 			_on_setting_changed(DepthBackend.KEY, str(command.depth_backend))

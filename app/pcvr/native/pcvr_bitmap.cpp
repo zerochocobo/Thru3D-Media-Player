@@ -27,7 +27,8 @@ struct Input {
 #include "pcvr_compose.inc"
 }
 
-Array PcvrStorage::bitmap_file(String path) {
+// An IDX can hold several languages. [number] is the one to read, as the file counts them; -1 is the first.
+Array PcvrStorage::bitmap_file(String path,int number) {
     String ext=path.get_extension().to_lower();
     if((ext!="sup" && ext!="idx") || path.length()<7 || path.length()>4096 ||
        path.substr(1,2)!=":/" || path.substr(2).contains(":") || path.contains("\\") ||
@@ -41,7 +42,7 @@ Array PcvrStorage::bitmap_file(String path) {
     AVStream *stream=nullptr;
     for(unsigned i=0;i<in.format->nb_streams;++i){
         auto s=in.format->streams[i];
-        if(s->codecpar->codec_id==(ext=="idx"?AV_CODEC_ID_DVD_SUBTITLE:AV_CODEC_ID_HDMV_PGS_SUBTITLE)){
+        if(s->codecpar->codec_id==(ext=="idx"?AV_CODEC_ID_DVD_SUBTITLE:AV_CODEC_ID_HDMV_PGS_SUBTITLE) && (number<0 || ext=="sup" || s->id==number)){
             stream=s;break;
         }
     }

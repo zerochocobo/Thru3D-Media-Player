@@ -77,7 +77,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Depth") != "1" or not self.authorized():
             return self.send(403)
         rows = [(self.path,True)]
-        if self.path == "/dav/":
+        if self.path == "/dav/pictures/":
+            rows += [("/dav/pictures/reel"+n,False) for n in (".mp4",".idx",".sub")]
+        elif self.path == "/dav/":
             rows.extend([("/dav/sub/",True),("/other/bad.mp4",False),("/dav/sub/nested.mp4",False)])
         else:
             rows.append(("/dav/sub/clip%20%2B%20%2520.mp4",False))
@@ -148,6 +150,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(302,Location=f"http://localhost:{self.server.server_port}/moved.srt")
         if path in ("/Videos/movie/version/Subtitles/3/Stream.srt", "/Videos/movie/version/Subtitles/4/Stream.srt"):
             return self.send(200,b"1\n00:00:00,000 --> 00:00:04,000\nBeside\n")
+        if path in ("/Videos/movie/version/Subtitles/6/Stream.sup", "/dav/pictures/reel.idx", "/dav/pictures/reel.sub"):
+            self.server.drawn.append(path.rsplit(".",1)[1])
+            return self.send(200,(self.server.samples/{"sup":"synthetic-pgs.sup","idx":"synthetic-two.idx","sub":"synthetic-two.sub"}[self.server.drawn[-1]]).read_bytes())
         if path == "/dav/sub/Who%3F%20%22Me%22%3A%201%2A2.strm":
             return self.send(200,b"clip + %20.mp4\r\n")
         if path == "/dav/sub/clip%20%2B%20%2520.danmaku.xml":
@@ -192,6 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                 {"Id":"version","Path":"/media/Sample.mp4","MediaStreams":[{"Type":"Audio","IsExternal":True,"Index":5,"Path":"/media/Sample.si.mix.m4a","DeliveryUrl":"/Videos/movie/version/Audio/5.m4a"},
                     {"Type":"Subtitle","IsExternal":True,"IsTextSubtitleStream":True,"Index":3,"DisplayTitle":"Chinese","Language":"chi"},
                     {"Type":"Subtitle","IsExternal":True,"IsTextSubtitleStream":True,"Index":4,"DisplayTitle":"English","Language":"eng"},
+                    {"Type":"Subtitle","IsExternal":True,"Codec":"pgssub","Index":6,"Path":"/media/Sample.chi.sup","Language":"chi"},
                     {"Type":"Subtitle","IsExternal":False,"IsTextSubtitleStream":True,"Index":2}]},{"Id":"other"},
                 {"Id":"direct","Protocol":"Http","Path":base+"direct.mp4"},
                 {"Id":"fallback","Protocol":"Http","Path":base+"unavailable.mp4"}]})
@@ -202,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.attempts.add("unexpected server fallback")
                 return self.send(400)
         sound = path in ("/dav/sub/clip%20%2B%20%2520.si.mix.m4a", "/Videos/movie/version/Audio/5.m4a")
-        if not sound and path not in ("/cast.mp4", "/Videos/movie/stream", "/dav/sub/clip%20%2B%20%2520.mp4"):
+        if not sound and path not in ("/cast.mp4", "/Videos/movie/stream", "/dav/sub/clip%20%2B%20%2520.mp4", "/dav/pictures/reel.mp4"):
             return self.send(404)
         data = self.server.sound if sound else self.server.clip
         if sound: self.server.sounds.add(path)
@@ -222,6 +228,7 @@ def main(engine, project, sample):
         server.poster = Path(sample).with_name("pcvr-photo.png").read_bytes()
         server.sound = (Path(sample).parent / "web-stream/other.m4a").read_bytes()
         server.sounds = set()
+        server.samples, server.drawn = Path(sample).parent, []
         server.reads = []
         server.attempts = set()
         server.stars = []

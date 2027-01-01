@@ -3881,6 +3881,9 @@ func _choose(row: Dictionary) -> void:
 		if book_pdf: collections.selected_entry.kind = "book"
 		remember_playback_context(str(row.uri))
 		_return_to_experience = experience_open()
+		# Two films of one name have the same address: say which row was pressed.
+		if str(row.uri).begins_with("cloud://") and PlatformMethods.supports(platform, "media_cloud_choose"):
+			platform.media_cloud_choose(str(row.uri), str(row.get("cloud_id", "")))
 		dismiss()
 		chosen.emit(str(row.uri), str(row.title))
 	elif row.has("smb_server"):

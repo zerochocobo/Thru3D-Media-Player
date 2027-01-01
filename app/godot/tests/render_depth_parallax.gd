@@ -69,6 +69,20 @@ func _run() -> void:
 					var actual := source - 128.0
 					if absf(actual - expected) > 2.0:
 						failures.append("eye %d row %d: source offset %.1f px, expected %.1f" % [eye, row, actual, expected])
+	# Each eye reads its own half of the map: left all near, right all far.
+	for y in 32:
+		for x in 128:
+			mask.set_pixel(x, y, Color(1.0 if x < 64 else 0.0, 0, 0))
+	material.set_shader_parameter("alpha_texture", ImageTexture.create_from_image(mask))
+	material.set_shader_parameter("depth_convergence", CONVERGENCE)
+	material.set_shader_parameter("depth_shift", 0.035)
+	for eye in 2:
+		var own := await _row_values(viewport, material, true, eye)
+		var wanted := (-1.0 if eye == 0 else 1.0) * ((1.0 if eye == 0 else 0.0) - CONVERGENCE) * 0.035 * 0.5 * WIDTH
+		for row in [32, 96]:
+			var moved := _locate(reference[row], own[row][128]) - 128.0
+			if absf(moved - wanted) > 1.0:
+				failures.append("eye %d row %d read the other eye's map: %.1f px, expected %.1f" % [eye, row, moved, wanted])
 	for failure in failures:
 		push_error(failure)
 	print("Depth parallax desktop render: %s (%d failures). XR multiview and Android not tested." % ["passed" if failures.is_empty() else "FAILED", failures.size()])

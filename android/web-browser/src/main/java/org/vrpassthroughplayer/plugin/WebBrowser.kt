@@ -2646,9 +2646,10 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                         if (customKeyboard) captureKeyboardEditor(tab)
                         publish(); return
                     }
-                    keyboardShowSerial++; keyboardSession.close(); tab.keyboardVisible = false
+                    keyboardShowSerial++; keyboardSession.leave(tab.id, SystemClock.uptimeMillis()); tab.keyboardVisible = false
                     tab.editing = false; tab.editor = null; publish()
-                } else if (customKeyboard) captureKeyboardEditor(tab)
+                } else if (customKeyboard && (tab.keyboardManual || keyboardSession.renews(tab.id, SystemClock.uptimeMillis())))
+                    captureKeyboardEditor(tab)
             }
             override fun showSoftInput(session: GeckoSession) {
                 if (!owns(session)) return
@@ -2667,7 +2668,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
                     publish(); return
                 }
                 if (!customKeyboard) system.hideSoftInput(session)
-                keyboardShowSerial++; keyboardSession.close(); tab.keyboardVisible = false
+                keyboardShowSerial++; keyboardSession.leave(tab.id, SystemClock.uptimeMillis()); tab.keyboardVisible = false
                 tab.editing = false; tab.editor = null; publish()
             }
             override fun updateSelection(session: GeckoSession, start: Int, end: Int, composingStart: Int, composingEnd: Int) {
@@ -2704,9 +2705,7 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
     private fun editKeyboard(target: WebBrowserKeyboardSession.Target, command: String, value: String) {
         val tab = current() ?: return
         if (!active || tab.id != target.tab || tab.window != target.window || tab.navigation != target.navigation) return
-        if (command == "close") {
-            tab.session.setFocused(false); hideInput(); publish(); return
-        }
+        if (command == "close") { closeCustomKeyboard(); return }
         if (value.length > 2048 || '\u0000' in value) return
         val editor = tab.editor
         if (editor == null || !tab.editing) {
@@ -2927,7 +2926,9 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
             return@dispatch
         }
         if (command == "close") {
-            tab.session.setFocused(false); hideInput(); publish(); return@dispatch
+            if (customKeyboard) closeCustomKeyboard()
+            else { tab.session.setFocused(false); hideInput(); publish() }
+            return@dispatch
         }
         if (!tab.editing) {
             if (tab.keyboardManual) pageKeyboardInput(tab, command, text)
@@ -2968,6 +2969,16 @@ class WebBrowser(private val activity: () -> Activity?) : AutoCloseable {
         // This attached host exposes Gecko's editor directly to the system keyboard.
         // Field values and passwords never travel through the Godot UI snapshot.
         view.requestFocus()
+    }
+
+    /**
+     * Puts the in-app keyboard away and leaves the page its focus, as a system keyboard does. Taking the
+     * focus folded the page's suggestion list, and the next tap gave it back, which brought the keyboard
+     * up again under that tap. A touch of the other hand's goes on.
+     */
+    private fun closeCustomKeyboard() {
+        val touch = downTime
+        hideInput(); downTime = touch; publish()
     }
 
     private fun hideInput() {

@@ -210,6 +210,11 @@ const AVInputFormat *avformat_thru3d_mkv_header_format(void)
             flags = once(flags, '--enable-libbluray --pkg-config-flags=--static',
                          '--enable-libbluray --enable-libdvdnav --enable-libdvdread --pkg-config-flags=--static')
             builder_script.write_text(flags)
+        # Saved loops are MP4: only it says which eye is where, keeps Dolby Vision's record and hides the pictures before A.
+        flags = builder_script.read_text()
+        if '--enable-muxer=mov,mp4,' not in flags:
+            flags = once(flags, '--enable-muxer=mov,matroska,mpegts', '--enable-muxer=mov,mp4,matroska,mpegts')
+            builder_script.write_text(flags)
     mpv_script = ffmpeg.parents[1] / 'scripts/mpv.sh'
     if mpv_script.is_file():
         flags = mpv_script.read_text()

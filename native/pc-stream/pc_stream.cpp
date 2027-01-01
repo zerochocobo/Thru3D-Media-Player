@@ -346,6 +346,8 @@ API jintArray JNICALL PC(stats)(JNIEnv* env, jobject) {
                      psTrail.order.repaired, psTrail.order.missing, psTrail.queue.dry, psTrail.queue.trimmed,
                      // The vibration messages of a computer are counted in the same place.
                      active ? padShakes.load() : psTrail.rumbles.load(), psTrail.waves,
+                     // A PS5 only: packets of the picture, and how many of them were lost.
+                     psActive ? static_cast<jint>(psPackets.sent) : 0, psActive ? static_cast<jint>(psPackets.lost) : 0,
 #endif
     };
     constexpr jsize count = sizeof(values) / sizeof(values[0]);

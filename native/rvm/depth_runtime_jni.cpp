@@ -21,18 +21,22 @@
 #include <sys/system_properties.h>
 #include <jni.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // MNN fork (tools/mnn/patch_mnn_vrpp.py): GPU priority of OpenCL runtimes created next on this thread.
@@ -50,6 +54,10 @@ constexpr const char* kCpuModelAsset = "depth-mnn/depth_cpu.mnn"; // 320x192, fo
 // The project's own video model (VideoDepthProfiles.kt), with the same picture and map sizes as the two above.
 constexpr const char* kOwnModelAsset = "depth-mnn/thru3d_depth.mnn"; // 384x224, for GPU sessions
 constexpr const char* kOwnCpuModelAsset = "depth-mnn/thru3d_depth_cpu.mnn"; // 320x192, for CPU sessions
+// The own model with a memory of the frames before (Depth::Memory), for videos and pages since 2027-01-01. Without its memory
+// it gives the same maps as the two above; it has the same picture and map sizes.
+constexpr const char* kMemoryModelAsset = "depth-mnn/thru3d_memory.mnn";
+constexpr const char* kMemoryCpuModelAsset = "depth-mnn/thru3d_memory_cpu.mnn";
 // Its output says how deep a scene is, so a shallower one is not stretched to the whole parallax (DepthStabilizer::set_floor).
 constexpr float kOwnFloor = 0.8f;
 constexpr const char* kPhotoFastModelAsset = "depth-mnn/photo_fast.mnn";
@@ -67,8 +75,6 @@ std::vector<char> read_model(const std::string& path) {
     return data;
 }
 
-// How the own model's maps are held from frame to frame (DepthStabilizer::set_grow). Off unless a test build asks for it.
-std::atomic<bool> grow_wanted{false};
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -90,7 +96,8 @@ std::string text(JNIEnv* env, jstring value) {
 
 std::string video_asset(JNIEnv* env, jstring value) {
     auto path = text(env, value);
-    require(path == kOwnModelAsset || path == kOwnCpuModelAsset || path == kCompatibleModelAsset || path == kCpuModelAsset,
+    require(path == kOwnModelAsset || path == kOwnCpuModelAsset || path == kCompatibleModelAsset || path == kCpuModelAsset ||
+            path == kMemoryModelAsset || path == kMemoryCpuModelAsset,
             "Unknown video depth profile");
     return path;
 }
@@ -177,6 +184,45 @@ std::string build_tag() {
     return tag;
 }
 
+/** One thread that works on the CPU while the calling one is busy with the model. Made by the first job, so it has the priority
+ * of the thread that gives them. */
+class Beside {
+public:
+    ~Beside() {
+        if (!worker_.joinable()) return;
+        { std::lock_guard<std::mutex> lock(mutex_); closing_ = true; }
+        changed_.notify_all();
+        worker_.join();
+    }
+    template <typename Job> void start(Job job) {
+        { std::lock_guard<std::mutex> lock(mutex_); job_ = std::move(job); busy_ = true; }
+        if (!worker_.joinable()) worker_ = std::thread([this] { work(); });
+        changed_.notify_all();
+    }
+    void wait() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait(lock, [this] { return !busy_; });
+    }
+private:
+    void work() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            changed_.wait(lock, [this] { return closing_ || busy_; });
+            if (closing_) return;
+            lock.unlock();
+            job_();
+            lock.lock();
+            busy_ = false;
+            changed_.notify_all();
+        }
+    }
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::function<void()> job_;
+    std::thread worker_;
+    bool busy_ = false, closing_ = false;
+};
+
 struct Depth final {
     std::shared_ptr<MNN::Interpreter> net;
     MNN::Session* session = nullptr;
@@ -186,7 +232,7 @@ struct Depth final {
     int width = 0, height = 0, gpu_ops = 0;
     std::vector<std::string> host_ops;
     double prepare_ms = 0, last_ms = 0, stabilize_ms = 0;
-    double upload_ms = 0, dispatch_ms = 0, readback_ms = 0;
+    double upload_ms = 0, dispatch_ms = 0, readback_ms = 0, cuts_ms = 0;
     std::unique_ptr<quest::DepthStabilizer> stabilizer;
     quest::PictureBars bars; // video only: burned-in letterbox of the model input (GPU stage)
     quest::DepthInputLift lift; // video only: exposure of the model input (GPU stage)
@@ -201,7 +247,26 @@ struct Depth final {
     bool vit = false; // DA2 photo graph; the fast photo graph is ZipDepth
     int mode = 0;
     int cpu = 0; // threads of a CPU session (cpu_threads); 0: the GPU
-    bool own = false; // Thru3D video model, the present one or [next]
+    bool own = false; // Thru3D video model
+
+    /** A graph that is given what it kept of the frames before (r1i..r3i -> r1o..r3o) and told whether that belongs to this
+     * scene ([alive]; at 0 it sees the picture alone). Infer stage only, apart from the stabilizer. */
+    struct Memory {
+        static constexpr int count = 3;
+        MNN::Tensor* in[count] = {};
+        MNN::Tensor* out[count] = {};
+        MNN::Tensor* alive = nullptr;
+        std::unique_ptr<MNN::Tensor> host[count], kept_host[count], alive_host;
+        std::vector<float> kept_map;
+        std::unique_ptr<quest::DepthCuts> cuts;
+        bool filled = false; // there is a last frame: [out] holds what is kept of it
+        bool on_host = false; // or [host], after a cut that was none
+        int scene = 0;       // one more with every scene: stabilize() starts over when it changes, also if frames between were dropped
+        uint64_t suspected = 0, kept = 0;
+    };
+    std::unique_ptr<Memory> memory;
+    Beside beside; // for infer_frame, which waits for it: what it uses outlives the job
+    int stabilized_scene = -1; // CPU stage
 
     Depth(const void* model, size_t bytes, const std::string& cache, bool for_photo = false, bool for_vit = false, int threads = 0)
         : photo(for_photo), vit(for_vit) {
@@ -246,6 +311,7 @@ struct Depth final {
         src_host.reset(new MNN::Tensor(src, MNN::Tensor::CAFFE));
         out_host.reset(new MNN::Tensor(out, MNN::Tensor::CAFFE));
         std::memset(src_host->host<float>(), 0, src_host->size());
+        if (!photo) find_memory();
         // A LOW-priority Vulkan photo run is slow on Quest 2 (5 s for the DA2 graph it used to load),
         // and the audit is one more run before the first picture. Placement depends on this library, the model and the device:
         // one passed audit per installed build is recorded beside the program cache.
@@ -262,6 +328,39 @@ struct Depth final {
         prepare_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     }
     ~Depth() { if (net && session) net->releaseSession(session); }
+
+    void find_memory() {
+        const auto& inputs = net->getSessionInputAll(session);
+        const auto& outputs = net->getSessionOutputAll(session);
+        if (!inputs.count("alive")) return;
+        auto found = std::make_unique<Memory>();
+        found->alive = inputs.at("alive");
+        found->alive_host.reset(new MNN::Tensor(found->alive, MNN::Tensor::CAFFE));
+        for (int i = 0; i < Memory::count; ++i) {
+            const auto name = "r" + std::to_string(i + 1);
+            require(inputs.count(name + "i") && outputs.count(name + "o"), "Depth memory missing");
+            found->in[i] = inputs.at(name + "i"); found->out[i] = outputs.at(name + "o");
+            require(found->in[i]->shape() == found->out[i]->shape(), "Depth memory size differs");
+            found->host[i].reset(new MNN::Tensor(found->in[i], MNN::Tensor::CAFFE));
+            found->kept_host[i].reset(new MNN::Tensor(found->in[i], MNN::Tensor::CAFFE));
+        }
+        found->cuts = std::make_unique<quest::DepthCuts>(width, height);
+        memory = std::move(found);
+        feed_memory(Keep::none, false);
+    }
+    enum class Keep { none, last, host };
+    /** Every input is written before every run: a session may reuse their storage. */
+    void feed_memory(Keep from, bool alive) {
+        auto& m = *memory;
+        for (int i = 0; i < Memory::count; ++i) {
+            if (from == Keep::last && cpu == 0) { m.in[i]->copyFromHostTensor(m.out[i]); continue; } // device to device, as the matting model's
+            if (from == Keep::none) std::memset(m.host[i]->host<float>(), 0, m.host[i]->size());
+            if (from == Keep::last) m.out[i]->copyToHostTensor(m.host[i].get());
+            m.in[i]->copyFromHostTensor(m.host[i].get());
+        }
+        m.alive_host->host<float>()[0] = alive ? 1.f : 0.f;
+        m.alive->copyFromHostTensor(m.alive_host.get());
+    }
 
     void audit() {
         src->copyFromHostTensor(src_host.get());
@@ -282,8 +381,8 @@ struct Depth final {
         }
     }
 
-    void infer(const float* rgb, bool video = false) {
-        const auto start = std::chrono::steady_clock::now();
+    /** The picture as the model gets it, in src_host. */
+    void stage(const float* rgb, bool video) {
         const size_t plane = static_cast<size_t>(width) * height;
         std::memcpy(src_host->host<float>(), rgb, plane * 3 * sizeof(float));
         if (video) {
@@ -295,6 +394,10 @@ struct Depth final {
             }
             if (lift_enabled) input_gain = lift.apply(src_host->host<float>(), width, height, picture[0], picture[1], picture[2], picture[3]);
         }
+    }
+
+    /** src_host -> out_host. */
+    void run(std::chrono::steady_clock::time_point start) {
         src->copyFromHostTensor(src_host.get());
         const auto uploaded = std::chrono::steady_clock::now();
         require(net->runSession(session) == MNN::NO_ERROR, "MNN depth inference failed");
@@ -306,29 +409,92 @@ struct Depth final {
         readback_ms = std::chrono::duration<double, std::milli>(finished - dispatched).count();
     }
 
+    /** One picture by itself: what the graph kept is neither used nor carried on. */
+    void infer(const float* rgb) {
+        const auto start = std::chrono::steady_clock::now();
+        stage(rgb, false);
+        if (memory) { feed_memory(Keep::none, false); memory->filled = memory->on_host = false; }
+        run(start);
+    }
+
+    /** The next frame of a video. [content]: the picture inside a letterboxed input, a width of 0 for all of it. Returns the
+     * number of the scene for stabilize(), or -1 where the stabilizer finds the cuts itself. */
+    int infer_frame(const float* rgb, bool reset, int frame_step, const std::array<int, 4>& content) {
+        const auto start = std::chrono::steady_clock::now();
+        stage(rgb, true);
+        if (!memory) { run(start); return -1; }
+        auto& m = *memory;
+        const auto& seen = bars.picture();
+        int x0 = seen[0], y0 = seen[1], x1 = x0 + seen[2], y1 = y0 + seen[3];
+        const int l = std::max(x0, content[0]), t = std::max(y0, content[1]);
+        const int r = std::min(x1, content[0] + content[2]), b = std::min(y1, content[1] + content[3]);
+        if (r > l && b > t) { x0 = l; y0 = t; x1 = r; y1 = b; } // as DepthVideoProbe does for the stabilizer
+        const bool first = reset || !m.filled;
+        if (first) { m.cuts->reset(); ++m.scene; }
+        m.cuts->set_content(x0, y0, x1 - x0, y1 - y0);
+        // Nearly every frame goes on with its scene: the model runs as if this one did, and the look for a cut beside it costs no
+        // time of its own. Only where that looks like one the picture is also run alone.
+        bool suspect = false;
+        double looked = 0;
+        beside.start([&] {
+            const auto begun = std::chrono::steady_clock::now();
+            suspect = m.cuts->suspect(src_host->host<float>(), frame_step) && !first;
+            looked = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
+        });
+        try {
+            feed_memory(first ? Keep::none : m.on_host ? Keep::host : Keep::last, !first);
+            run(start);
+        } catch (...) { beside.wait(); throw; }
+        beside.wait();
+        cuts_ms = looked;
+        m.on_host = false;
+        bool cut = false;
+        if (suspect) {
+            ++m.suspected;
+            const float* map = out_host->host<float>();
+            m.kept_map.assign(map, map + static_cast<size_t>(width) * height);
+            for (int i = 0; i < Memory::count; ++i) m.out[i]->copyToHostTensor(m.kept_host[i].get()); // the run overwrites both
+            feed_memory(Keep::none, false);
+            run(std::chrono::steady_clock::now());
+            cut = m.cuts->confirm(out_host->host<float>());
+            if (!cut) {
+                ++m.kept;
+                std::copy(m.kept_map.begin(), m.kept_map.end(), out_host->host<float>());
+                for (int i = 0; i < Memory::count; ++i) std::swap(m.host[i], m.kept_host[i]);
+                m.on_host = true;
+            }
+        }
+        m.filled = true;
+        if (cut) ++m.scene;
+        m.cuts->settle(cut, out_host->host<float>());
+        return m.scene;
+    }
+
     /** rgb: float32 CHW in [0, 1]. near: float32 HxW in [0, 1], 1 = nearest. */
     void process(const float* rgb, float* near, bool reset, int frame_step) {
         require(!photo, "Video processing needs the video depth model");
         const auto started = std::chrono::steady_clock::now();
-        infer(rgb, true);
+        const int scene = infer_frame(rgb, reset, frame_step, {});
         const auto& picture = bars.picture();
-        stabilize(out_host->host<float>(), rgb, near, reset, frame_step, picture[0], picture[1], picture[2], picture[3]);
+        stabilize(out_host->host<float>(), rgb, near, reset, frame_step, picture[0], picture[1], picture[2], picture[3], scene);
         last_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     }
 
-    /** GPU stage of the pipelined video path: raw relative inverse depth, HxW. */
-    void infer_raw(const float* rgb, float* raw) {
+    /** GPU stage of the pipelined video path: raw relative inverse depth, HxW. Returns the scene (infer_frame). */
+    int infer_raw(const float* rgb, float* raw, bool reset, int frame_step, const std::array<int, 4>& content) {
         require(!photo, "Video processing needs the video depth model");
         const auto started = std::chrono::steady_clock::now();
-        infer(rgb, true);
+        const int scene = infer_frame(rgb, reset, frame_step, content);
         std::memcpy(raw, out_host->host<float>(), static_cast<size_t>(width) * height * sizeof(float));
         last_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        return scene;
     }
 
     /** CPU stage: frames in source order (a skipped frame only counts in frame_step). */
     void stabilize(const float* raw, const float* rgb, float* near, bool reset, int frame_step,
-                   int cx = 0, int cy = 0, int cw = 0, int ch = 0) {
+                   int cx, int cy, int cw, int ch, int scene) {
         if (!stabilizer) {
+            reset = true;
             stabilizer = std::make_unique<quest::DepthStabilizer>(width, height);
             // Preserve the validated video smoothing rate while replacing the model.
             // Skipped source frames still count, so faster inference does not slow convergence.
@@ -346,7 +512,7 @@ struct Depth final {
             stabilizer->set_floor(!own ? 0.f : __system_property_get("debug.vrpp.depth.floor", least) > 0 ? std::strtof(least, nullptr) : kOwnFloor);
             char far_ease[PROP_VALUE_MAX] = {};
             stabilizer->set_far_ease(own && !(__system_property_get("debug.vrpp.depth.far", far_ease) > 0 && far_ease[0] == '0'));
-            // A/B: adb shell setprop debug.vrpp.depth.grow 1 | 0 decides in place of the setting (set_depth_steady, test builds).
+            // A/B: adb shell setprop debug.vrpp.depth.grow 1 | 0. Otherwise only with the model that has a memory: the two were measured together.
             char grow[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.depth.grow", grow) > 0) grow_forced = grow[0] == '1' ? 1 : 0;
             // A/B of the scene lock (on by default): adb shell setprop debug.vrpp.depth.still_hold 0 restores the
@@ -359,8 +525,11 @@ struct Depth final {
             if (__system_property_get("debug.vrpp.depth.carry_gate", carry) > 0) stabilizer->set_carry_full(std::strtof(carry, nullptr));
         }
         stabilizer->set_content(cx, cy, cw, ch);
-        stabilizer->set_grow(own && (grow_forced < 0 ? grow_wanted.load(std::memory_order_relaxed) : grow_forced == 1));
+        stabilizer->set_grow(own && (grow_forced < 0 ? memory != nullptr : grow_forced == 1));
+        stabilizer->set_ruler(memory != nullptr);
         if (reset) stabilizer->reset();
+        stabilizer->set_cut(scene < 0 ? -1 : !reset && scene != stabilized_scene ? 1 : 0);
+        stabilized_scene = scene;
         const auto inferred = std::chrono::steady_clock::now();
         stabilizer->process(raw, rgb, frame_step, near);
         stabilize_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - inferred).count();
@@ -407,6 +576,7 @@ const float* checked_rgb(JNIEnv* env, jobject rgb, size_t plane) {
 std::string infer_stages(const Depth& depth) {
     std::ostringstream json;
     json << "\"upload_ms\":" << depth.upload_ms << ",\"dispatch_ms\":" << depth.dispatch_ms << ",\"readback_wait_ms\":" << depth.readback_ms;
+    if (depth.memory) json << ",\"cuts_ms\":" << depth.cuts_ms << ",\"suspected\":" << depth.memory->suspected << ",\"kept\":" << depth.memory->kept;
     return json.str();
 }
 std::string stabilize_stages(const Depth& depth) {
@@ -419,11 +589,6 @@ std::string stabilize_stages(const Depth& depth) {
     return json.str();
 }
 } // namespace
-
-extern "C" JNIEXPORT void JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_growMaps(JNIEnv*, jclass, jboolean enabled) {
-    grow_wanted.store(enabled == JNI_TRUE, std::memory_order_relaxed);
-}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_DepthNative_cachePathAsset(JNIEnv* env, jclass, jobject assets, jstring directory, jstring modelAsset) {
@@ -442,7 +607,9 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_createAsset(JNIEnv* env, jclass,
         const void* data = AAsset_getBuffer(model.get());
         const auto bytes = static_cast<size_t>(AAsset_getLength64(model.get()));
         auto depth = std::make_shared<Depth>(data, bytes, cache_path(data, bytes, text(env, directory)), false, false, threads);
-        depth->own = path == kOwnModelAsset || path == kOwnCpuModelAsset;
+        const bool remembers = path == kMemoryModelAsset || path == kMemoryCpuModelAsset;
+        depth->own = remembers || path == kOwnModelAsset || path == kOwnCpuModelAsset;
+        require((depth->memory != nullptr) == remembers, "Depth model memory differs from its profile");
         std::lock_guard<std::mutex> guard(registry_mutex);
         const jlong handle = next_handle++;
         registry.emplace_back(handle, std::move(depth));
@@ -490,7 +657,7 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_describe(JNIEnv* env, jclass, jl
         const auto depth = find(handle);
         std::ostringstream json;
         json << "{\"width\":" << depth->width << ",\"height\":" << depth->height << ",\"gpu_mode\":" << depth->mode << ",\"priority\":" << depth_priority(depth->photo) << ",\"prepare_ms\":" << depth->prepare_ms
-             << ",\"model\":\"" << (depth->vit ? "DA2 Small" : depth->own ? "Thru3D" : "ZipDepth base") << "\",\"precision\":\"" << (quest::mnn_uses_vulkan() ? "fp32" : "fp16") << "\""
+             << ",\"model\":\"" << (depth->vit ? "DA2 Small" : depth->memory ? "Thru3D with memory" : depth->own ? "Thru3D" : "ZipDepth base") << "\",\"precision\":\"" << (quest::mnn_uses_vulkan() ? "fp32" : "fp16") << "\""
              << ",\"backend\":\"" << (depth->cpu > 0 ? "MNN_CPU" : quest::mnn_uses_vulkan() ? "MNN_Vulkan" : "MNN_OpenCL") << "\",\"cpu_threads\":" << depth->cpu
              << ",\"gpu_ops\":" << depth->gpu_ops << ",\"cpu_fallback_ops\":" << depth->host_ops.size() << '}';
         return env->NewStringUTF(json.str().c_str());
@@ -718,19 +885,20 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_process(JNIEnv* env, jclass, jlo
 
 /** Pipelined video GPU stage: rgb -> raw inverse depth. One call at a time per handle. */
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_infer(JNIEnv* env, jclass, jlong handle, jobject rgb, jobject raw) {
+Java_org_vrpassthroughplayer_plugin_DepthNative_infer(JNIEnv* env, jclass, jlong handle, jobject rgb, jobject raw,
+                                                     jboolean reset, jint frameStep, jint x, jint y, jint width, jint height) {
     try {
         const auto depth = find(handle);
         std::unique_lock<std::mutex> guard(depth->operation, std::try_to_lock);
         require(guard.owns_lock(), "Depth runtime busy; no requests queued");
         const size_t plane = static_cast<size_t>(depth->width) * depth->height;
         const float* input = checked_rgb(env, rgb, plane);
-        depth->infer_raw(input, direct(env, raw, plane));
+        const int scene = depth->infer_raw(input, direct(env, raw, plane), reset == JNI_TRUE, frameStep < 1 ? 1 : frameStep, {x, y, width, height});
         const auto& picture = depth->bars.picture();
         std::ostringstream json;
         json << "{\"state\":\"" << (depth->closed.load() ? "stale" : "ready") << "\",\"depth_ms\":" << depth->last_ms
              << ",\"picture\":[" << picture[0] << ',' << picture[1] << ',' << picture[2] << ',' << picture[3] << ']'
-             << ",\"input_gain\":" << depth->input_gain << ",\"stages\":{" << infer_stages(*depth) << "}}";
+             << ",\"input_gain\":" << depth->input_gain << ",\"scene\":" << scene << ",\"stages\":{" << infer_stages(*depth) << "}}";
         return env->NewStringUTF(json.str().c_str());
     } catch (const std::exception& error) { fail(env, error.what()); return nullptr; }
 }
@@ -738,14 +906,14 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_infer(JNIEnv* env, jclass, jlong
 /** Pipelined video CPU stage, in source order; may run while the next frame infers. */
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_vrpassthroughplayer_plugin_DepthNative_stabilize(JNIEnv* env, jclass, jlong handle, jobject raw, jobject rgb, jobject near,
-                                                         jboolean reset, jint frameStep, jint x, jint y, jint width, jint height) {
+                                                         jboolean reset, jint frameStep, jint x, jint y, jint width, jint height, jint scene) {
     try {
         const auto depth = find(handle);
         require(!depth->photo, "Video processing needs the video depth model");
         std::lock_guard<std::mutex> post(depth->post);
         const size_t plane = static_cast<size_t>(depth->width) * depth->height;
         depth->stabilize(direct(env, raw, plane), direct(env, rgb, plane * 3), direct(env, near, plane),
-                         reset == JNI_TRUE, frameStep < 1 ? 1 : frameStep, x, y, width, height);
+                         reset == JNI_TRUE, frameStep < 1 ? 1 : frameStep, x, y, width, height, scene);
         std::ostringstream json;
         json << "{\"state\":\"" << (depth->closed.load() ? "stale" : "ready") << "\",\"stabilize_ms\":" << depth->stabilize_ms
              << ",\"shift_x\":" << depth->stabilizer->last_dx() << ",\"shift_y\":" << depth->stabilizer->last_dy()

@@ -1,6 +1,7 @@
-"""Linux/WSL integration: interrupt production FFmpeg I/O, then export with a fresh control.
+"""Linux/WSL integration: interrupt production FFmpeg I/O, then export with a fresh control. Also that a film
+whose sound ends early is not read to its end for a loop near its beginning.
 
-Requires the host libraries from Test-OriginalClipHost.sh and the avc.mp4 fixture from
+Requires the host libraries from Test-OriginalClipHost.sh and the avc.mp4 and early-silence.mkv fixtures from
 Test-OriginalCapture.py prepare. All generated sources/results stay under build/.
 """
 import json
@@ -40,6 +41,44 @@ int main(int argc, char** argv) {
 '''
 
 
+def early_silence(binary):
+    """Twelve minutes of pictures, five seconds of sound."""
+    data = (ROOT / "build/output/original-capture/early-silence.mkv").read_bytes()
+    sent = [0]
+
+    class Film(BaseHTTPRequestHandler):
+        def do_GET(self):
+            begin = int(self.headers.get("Range", "bytes=0-").split("=")[1].split("-")[0])
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {begin}-{len(data) - 1}/{len(data)}")
+            self.send_header("Content-Length", str(len(data) - begin))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            try:
+                for at in range(begin, len(data), 16384):
+                    self.wfile.write(data[at:at + 16384])
+                    sent[0] += min(16384, len(data) - at)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Film)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        result = subprocess.run([str(binary), f"http://127.0.0.1:{server.server_port}/film.mkv", str(OUT / "early-silence.output"), "copy"],
+                                text=True, capture_output=True, timeout=60)
+    finally:
+        server.shutdown()
+        server.server_close()
+    report = json.loads(result.stdout)
+    assert report["state"] == "saved", report
+    # Socket buffers hold some megabytes that were sent and never read.
+    assert sent[0] < len(data) * 0.6, f"read {sent[0]} of {len(data)} bytes for a loop of two seconds"
+    return sent[0], len(data)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     source = OUT / "cancel-host.cpp"
@@ -51,6 +90,8 @@ def main():
                     str(source), *["-L" + str(path) for path in directories],
                     "-lavformat", "-lavcodec", "-lavutil",
                     "-Wl,-rpath," + ":".join(map(str, directories)), "-o", str(binary)], check=True)
+    read, whole = early_silence(binary)
+    print(f"Sound that ends early: {read} of {whole} bytes read")
     entered, release = threading.Event(), threading.Event()
 
     class StalledSource(BaseHTTPRequestHandler):

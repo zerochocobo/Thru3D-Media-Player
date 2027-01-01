@@ -134,6 +134,17 @@
     "credit": "Useful Sensors, Inc. (Moonshine AI) · MIT"
   },
   {
+    "id": "tinyasr",
+    "name": "TinyASR",
+    "license": "Apache-2.0",
+    "assets": [
+      "tinyasr/NOTICE.txt",
+      "tinyasr/MODEL-NOTICE.txt",
+      "tinyasr/LICENSE"
+    ],
+    "credit": "TinyASR authors · Apache-2.0; trained on YODAS v3 (ESPnet, CC BY 3.0)"
+  },
+  {
     "id": "sensevoice-small",
     "name": "SenseVoiceSmall (FunAudioLLM / FunASR)",
     "license": "FunASR Model License 1.1",

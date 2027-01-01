@@ -61,6 +61,9 @@ internal class CloudStreamSource(
         }
     }
     fun readAheadStats(): Map<String, Long>? = sharedReadAhead?.stats()
+    override fun releaseIdle() { sharedReadAhead?.releaseIdle() }
+    /** Names these bytes (IsoMetadataMemory.key), set where the film may be taken over from a task that reads it. */
+    @Volatile var mediaKey = ""
     private val origin = OriginReadState()
     /** Response wait for a range, then for its one retry after a stall (tests shorten both). */
     internal var readTimeouts = READ_TIMEOUT_MS to RETRY_READ_TIMEOUT_MS

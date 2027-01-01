@@ -163,7 +163,7 @@ func _effect(kind: String, enabled: bool, web: Object, cpu: bool) -> bool:
 		pixels = _web_pair.limited if updated else PackedByteArray()
 	if not pixels.is_empty():
 		var pair := Image.create_from_data(dim.x*2,dim.y,false,Image.FORMAT_R8,pixels)
-		var map := pair.get_region(Rect2i(Vector2i.ZERO,dim))
+		var map := pair if is_depth else pair.get_region(Rect2i(Vector2i.ZERO,dim)) # depth: one for each eye
 		if not is_depth:
 			if _packed_mask: _packed_mask.update(pair)
 			else: _packed_mask = ImageTexture.create_from_image(pair)

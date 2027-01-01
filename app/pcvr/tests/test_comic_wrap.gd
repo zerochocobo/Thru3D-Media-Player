@@ -158,6 +158,7 @@ func browsing() -> void:
 	check(place()>at+0.02,"Dragging up moves them on")
 	send({"kind":"mouse","buttons":0})
 	check(not wrap.has_capture() and not bar.visible,"A drag is no click")
+	await paged(bar)
 	# Far along and back again, faster than pages can be read.
 	for target in [6,0,5,2,6]:
 		wrap.jump(target)
@@ -172,6 +173,56 @@ func browsing() -> void:
 	photo.close_image()
 	await process_frame
 	check(wrap.pages.pages.is_empty(),"Closed")
+
+## Degrees from straight ahead to the top of the page being read, or of the one after it.
+func top(at: int) -> float:
+	for cell in wrap._walk(-40.0,40.0):
+		if cell.at==at: return rad_to_deg(cell.from/wrap._k())
+	return INF
+
+## Held for a while, read by the player's own frames; then in the middle again.
+func stick(value: Vector2,seconds: float) -> float:
+	var from := place()
+	app._debug_sticks["right_hand"] = [Vector2.ZERO,Time.get_ticks_msec()+200]
+	await create_timer(0.15).timeout
+	app._debug_sticks["right_hand"] = [value,Time.get_ticks_msec()+int(seconds*1000)]
+	await create_timer(seconds+0.45).timeout
+	app._debug_sticks.erase("right_hand")
+	return place()-from
+
+## The stick's speed, and a page at a time.
+func paged(bar: Node) -> void:
+	wrap.jump(1)
+	check(await until(here),"The long page")
+	var slow := await stick(Vector2(0,-1),1.0)
+	wrap.set_speed(3.0)
+	var fast := await stick(Vector2(0,-1),1.0)
+	check(slow>0.03 and fast>slow*2.0,"Three times the speed moves it further, %.3f and %.3f of a page"%[slow,fast])
+	wrap.set_speed(1.0)
+	wrap.jump(2)
+	check(await until(here),"The page after it")
+	app._show_player_menu()
+	await process_frame
+	bar._activate(bar.PHOTO_LAYOUT)
+	bar._activate(bar.PHOTO_WRAP_LAYOUT+STRIP)
+	bar._activate(bar.PHOTO_WRAP_PAGED)
+	check(wrap.by_page(),"Page by page from the layouts")
+	bar.dismiss()
+	await process_frame
+	for page in [[1,3],[1,4],[-1,3],[-1,2]]:
+		photo.navigate(page[0])
+		await create_timer(0.5).timeout
+		# The third page is a little longer than the window: it has a second stop on the way.
+		if page[1]==3 and page[0]==1 and absf(top(3)+12.0)>0.5:
+			photo.navigate(1)
+			await create_timer(0.5).timeout
+		if page[1]!=2: check(absf(top(page[1])+12.0)<0.5,"Page %d begins where pages begin, at %.1f"%[page[1],top(page[1])])
+	check(top(2)<=-11.5 and top(3)>0.0,"and back into the one before, at %.1f"%top(2))
+	wrap.jump(3)
+	check(await until(here),"An ordinary page")
+	await stick(Vector2(0,-1),0.3)
+	check(absf(top(4)+12.0)<0.5,"One push of the stick, one page, at %.1f"%top(4))
+	wrap.restore_defaults()
 
 func shot() -> Image:
 	for index in 5: await RenderingServer.frame_post_draw

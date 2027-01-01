@@ -426,11 +426,11 @@ func test_player() -> void:
 	desktop.active=true
 	desktop.screen.cinema=main.pc_projection()
 	desktop.screen.visible=true
-	main._sync_concert_film()
+	main._sync_scene_film()
 	check(not desktop.screen.cinema.is_empty() and not host._model.stage.get_node("MainPoster").visible and not host._model.screens.is_processing(),"blank backing behind a projected desktop")
 	check(not performers.visible,"trio leaves during projection")
 	desktop.screen.cinema={}
-	main._sync_concert_film()
+	main._sync_scene_film()
 	check(host._model.stage.get_node("MainPoster").visible,"floating desktop releases projection")
 	desktop.active=false
 	desktop.screen.cinema=old_panel

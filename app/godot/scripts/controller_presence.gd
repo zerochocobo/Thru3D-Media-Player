@@ -11,9 +11,16 @@ const ANALOG := 0.1
 ## Palm to grip pose is a few centimetres while held; a hand beside a controller set down is further.
 const HOLD_METRES := 0.12
 const PALM_FLAGS := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID
+## Both models load together (1333 records, 12 logs with two controllers); this is margin for a slow one.
+const ABSENT_SECONDS := 1.0
 var _anchor := {}
 var _idle := {}
+var _no_model := {}
+var _absent := {}
+var _used := {}
 var pico := OS.has_feature("pico")
+## Space Pro only: every other PICO reports a controller that is switched off as untracked.
+var space_pro := false
 
 func engaged(hand: String) -> bool: return _idle.has(hand)
 
@@ -22,16 +29,43 @@ func controllers_only() -> bool: return pico and not _idle.is_empty()
 
 func suppresses_gestures(hand: String) -> bool: return controllers_only() or engaged(hand)
 
+## With one controller switched on, Space Pro reports the other hand as a tracked controller too.
+## Only the runtime's own models tell them apart: it has none for the one that is not there.
+func absent(hand: String) -> bool:
+	return _absent.has(hand) and _physical_profile(XRServer.get_tracker(hand) as XRPositionalTracker)
+
+## `ready`: which hands have a drawable runtime model. A controller the runtime has no model for is
+## believed as soon as it is used, until that hand is tracked bare. The absent verdict outlives a spell
+## of hand tracking, so nothing flashes.
+func note_models(ready: Dictionary, delta: float) -> void:
+	if not space_pro: return
+	for hand in ready:
+		var tracker := XRServer.get_tracker(hand) as XRPositionalTracker
+		if ready[hand]:
+			_absent.erase(hand); _used.erase(hand); _no_model.erase(hand)
+		elif not _physical_profile(tracker): _used.erase(hand); _no_model.erase(hand)
+		elif _analog_active(tracker): _believe(hand)
+		elif _used.has(hand) or not ready.get("right_hand" if hand == "left_hand" else "left_hand", false): _no_model.erase(hand)
+		else:
+			_no_model[hand] = float(_no_model.get(hand, 0.0)) + delta
+			if _no_model[hand] >= ABSENT_SECONDS: _absent[hand] = true
+
+func _believe(hand: String) -> void:
+	_used[hand] = true
+	_absent.erase(hand); _no_model.erase(hand)
+
 func blocks_hand_route(hand: String) -> bool:
 	return controllers_only() and not _physical_profile(XRServer.get_tracker(hand) as XRPositionalTracker)
 
 ## A button signal can arrive before this frame's update.
 func touch(hand: String) -> void:
-	if _candidate(XRServer.get_tracker(hand) as XRPositionalTracker) != null: _idle[hand] = 0.0
+	var tracker := XRServer.get_tracker(hand) as XRPositionalTracker
+	if _physical_profile(tracker): _believe(hand)
+	if _candidate(tracker) != null: _idle[hand] = 0.0
 
 func update(hand: String, delta: float) -> void:
 	var tracker := XRServer.get_tracker(hand) as XRPositionalTracker
-	var pose: Variant = _candidate(tracker)
+	var pose: Variant = null if absent(hand) else _candidate(tracker)
 	if pose == null:
 		_anchor.erase(hand); _idle.erase(hand)
 		return

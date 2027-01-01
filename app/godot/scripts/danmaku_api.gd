@@ -336,7 +336,9 @@ func _send(action: String, path: String, data := {}, again := false) -> void:
 static func _request(host: Node, base: String, path: String, data: Dictionary, done: Callable) -> HTTPRequest:
 	var http := HTTPRequest.new()
 	host.add_child(http)
-	http.use_threads = true
+	# Never on HTTPRequest's own thread: giving up on a request, or its time running out, then holds the
+	# whole player until the server answers, and waiting for the answer keeps one core fully busy.
+	http.use_threads = false
 	http.max_redirects = 0
 	http.timeout = TIMEOUT
 	http.body_size_limit = 16 * 1024 * 1024

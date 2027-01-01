@@ -37,4 +37,15 @@ class VideoDepthProfilesTest {
             assertEquals(zip.shape, own.shape); assertEquals(zip.threads, own.threads)
         }
     }
+
+    /** It gives way to the model without where it cannot run, with buffers already made for it. */
+    @Test fun theModelWithAMemoryTakesTheSamePicturesOnTheSameThreads() {
+        assertEquals("depth-mnn/thru3d_memory.mnn", VideoDepthProfiles.forBackend(cpu = false, own = true, memory = true).asset)
+        assertEquals("depth-mnn/thru3d_memory_cpu.mnn", VideoDepthProfiles.forBackend(cpu = true, own = true, memory = true).asset)
+        for (cpu in listOf(true, false)) {
+            val memory = VideoDepthProfiles.forBackend(cpu, true, memory = true); val own = VideoDepthProfiles.forBackend(cpu, true)
+            assertEquals(own.shape, memory.shape); assertEquals(own.threads, memory.threads)
+            assertEquals("ZipDepth has none", VideoDepthProfiles.forBackend(cpu, false), VideoDepthProfiles.forBackend(cpu, false, memory = true))
+        }
+    }
 }

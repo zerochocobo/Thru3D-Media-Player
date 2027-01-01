@@ -14,7 +14,8 @@ internal object Mp4BoxCheck {
 
     /** [incomplete]: the walk reached the end of the data, or a header that cannot be one, without an index. */
     /** [blank]: the file begins with nothing but zeros, and holds no disc image either. */
-    data class Result(val line: String, val index: Boolean, val incomplete: Boolean, val blank: Boolean = false, val archive: Boolean = false)
+    data class Result(val line: String, val index: Boolean, val incomplete: Boolean, val blank: Boolean = false, val archive: Boolean = false,
+        /** Why the system would not open a file by its path: EACCES, ENOENT, EIO. */ val errno: String = "")
 
     private fun number(data: ByteArray, at: Int, bytes: Int): Long {
         var value = 0L
@@ -113,6 +114,8 @@ internal object Mp4BoxCheck {
         val head = read(0, HEAD)
         var blank = false
         var archive = false
+        // A descriptor is looked at through /proc, which may be refused although the player's own handle reads on.
+        val errno = if (source == "file") Regex("E[A-Z0-9]{2,15}$").find(head.error)?.value.orEmpty() else ""
         val line = buildString {
             append("File head check: source=").append(source).append(" size=").append(head.total)
             if (head.error.isNotEmpty() || head.status !in setOf(0, 200, 206) || head.bytes.isEmpty()) {
@@ -137,7 +140,7 @@ internal object Mp4BoxCheck {
             if (kind != "text" && kind !in FILLERS)
                 append(" hex=").append(head.bytes.take(HEAD_HEX).joinToString("") { "%02x".format(it.toInt() and 0xff) })
         }
-        return Result(line, false, false, blank, archive)
+        return Result(line, false, false, blank, archive, errno)
     }
 
     internal fun reader(path: String, timeoutMs: Int): Pair<String, (Long, Int) -> DiscVolumeCheck.Read>? = when {

@@ -88,6 +88,8 @@ internal class InterleaveReadCache(private val source: StreamSource,
         var owner: Demand? = null
         /** Filled outside the gate by the owner only. */
         val io = ByteArray(64 * 1024)
+        /** The player left while this was being read: the connection ends with that read. */
+        var leaving = false
     }
     init { require(windowCount in 1..4 && upstreams in 0..windowCount && windowBytes >= scratch.size && maxForwardGapBytes in 0..windowBytes && readAheadBytes in scratch.size..windowBytes && readAheadBudgetMs in 1..500) }
 
@@ -112,6 +114,16 @@ internal class InterleaveReadCache(private val source: StreamSource,
             "reader_opens" to opens, "capacity_bytes" to windows.size.toLong() * windowBytes,
             "active_readers" to windows.count { it.reader != null }.toLong(),
             "audio_payload_bytes" to (audioPackets?.sizeBytes() ?: 0L), "audio_cached_bytes" to audioCachedBytes.get())
+    }
+    /** Windows belong to the source, so one that only a closed film used would hold its connection for as long as a
+     * whole-film task goes on reading the same source. Whoever still needs one of them opens it again. */
+    override fun releaseIdle() = lock.withLock {
+        windows.forEach { if (it.owner == null) retire(it) else it.leaving = true }
+        upstreamCap = upstreams // What took up the other place may have been the film.
+    }
+    private fun retire(window: Window) {
+        window.leaving = false
+        runCatching { window.reader?.close() }; window.reader = null
     }
     fun cachedAudioEnd(offset: Long): Long? = lock.withLock { audioPackets?.end(offset) }
 
@@ -193,7 +205,7 @@ internal class InterleaveReadCache(private val source: StreamSource,
                         if (window != null) {
                             window.owner = demand
                             try { return miss(window, offset, buffer, length, demand).also { arrived(offset, offset + it) } }
-                            finally { window.owner = null; ioDone.signalAll() }
+                            finally { window.owner = null; if (window.leaving) retire(window); ioDone.signalAll() }
                         }
                         // Every usable origin is busy. Preempt only a stalled read, and not the
                         // one that fetches what this reader waits for.
@@ -418,6 +430,9 @@ internal class AdaptiveInterleaveSource(private val source: StreamSource,
     override fun shareReadAhead(onRead: (Int) -> Unit) = source.shareReadAhead(onRead)
     override fun retainAudio(spans: List<AudioReadSpan>) { if(cache==null)source.retainAudio(spans) else cache?.retainAudio(spans) }
     override val sharedReadAheadActive get() = source.sharedReadAheadActive
+    override fun releaseIdle() { synchronized(this) { releaseParked() }; source.releaseIdle() }
+    /** The film's name while others may read along, else empty. */
+    val sharedMedia get() = if (closed || !source.sharedReadAheadActive) "" else (source as? CloudStreamSource)?.mediaKey.orEmpty()
     override fun readSnapshot(): Map<String,Long> = source.readSnapshot() + (cache?.readSnapshot()?.mapKeys {"view_"+it.key} ?: emptyMap())
     @Volatile private var cache: InterleaveReadCache? = null
     @Volatile private var closed = false

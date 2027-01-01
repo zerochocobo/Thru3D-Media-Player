@@ -202,6 +202,7 @@
     "media_clipboard_text": "()->String direct",
     "media_cloud_browse": "(String,Boolean)->Int direct",
     "media_cloud_cancel": "(Int)->Unit direct",
+    "media_cloud_choose": "(String,String)->Unit direct",
     "media_cloud_directory_page": "(String,Int,Boolean,String,String)->Int direct",
     "media_cloud_page": "(String,Int,Boolean)->Int direct",
     "media_cloud_page_options": "(String,Int,Boolean,String,String,Int,Boolean)->Int direct",
@@ -433,7 +434,6 @@
     "set_depth_model": "(Boolean)->Unit indirect-or-missing",
     "set_depth_motion": "(Int)->Unit indirect-or-missing",
     "set_depth_render_mode": "(String)->Boolean indirect-or-missing",
-    "set_depth_steady": "(Boolean)->Unit indirect-or-missing",
     "set_depth_text_protection": "(Boolean)->Unit indirect-or-missing",
     "set_layer_copy_focus": "(Float,Float,Float,Float,Int,Boolean)->Boolean indirect-or-missing",
     "set_layer_copy_picture": "(FloatArray)->Boolean indirect-or-missing",
@@ -601,11 +601,11 @@
     "SETTINGS"
   ],
   "reviewed_trees": {
-    "android": "e03d7009d74b4b0b27f0cf8d49e58668db2e0d2e",
-    "app/godot": "86db882102e4fff6f726c54368cbf3e78818283c",
-    "native": "61586495424db8d1eac797e7658a8654bb193a16",
-    "cloud/openlist": "fa265b92c4ba22fe6425df6996276de8c909c352",
-    "tools/Build-Player.ps1": "936f1385afab4ca3c82d67f5f542eaad953d7299"
+    "android": "495617d6f7e948b8970a4c9686f65ea8b240cae5",
+    "app/godot": "91a9086a0c3630d1633cf376a5d4ac2d7e9e57b9",
+    "native": "392a20f88a3af3223bdcca4a6236d15ab60c30b7",
+    "cloud/openlist": "528e4a71c22f75f92966793b7ad898f8a276786b",
+    "tools/Build-Player.ps1": "fdd38c0fef67ea023964026c111d6a2dbdd33441"
   },
-  "version": "0.20.16"
+  "version": "0.20.17"
 }

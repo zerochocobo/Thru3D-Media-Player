@@ -395,7 +395,7 @@ func _send(stage: String, url: String, headers: PackedStringArray, method: HTTPC
 		return
 	_request = HTTPRequest.new()
 	_request.timeout = 12.0 if WorkGate.legacy else request_timeout
-	_request.use_threads = true
+	_request.use_threads = false # cancelling a threaded request waits for the server
 	_request.body_size_limit = 2 * 1024 * 1024
 	_request.max_redirects = 0 # Inspect redirects before forwarding anonymous cookies.
 	photo.add_child(_request)

@@ -15,7 +15,13 @@ internal object VideoDepthProfiles {
     val OWN = Profile("384x224", "depth-mnn/thru3d_depth.mnn")
     val OWN_CPU = Profile("320x192", "depth-mnn/thru3d_depth_cpu.mnn", 2)
 
-    fun forBackend(cpu: Boolean, own: Boolean): Profile = if (own) (if (cpu) OWN_CPU else OWN) else if (cpu) CPU else COMPATIBLE
+    /** The same model with a memory of the frames before, for everything that moves (2027-01-01): the same sizes. The two
+     * above are for single pictures, and for a headset where this graph does not run. */
+    val MEMORY = Profile("384x224", "depth-mnn/thru3d_memory.mnn")
+    val MEMORY_CPU = Profile("320x192", "depth-mnn/thru3d_memory_cpu.mnn", 2)
+
+    fun forBackend(cpu: Boolean, own: Boolean, memory: Boolean = false): Profile =
+        if (own && memory) (if (cpu) MEMORY_CPU else MEMORY) else if (own) (if (cpu) OWN_CPU else OWN) else if (cpu) CPU else COMPATIBLE
 
     /** PICO Neo 3, 4, 4 Pro and Quest 2 can spend GPU time on the stereo pair when depth runs on
      * the CPU. Use the playing session's thread count, including while a backend switch is pending. */

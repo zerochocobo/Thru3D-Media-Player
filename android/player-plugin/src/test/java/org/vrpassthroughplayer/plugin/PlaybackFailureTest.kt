@@ -308,4 +308,58 @@ class PlaybackFailureTest {
         val other = PlaybackFailure.from(org.codelibs.jcifs.smb.impl.SmbException(0xC00000B5.toInt(), false))
         assertNotEquals("not_found", other.reason)
     }
+    @Test fun driveNetworkAndPermissionFailuresAreNamed() {
+        fun reason(error: Throwable, stage: String = "resolving") = PlaybackFailure.from(error, stage).reason
+        // a film from the history, on a drive the app may not read yet.
+        assertEquals("usb_denied", reason(java.io.IOException(UsbClaimPolicy.DENIED)))
+        assertEquals("usb_denied", reason(IllegalStateException("USB access denied")))
+        assertEquals("usb_absent", reason(java.io.IOException(UsbClaimPolicy.ABSENT)))
+        // the system's own words for a drive that is not plugged in.
+        assertEquals("volume_absent", reason(IllegalArgumentException("Failed to determine: java.io.FileNotFoundException: No root for 1A2B-3C4D")))
+        assertEquals("volume_absent", reason(java.io.FileNotFoundException("No root for 1A2B-3C4D")))
+        assertEquals("not_found", reason(java.io.FileNotFoundException("Missing file for 1A2B-3C4D:film.mp4")))
+        for (status in listOf(0xC0000185.toInt(), 0xC000009C.toInt())) {
+            val smb = org.codelibs.jcifs.smb.impl.SmbException(status, null)
+            assertEquals("drive_read_error", reason(java.io.IOException("read", smb), "reading"))
+        }
+        assertEquals("cloud_same_name", reason(CloudFailure("cloud_file_ambiguous")))
+    }
+    /** Distinguish two local subnets from two hosts on the same network. */
+    @Test fun aComputerOnAnotherNetworkIsToldFromOneThatIsSwitchedOff() {
+        fun failed(server: String, headset: String, port: Int = 445) = "failed to connect to /$server (port $port) from /$headset (port 36294) after 5000ms"
+        fun apart(server: String, headset: String, bits: Int? = 24) = SmbNetworks.apart(failed(server, headset)) { bits }
+        assertTrue(apart("192.168.45.1", "172.20.15.6", 28))
+        assertTrue(apart("192.168.1.5", "192.168.2.7"))
+        assertFalse("The same network: switched off", apart("192.168.1.5", "192.168.1.7"))
+        assertFalse("A wider home network", apart("192.168.1.5", "192.168.2.7", 22))
+        assertFalse("A VPN, or an address nobody knows", apart("192.168.1.5", "10.8.0.2", null))
+        assertFalse("Reached through the internet", apart("93.184.216.34", "192.168.1.7"))
+        assertFalse(SmbNetworks.apart(failed("192.168.1.5", "192.168.2.7", 8096)) { 24 })
+        assertFalse(SmbNetworks.apart("Read timed out") { 24 })
+        assertTrue(SmbNetworks.apart("failed to connect to nas.local/192.168.1.5 (port 445) from /172.20.10.2 (port 1) after 5000ms: isConnected failed: EHOSTUNREACH (No route to host)") { 28 })
+        // Without an interface of that address nothing is claimed.
+        assertFalse(SmbNetworks.apart(failed("192.168.45.1", "172.31.255.254")))
+    }
+    /** 8640x4320 at 90 a second, refused before the player's record had the size. */
+    @Test fun aFilmRefusedForItsSizeKeepsItsNumbers() {
+        val status = JSONObject().put("failure_reason", "resolution_unsupported").put("failure_stage", "decoding").put("details", JSONObject())
+        assertFalse(PlaybackFailure.native(status.put("refused_video", JSONObject.NULL)).json().has("video"))
+        val video = PlaybackFailure.native(status.put("refused_video", JSONObject("{\"codec\":\"hevc\",\"width\":\"8640\",\"height\":\"4320\",\"fps\":\"90.000000\"}")))
+            .also { assertEquals("resolution_unsupported", it.reason) }.json().getJSONObject("video")
+        assertEquals(listOf("hevc", 8640, 4320, 90.0), listOf(video.getString("codec"), video.getInt("width"), video.getInt("height"), video.getDouble("fps")))
+    }
+    /** a local file that would not open, and nothing in the log to say why. */
+    @Test fun aLocalFileThatDoesNotOpenSaysWhatTheSystemSaid() {
+        val native = PlaybackFailure.native(JSONObject().put("mpv_code", -13).put("error", "MPV playback: loading failed"))
+        assertTrue(PlaybackFailure.unexplainedFile(native, "/storage/emulated/0/film.mp4") && PlaybackFailure.unexplainedFile(native, "fd://42"))
+        assertFalse(PlaybackFailure.unexplainedFile(native, "http://127.0.0.1:1/film.mp4"))
+        assertFalse(PlaybackFailure.unexplainedFile(native.copy(reason = "media_damaged"), "/film.mp4"))
+        fun check(errno: String) = Mp4BoxCheck.Result("File head check: source=file", false, false, errno = errno)
+        for ((errno, reason) in listOf("EACCES" to "file_access_denied", "ENOENT" to "not_found", "EIO" to "drive_read_error", "" to "unknown"))
+            assertEquals(reason, PlaybackFailure.fileChecked(native, check(errno)).reason)
+        assertTrue(PlaybackFailure.fileChecked(native, null).detail.contains("unavailable"))
+        val format = native.copy(reason = "unknown_format")
+        assertEquals("file_access_denied", PlaybackFailure.headChecked(format, check("EACCES")).reason)
+        assertEquals("unknown_format", PlaybackFailure.headChecked(format, check("")).reason)
+    }
 }

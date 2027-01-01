@@ -220,4 +220,21 @@ class CloudPlaybackPagesTest {
         cache.remove("account")
         assertEquals("",cache.folderId("account","mount","/movies"))
     }
+    /** two films of one name in a folder; the row that was pressed decides. */
+    @Test fun theChosenOneOfTwoFilmsWithOneNameIsPlayed() {
+        val cache = CloudPlaybackPages(); val path = "/movies/film.mp4"
+        fun film(id: String, size: Long) = CloudFile("film.mp4", false, size, path, objectId = id)
+        fun played() = cache.forVideo("account", "identity", path).files.singleOrNull { it.id == path && !it.folder }?.objectId
+        cache.replace("account", "identity", "/movies", listOf(film("77", 100), file("film.srt"), CloudFile("film.mp4", true, 0, path, objectId = "70")), offset = 0)
+        cache.replace("account", "identity", "/movies", listOf(film("79", 90), film("80", 80)), offset = 48)
+        assertNull("Nothing was chosen", played())
+        for (id in listOf("77", "79", "80")) { cache.choose("account", path, id); assertEquals(id, played()) }
+        cache.choose("account", path, "77")
+        assertEquals(listOf("film.mp4", "film.srt", "film.mp4"), cache.forVideo("account", "identity", path).files.map { it.name })
+        cache.choose("account", path, "81"); assertNull("It is gone, and the others are no better than before", played())
+        cache.choose("account", path, ""); assertNull(played())
+        // A choice of earlier never hides the only film of that name.
+        cache.choose("account", path, "77")
+        cache.replace("account", "identity", "/movies", listOf(film("90", 70)), refresh = true); assertEquals("90", played())
+    }
 }

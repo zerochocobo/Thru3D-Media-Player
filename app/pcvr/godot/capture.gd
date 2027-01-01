@@ -165,7 +165,7 @@ func _launch(job: Dictionary,layout: Dictionary) -> void:
 		data.put_u32(field.size())
 		data.put_data(field)
 	var look: Array = layout.get("look",[])
-	for value in layout.get("cut",[-1,0,0])+(layout.lens+layout.size if look.size()==16 else [0,0,0,0])+[int(job.size.x),int(job.size.y)]: data.put_32(int(value))
+	for value in layout.get("cut",[-1,0,0])+(layout.lens+layout.size if look.size()==16 else [0,0,0,0])+[int(job.size.x),int(job.size.y),0 if q.get("unmarked",false) else 1]: data.put_32(int(value))
 	for i in 16: data.put_float(float(look[i]) if look.size()==16 else 0.0)
 	var image: Image = job.get("image")
 	if image:

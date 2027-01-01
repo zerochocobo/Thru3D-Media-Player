@@ -232,6 +232,7 @@ func run() -> void:
 	if OS.has_environment("THRU3D_SHOTS"): for layout in ["classic","modern"]: await rows_in(layout) # the scene is there by now
 	await whole_instead()
 	await view_ahead()
+	await marks()
 	for path in OS.get_environment("THRU3D_TWO_VIEWS").split(";",false): await apart(path)
 	choose("stereo","stereo")
 	video.close_video()
@@ -240,6 +241,25 @@ func run() -> void:
 	app.queue_free()
 	await process_frame
 	quit(1 if failed else 0)
+
+## What a clip tells other players: st3d 2 is side by side, sv3d the half or the whole sphere. Nothing of one eye.
+func marks() -> void:
+	var found := func(saved: Dictionary) -> Array:
+		var bytes := FileAccess.get_file_as_bytes(place(saved)).hex_encode()
+		var eyes := bytes.find("st3d".to_ascii_buffer().hex_encode())
+		var sphere := bytes.find("equi".to_ascii_buffer().hex_encode())
+		return [int(bytes.substr(eyes+16,2)) if eyes>=0 else -1,bytes.substr(sphere+32,16) if sphere>=0 else ""]
+	choose("stereo","stereo")
+	await film("pcvr-eyes_LR.mp4")
+	var flat: Array = found.call(await loop())
+	check(flat==[2,""],"A flat pair is marked "+str(flat))
+	choose("stereo","left")
+	var one: Array = found.call(await loop())
+	check(one==[-1,""],"One eye is not "+str(one))
+	choose("stereo","stereo")
+	await film("pcvr-lines_180_LR.mp4")
+	var half: Array = found.call(await loop())
+	check(half==[2,"4000000040000000"],"The half sphere is marked "+str(half))
 
 func clean() -> void:
 	super()

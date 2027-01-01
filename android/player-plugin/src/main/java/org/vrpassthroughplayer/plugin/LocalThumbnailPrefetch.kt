@@ -536,15 +536,15 @@ internal class LocalThumbnailPrefetch(
             val scope = "${job.request.visit}/$directory"
             if (storeFolder != scope) { storeFolder = scope; stored.clear() }
             val key = "${job.request.kind}/"
-            if (!stored.containsKey(key + file.name)) query(context, directory, video, key, file.name, job)
+            if (!stored.containsKey(key + file.name)) query(context, directory, video, key, file, job)
             stored[key + file.name]
         } } catch (_: IOException) { null } catch (_: RuntimeException) { null }
     }
 
     /** One query for the names the library is about to ask for. No scan of the MediaStore collection. */
-    private fun query(context: Context, directory: String, video: Boolean, key: String, name: String, job: Work) {
+    private fun query(context: Context, directory: String, video: Boolean, key: String, file: File, job: Work) {
         val names = job.request.names.filter { it.length in 1..255 && '/' !in it && '\\' !in it }
-        val wanted = (listOf(name) + names).distinct().filterNot { stored.containsKey(key + it) }.take(STORE_NAMES)
+        val wanted = (listOf(file.name) + names).distinct().filterNot { stored.containsKey(key + it) }.take(STORE_NAMES)
         val collection = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.WIDTH,
@@ -562,7 +562,7 @@ internal class LocalThumbnailPrefetch(
                     val width = cursor.getInt(2); val height = cursor.getInt(3)
                     val shown = if (width <= 0 || height <= 0) null
                         else facts(if (video) "video" else "image", if (turned) height else width, if (turned) width else height)
-                            .apply { if (video && cursor.getLong(7) > 0) put("duration_ms", cursor.getLong(7)) }
+                            .apply { if (video) ClipLength.shownMs(File(file.parentFile, cursor.getString(1)), cursor.getLong(7)).let { if (it > 0) put("duration_ms", it) } }
                     stored[key + cursor.getString(1)] = Stored(ContentUris.withAppendedId(collection, cursor.getLong(0)),
                         cursor.getLong(5), cursor.getLong(6), shown)
                 }

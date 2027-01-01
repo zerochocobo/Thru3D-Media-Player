@@ -55,6 +55,14 @@ internal object ListeningModels {
         }
         return directory
     }
+    /** The recognizer file of screen mirroring (Godot's live_caption_packs.gd), checked before every use. */
+    fun prepareLive(app: Context, language: String, active: () -> Boolean): File {
+        val packs = app.assets.open("live_caption_packs.json").bufferedReader().use { JSONObject(it.readText()) }
+        val files = packs.getJSONObject(language).getJSONObject("files")
+        val directory = File(app.filesDir,"listening_live/$language")
+        NarrationModels.downloaded(directory,files,active) {}
+        return File(directory,files.keys().next())
+    }
     fun identity(app: Context, backend: String, language: String): String {
         require(supports(backend,language))
         return if (backend == SENSE) senseId else ListeningCueCache.modelIdentity(manifest(app),language)

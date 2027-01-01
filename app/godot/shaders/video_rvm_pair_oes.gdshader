@@ -88,30 +88,44 @@ vec2 raw_eye_uv(vec2 displayed_uv) {
 
 #include "res://shaders/text_protection.gdshaderinc"
 
-float near_at(vec2 uv) {
+float near_at(vec2 uv, int view) {
 	vec2 p = clamp(model_content_rect.xy + uv * model_content_rect.zw, vec2(0.5) / model_size, vec2(1.0) - vec2(0.5) / model_size);
-	return protected_near(texture(alpha_texture, vec2(p.x * 0.5, p.y)).r, uv);
+	return protected_near(texture(alpha_texture, vec2((p.x + float(view)) * 0.5, p.y)).r, uv);
 }
 
-// Inverse warp: find the source point whose own parallax lands here, so near edges move with
-// their object instead of with whatever lies beside them. The limited near map makes the landing
-// position monotone in the source, so bisect its bracket (near 0..1): three fixed-point steps
-// oscillated beside edges and, by step parity, streaked or smeared hair at the position extremes.
+// Inverse warp: find the source point whose own parallax lands here, so near edges move with their object instead of with
+// whatever lies beside them. Each eye has its own near map, in its half of the texture (quest::photo_eye_map): what the eye
+// uncovers is taken up over a wide stretch, what it covers folds, and the nearest surface that lands here is drawn. The
+// map is straight between two of its columns: searched from column to column, starting where the nearest possible surface
+// would come from, the crossing is exact however large the parallax is (stretch_frame_body does the same for the pair).
 vec2 depth_parallax(vec2 shown, int view) {
 	float side = view == 0 ? 1.0 : -1.0; // left eye: near content moves along +depth_axis, in front of the screen
 	float k = depth_shift * 0.5;
-	// t: the source point's distance from `shown` along depth_axis.
-	float a = -side * (1.0 - depth_convergence) * k, b = side * depth_convergence * k;
-	float lo = min(a, b), hi = max(a, b);
+	vec2 origin = shown - side * (1.0 - depth_convergence) * k * depth_axis;
+	// The map's columns (its rows on a turned screen) along depth_axis, and where among them the search starts.
+	vec2 place = raw_eye_uv(origin);
+	vec2 along = (raw_eye_uv(origin + depth_axis) - place) * model_content_rect.zw * model_size;
+	vec2 start = (model_content_rect.xy + place * model_content_rect.zw) * model_size - vec2(0.5);
+	bool across = abs(along.x) >= abs(along.y);
+	float columns = across ? along.x : along.y;
+	float first = across ? start.x : start.y;
+	float next = 1.0 - fract(side * columns > 0.0 ? first : -first);
+	columns = max(abs(columns), 0.001);
+	float span = k * columns;
+	float t0 = 0.0;
 	float t = 0.0;
-	for (int i = 0; i < 6; i++) {
-		t = 0.5 * (lo + hi);
-		if (t + side * (near_at(raw_eye_uv(shown + t * depth_axis)) - depth_convergence) * k > 0.0) { hi = t; } else { lo = t; }
+	float g0 = near_at(place, view) - 1.0; // how far a place is from landing here; at 0 it does
+	if (g0 < 0.0 && span > 0.001) {
+		t = span;
+		for (int i = 0; i < 48; i++) {
+			float t1 = min(next + float(i), span);
+			float g1 = near_at(raw_eye_uv(origin + side * t1 / columns * depth_axis), view) - (1.0 - t1 / span);
+			if (g1 >= 0.0 || t1 >= span) { t = t0 + (t1 - t0) * clamp(-g0 / max(g1 - g0, 0.00001), 0.0, 1.0); break; }
+			t0 = t1;
+			g0 = g1;
+		}
 	}
-	// One fixed-point step from beside the root: exact where text protection holds the screen plane.
-	t = 0.5 * (lo + hi);
-	t = -side * (near_at(raw_eye_uv(shown + t * depth_axis)) - depth_convergence) * k;
-	return shown + t * depth_axis;
+	return origin + side * t / columns * depth_axis;
 }
 
 vec2 packed_texel(vec2 mask_pixel) {
@@ -235,6 +249,7 @@ void fragment() {
 	vec3 sample_direction = pip_direction(UV, media_direction);
 	vec2 shown_uv = projection_mesh ? UV : eye_uv(pip_uv(UV), sample_direction);
 	shown_uv = aligned_eye_uv(trimmed_uv(shown_uv));
+	vec2 flat_uv = raw_eye_uv(shown_uv);
 	if (depth_enabled && !stereo_sbs && !pip_enabled) { shown_uv = depth_parallax(shown_uv, pip_viewing_eye > 0 ? pip_viewing_eye - 1 : mirror_view()); }
 	vec2 local_uv = raw_eye_uv(shown_uv);
 	int eye = source_eye();
@@ -254,13 +269,14 @@ void fragment() {
 	if (!projection_uv_packed && stereo_sbs && top_bottom) { color_p.y = (color_p.y + float(eye)) * 0.5; }
 	else if (!projection_uv_packed && stereo_sbs) { color_p.x = (color_p.x + float(eye)) * 0.5; }
 	vec3 rgb = texture(color_texture, color_p * color_uv_scale).rgb;
-	vec2 color_dx = dFdx(color_p);
-	vec2 color_dy = dFdy(color_p);
+	// The pixel's footprint is the flat picture's: across a cut contour the derivative of the moved place spans both sides.
+	vec2 color_dx = depth_enabled && !stereo_sbs ? dFdx(flat_uv) : dFdx(color_p);
+	vec2 color_dy = depth_enabled && !stereo_sbs ? dFdy(flat_uv) : dFdy(color_p);
 	if (stereo_sbs && top_bottom) { lo.y += float(eye) * 0.5; hi.y -= float(1 - eye) * 0.5; }
 	else if (stereo_sbs) { lo.x += float(eye) * 0.5; hi.x -= float(1 - eye) * 0.5; }
 	if (!projection_mesh) { rgb = footprint_color(color_p, color_dx, color_dy, lo, hi, rgb); }
 	if (sharpness > 0.0 && !projection_mesh) {
-		vec2 step_uv = max(vec2(1.0) / source_size, fwidth(color_p));
+		vec2 step_uv = max(vec2(1.0) / source_size, abs(color_dx) + abs(color_dy));
 		rgb = sharpen_rgb(rgb, clarity_sample(color_p + vec2(0.0, step_uv.y), lo, hi, rgb),
 			clarity_sample(color_p - vec2(0.0, step_uv.y), lo, hi, rgb),
 			clarity_sample(color_p + vec2(step_uv.x, 0.0), lo, hi, rgb),
