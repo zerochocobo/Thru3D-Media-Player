@@ -59,12 +59,13 @@ internal data class PlaybackFailure(
                 416 -> "invalid_range"
                 // a busy server, or one still preparing the film; trying later can work.
                 503 -> "server_busy"
+                429 -> "server_rate_limited"
                 else -> "http_error"
             }, stage, "Upstream HTTP $status", httpStatus = status)
 
-        /** A cloud drive's 503 is not the user's own server being busy. */
+        /** A cloud drive's 503 or 429 is not the user's own server speaking. */
         fun cloudHttp(status: Int, stage: String = "reading"): PlaybackFailure =
-            http(status, stage).let { if (it.reason == "server_busy") it.copy(reason = "http_error") else it }
+            http(status, stage).let { if (it.reason in setOf("server_busy", "server_rate_limited")) it.copy(reason = "http_error") else it }
 
         fun from(error: Throwable, stage: String = "opening"): PlaybackFailure {
             val chain = generateSequence(error) { it.cause?.takeIf { next -> next !== it } }.take(8).toList()
@@ -85,7 +86,9 @@ internal data class PlaybackFailure(
                 // Android reports a write the full disk refused as FileNotFoundException (the player's
                 // own cache file, shown as "file not found" for a local video that was there).
                 chain.any { noSpace(it) } -> "storage_full"
+                SmbClientPolicy.fileDenied(error) -> "smb_file_denied"
                 SmbClientPolicy.needsCredentials(error) -> "access_denied"
+                SmbClientPolicy.shareMissing(error) -> "smb_share_missing"
                 // A file moved away on the share; the panel said "no specific cause".
                 smb != null && SmbClientPolicy.missing(smb) -> "not_found"
                 // both ended in "no specific cause".
@@ -94,6 +97,7 @@ internal data class PlaybackFailure(
                 SmbClientPolicy.driveError(error) -> "drive_read_error"
                 // the computer shares its own hotspot and the headset is on a phone's.
                 chain.any { it is IOException && SmbNetworks.apart(it.message.orEmpty()) } -> "smb_other_network"
+                chain.any { it is IOException && SmbNetworks.silent(it.message.orEmpty()) } -> "smb_no_answer"
                 chain.any { it is DlnaLibrary.ServerMissing } -> "dlna_server_missing"
                 server != null && server.httpStatus in 400..599 -> http(server.httpStatus).reason
                 typed is SocketTimeoutException -> "network_timeout"
@@ -253,6 +257,21 @@ internal data class PlaybackFailure(
             }
             val reason = if (capacityFailure) "decoder_capacity_exceeded" else failure.reason
             return failure.copy(reason = reason, stage = if (reason != failure.reason) "decoding" else failure.stage, video = video, decoder = decoder)
+        }
+
+        /**
+         * Q4ZSKWGC: the hardware decoder gave three pictures of an 8192x4096 film at 60 a second and then no more,
+         * at every opening, and the record did not say what that decoder claims to manage. {video, decoder}, and
+         * "over" when it is beyond the claim; [early]: it stopped within the first pictures, where a rate beyond
+         * the claim says as much as a size does. {} without the film's own numbers.
+         */
+        fun stalledDecoder(details: JSONObject?, early: Boolean, describe: (DecoderCapacity.Stream) -> JSONObject? =
+            { runCatching { DecoderCapacity.describe(it) }.getOrNull() }): JSONObject {
+            val stream = DecoderCapacity.stream(details) ?: return JSONObject()
+            val decoder = describe(stream) ?: return JSONObject().put("video", stream.json())
+            val sizeFits = decoder.optBoolean("size_supported")
+            return JSONObject().put("video", stream.json()).put("decoder", decoder)
+                .put("over", decoder.optBoolean("exceeded") && (!sizeFits || early && decoder.optInt("peak_fps") > 0))
         }
 
         /** Consult only the current video's stream, and keep native errors even when upstream is clearer. */

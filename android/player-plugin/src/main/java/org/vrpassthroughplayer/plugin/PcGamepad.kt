@@ -130,14 +130,28 @@ internal class PcGamepad(
         return mode
     }
 
+    /** The gamepad that plays over there now. */
+    @Synchronized fun lent(): Int? = if (mode == REMOTE) devices.firstOrNull() else null
+
+    /** How often the gamepad was told how strong: still, up to 4, 8, 16, 32, 64, 128, below full, full. Then
+     * the same nine for what the game asked. Tells a gamepad that always shakes from one that is told to. */
+    private val strengths = IntArray(18)
+    @Synchronized fun strengths(): List<Int> = strengths.toList()
+    private fun step(level: Int) = when {
+        level <= 0 -> 0; level <= 4 -> 1; level <= 8 -> 2; level <= 16 -> 3; level <= 32 -> 4
+        level <= 64 -> 5; level <= 128 -> 6; level < 255 -> 7; else -> 8
+    }
+
     /** How many motors the lent gamepad has that this headset can reach, -1 while none is lent. */
     @Synchronized fun motorCount(): Int = if (mode == REMOTE) shaker?.count ?: 0 else -1
 
     /** The game's vibration, as from [Ps5Native.rumble]: the left grip or heavy motor << 8 | the right one.
-     * False when there is no gamepad for it. */
-    @Synchronized fun shake(value: Int, now: Long): Boolean {
+     * [asked] is the strength before it was fitted to motors. False when there is no gamepad for it. */
+    @Synchronized fun shake(value: Int, now: Long, asked: Int = 0): Boolean {
         if (mode != REMOTE) return false
         val next = value and 0xffff
+        ++strengths[step(maxOf(next shr 8,next and 255))]
+        ++strengths[9 + step(asked)]
         if (next == 0) still()
         else if (next != felt || now - feltAt >= AGAIN_MS) {
             felt = next
@@ -194,13 +208,15 @@ internal class PcGamepad(
     }
 
     fun capture(event: KeyEvent): Boolean {
-        val analog = when (event.keyCode) {
-            KeyEvent.KEYCODE_BUTTON_L2 -> event.device?.let { it.hasAxis(MotionEvent.AXIS_LTRIGGER) || it.hasAxis(MotionEvent.AXIS_BRAKE) }
-            KeyEvent.KEYCODE_BUTTON_R2 -> event.device?.let { it.hasAxis(MotionEvent.AXIS_RTRIGGER) || it.hasAxis(MotionEvent.AXIS_GAS) }
+        val misnamed = PadLayout.misnamed(event.device)
+        val code = if (misnamed) PadLayout.key(event.scanCode,event.keyCode) else event.keyCode
+        val analog = when (code) {
+            KeyEvent.KEYCODE_BUTTON_L2 -> misnamed || event.device?.let { it.hasAxis(MotionEvent.AXIS_LTRIGGER) || it.hasAxis(MotionEvent.AXIS_BRAKE) } == true
+            KeyEvent.KEYCODE_BUTTON_R2 -> misnamed || event.device?.let { it.hasAxis(MotionEvent.AXIS_RTRIGGER) || it.hasAxis(MotionEvent.AXIS_GAS) } == true
             else -> false
         }
-        return key(event.deviceId,event.keyCode,event.action == KeyEvent.ACTION_DOWN && !event.isCanceled,
-            event.eventTime,analog == true)
+        return key(event.deviceId,code,event.action == KeyEvent.ACTION_DOWN && !event.isCanceled,
+            event.eventTime,analog)
     }
 
     private fun InputDevice.hasAxis(axis: Int) = getMotionRange(axis,InputDevice.SOURCE_JOYSTICK) != null
@@ -210,9 +226,13 @@ internal class PcGamepad(
                 !event.isFromSource(InputDevice.SOURCE_GAMEPAD))) return ownsDevice(event.deviceId)
         val device = event.device ?: return ownsDevice(event.deviceId)
         fun axis(first: Int, fallback: Int) = event.getAxisValue(if (device.hasAxis(first)) first else fallback)
+        val misnamed = PadLayout.misnamed(device)
+        fun trigger(first: Int, fallback: Int, plain: Int) =
+            if (misnamed) PadLayout.trigger(event.getAxisValue(plain)) else axis(first,fallback)
         return axes(event.deviceId, event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
             axis(MotionEvent.AXIS_Z, MotionEvent.AXIS_RX), axis(MotionEvent.AXIS_RZ, MotionEvent.AXIS_RY),
-            axis(MotionEvent.AXIS_LTRIGGER,MotionEvent.AXIS_BRAKE), axis(MotionEvent.AXIS_RTRIGGER,MotionEvent.AXIS_GAS),
+            trigger(MotionEvent.AXIS_LTRIGGER,MotionEvent.AXIS_BRAKE,MotionEvent.AXIS_RX),
+            trigger(MotionEvent.AXIS_RTRIGGER,MotionEvent.AXIS_GAS,MotionEvent.AXIS_RY),
             event.getAxisValue(MotionEvent.AXIS_HAT_X),event.getAxisValue(MotionEvent.AXIS_HAT_Y))
     }
 }

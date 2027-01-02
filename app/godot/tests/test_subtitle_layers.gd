@@ -138,6 +138,7 @@ func _run() -> void:
 	_tint_layers(origin)
 	_immersive_layers(origin)
 	_trimmed_layers(origin)
+	_film_3d_layers(origin)
 	origin.free()
 	print("Subtitle layers: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: print("FAIL: " + failure)
@@ -412,4 +413,85 @@ func _trimmed_layers(origin: XROrigin3D) -> void:
 	_apply(video, cue)
 	var turned: Vector4 = video.material.get_shader_parameter("bitmap_subtitle_rect")
 	check(is_equal_approx(turned.z, 600.0 / 1920.0 / 0.8) and is_equal_approx(turned.w, 80.0 / 1080.0), "A turned file is corrected along its own axes: %s" % turned)
+	video.free()
+
+## Plays the native side: lays a 600 x 80 line of a 1920 x 1080 Blu-ray caption out on the picture it was
+## told about, by mpv's own rule (fit by height, centre across), or on the whole frame.
+class Film extends Host:
+	var frame := Vector2(1920, 1080)
+	var told: Array = []
+	var reads := 0
+	func set_mpv_subtitle_picture(id: int, shape: float) -> bool:
+		told.append([id, shape])
+		return true
+	func get_mpv_subtitles(_id: int, _after: int) -> String:
+		reads += 1
+		return ""
+	func cue(version: int) -> Dictionary:
+		var shape: float = told[-1][1] if not told.is_empty() else 0.0
+		var canvas := (frame * minf(1.0, 1920.0 / maxf(frame.x, frame.y))).round()
+		if shape > 0.0: canvas = Vector2(minf(1920.0, 1920.0 * shape), minf(1920.0, 1920.0 / shape)).round()
+		var scale := canvas.y / 1080.0
+		return {"version": version, "width": roundi(600 * scale), "height": roundi(80 * scale),
+			"x": roundi((canvas.x - 1920 * scale) / 2 + 660 * scale), "y": roundi(920 * scale), "canvas_width": int(canvas.x), "canvas_height": int(canvas.y)}
+
+## A full-size 3D film packs two pictures in a frame. Its captions look as they do in the 2D film.
+func _film_3d_layers(origin: XROrigin3D) -> void:
+	var video := Video.new()
+	origin.add_child(video)
+	video.set_process(false)
+	var film := Film.new()
+	video.platform = film
+	video.video_layer = Layers.new(null)
+	video.video_layer._flip = true
+	video.media.begin(7)
+	video.media.last_pair = {"session_id": 7}
+	video._waiting_first = false
+	video._layer_session = true
+	video.subtitle_pop_out = 0.0 # a 3D film's caption otherwise stands nearer, and smaller to match
+	var poll := func() -> void:
+		video._subtitle_poll_ms = 0
+		video.panel.visible = true
+		video._poll_subtitles()
+	var version := 0
+	var lay := func(frame: Vector2, layout: int) -> PackedFloat32Array:
+		film.frame = frame
+		video.media.format = {"width": int(frame.x), "height": int(frame.y), "pixel_aspect": 1.0}
+		video.stereo_sbs = layout != 0; video.top_bottom = layout in [2, 4]; video.stereo_half = layout in [3, 4]
+		video._apply_geometry()
+		poll.call()
+		version += 1
+		_apply(video, film.cue(version + film.told.size() * 100 + int(frame.x) * layout))
+		return video._subtitle_layer_extras(origin)[0].values
+	var flat: PackedFloat32Array = lay.call(Vector2(1920, 1080), 0)
+	check(film.told.is_empty() and film.reads == 1, "An ordinary film's captions are read at once, with nothing new said to the player")
+	check(is_equal_approx(flat[13] / flat[14], 7.5), "The line of the 2D film: %s" % (flat[13] / flat[14]))
+	for film_3d in [[Vector2(3840, 1080), 1, "full side by side, as a 3D Blu-ray plays"], [Vector2(1920, 2160), 2, "full top and bottom"],
+		[Vector2(1920, 1080), 3, "half side by side"], [Vector2(1920, 1080), 4, "half top and bottom"]]:
+		var reads := film.reads
+		var values: PackedFloat32Array = lay.call(film_3d[0], film_3d[1])
+		check(absf(values[13] - flat[13]) < 0.002 and absf(values[14] - flat[14]) < 0.002,
+			"The letters keep the 2D film's shape, %s: %s vs %s" % [film_3d[2], Vector2(values[13], values[14]), Vector2(flat[13], flat[14])])
+		check(absf(values[2] - flat[2]) < 0.002 and absf(values[3] - flat[3]) < 0.002, "And its place, " + film_3d[2])
+		var shape: float = film.told[-1][1]
+		check(is_equal_approx(shape, 16.0 / 9.0) if film_3d[1] in [1, 2] else shape == 0.0, "The player is told one eye's shape, %s: %s" % [film_3d[2], shape])
+		if film_3d[1] in [1, 3]: check(film.reads == reads, "A caption laid out for the previous picture is not shown, " + film_3d[2])
+		poll.call()
+		check(film.reads > reads, "Captions are read again right after, " + film_3d[2])
+	# A 3D film opened after a 3D film is told too: the new player knows nothing yet.
+	lay.call(Vector2(3840, 1080), 1)
+	var told := film.told.size()
+	poll.call()
+	check(film.told.size() == told, "Nothing is repeated while the picture stays")
+	video.media.begin(8); video.media.last_pair = {"session_id": 8}
+	poll.call()
+	check(film.told.size() == told + 1 and film.told[-1][0] == 8, "A new film is told again: %s" % [film.told[-1]])
+	# Black bars of a 3D film: the letters still keep their shape.
+	video.local_uri = "file:///bars3d.mkv"
+	var whole: PackedFloat32Array = lay.call(Vector2(3840, 1080), 1)
+	video.black_bars.restore([0.0, 0.128, 0.0, 0.128])
+	video._apply_geometry()
+	_apply(video, film.cue(9001))
+	var trimmed: PackedFloat32Array = video._subtitle_layer_extras(origin)[0].values
+	check(video._trim != Vector4.ZERO and Vector2(trimmed[13], trimmed[14]).is_equal_approx(Vector2(whole[13], whole[14])), "Also with the black bars removed")
 	video.free()

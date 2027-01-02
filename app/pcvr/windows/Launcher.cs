@@ -57,7 +57,6 @@ static class Launcher {
                 return true;
         }
         if (name.StartsWith("pcvr-", StringComparison.Ordinal) ||
-            name.StartsWith("moon-", StringComparison.Ordinal) ||
             name.StartsWith("sensevoice-", StringComparison.Ordinal)) return true;
         // file_mode_memory's split banks prepend a hex page key to the normal filename.
         return System.Text.RegularExpressions.Regex.IsMatch(name,

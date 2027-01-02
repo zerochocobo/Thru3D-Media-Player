@@ -220,6 +220,7 @@ func set_playback_privacy(mode: String,_legacy: bool) -> void:
 		_page_turns.clear()
 		if is_instance_valid(_reader): _reader._place = {}
 		_report_state.clear()
+		_watch.clear()
 		_reports.clear()
 		for id in _saved:
 			if _saved[id].get("kind")=="server": _epochs[id] = _epochs.get(id,0)+1
@@ -260,7 +261,7 @@ func media_server_playback(raw: String) -> void:
 	var uri := str(state.get("uri",""))
 	var a: Dictionary = _saved.get(uri.get_slice("/",2),{})
 	if a.get("kind") != "server" or not uri.begins_with("medialib://"+a.id+"/scene/"): return
-	if a.get("provider") not in ["emby","jellyfin"] or state.get("epoch") != _epochs.get(a.id,0): return
+	if a.get("provider") not in ["emby","jellyfin","stash"] or state.get("epoch") != _epochs.get(a.id,0): return
 	var item := str(state.get("item",Sources.MediaUri.decode_path(uri.get_slice("/",4).get_slice("?",0))))
 	if not Sources.valid_part(item): return
 	var data := {"ItemId":item,"PositionTicks":maxi(0,int(state.position_ms))*10000}
@@ -281,11 +282,69 @@ func media_server_playback(raw: String) -> void:
 				elif state.volume!=_report_state.volume or state.muted!=_report_state.muted: data.EventName = "VolumeChange"
 				elif state.speed!=_report_state.speed: data.EventName = "PlaybackRateChange"
 	_report_state = {} if state.event=="stop" else state
+	if a.provider=="stash": data = _watched(state,item)
 	var row := {"server_id":a.id,"event":state.event,"body":data}
 	if state.event == "progress" and not _reports.is_empty() and _reports.back().event == "progress" and _reports.back().server_id == a.id:
-		_reports.pop_back()
+		var unsent: Dictionary = _reports.pop_back().body
+		if unsent.get("ItemId")==item and data.has("PlayedMs"): data.PlayedMs += int(unsent.get("PlayedMs",0))
 	if _reports.size()<32: _reports.append(row)
 	_flush_reports()
+
+var _watch := {} # the film being reported to Stash: {"item","at","paused","total"}
+
+## Stash keeps the time watched and counts a play once enough was seen (StashClient.watched). A pause, a sleeping
+## computer and a stall are not watching.
+func _watched(state: Dictionary,item: String) -> Dictionary:
+	var now := Time.get_ticks_msec()
+	if state.event=="start" or _watch.get("item")!=item: _watch = {"item":item,"at":now,"paused":true,"total":0}
+	var seen := 0 if _watch.paused else mini(now-int(_watch.at),2*report_interval)
+	_watch.merge({"at":now,"paused":bool(state.paused),"total":int(_watch.total)+seen},true)
+	return {"ItemId":item,"PositionTicks":maxi(0,int(state.position_ms))*10000,"PlayedMs":seen,"PlayedTotalMs":_watch.total,
+		"Activity":state.get("activity",{}),"Last":state.event=="stop"}
+
+## Stash streams one file of a scene. Another one is lent its place while it plays (StashPrimary in StashClient.kt), and
+## the requests, each a process of its own, learn here what is lent. By server and scene: {"scene","own","shown"}.
+var _loans := {}
+var _film := ""
+var _loans_due := false
+
+func film_playing(uri: String) -> void:
+	_film = uri.get_slice("?",0)
+	_look_at_loans()
+
+## Also of a film nobody waits for any more.
+func _keep_loan(loan: Dictionary) -> void:
+	var key := "medialib://%s/scene/%s" % [loan.server,loan.scene]
+	if loan.has("own"): _loans[key] = loan.merged({"at":Time.get_ticks_msec()})
+	else: _loans.erase(key)
+	_look_at_loans()
+
+func _look_at_loans() -> void:
+	if _loans_due or _loans.is_empty() or _closing or not is_inside_tree(): return
+	_loans_due = true
+	get_tree().create_timer(3.0).timeout.connect(_give_back)
+
+static func _return_of(loan: Dictionary) -> Dictionary: return {"action":"stash_primary","scene":loan.scene,"own":loan.own,"shown":loan.shown}
+
+## Leaving the program with such a film open.
+func _give_all_back() -> void:
+	for loan in _loans.values():
+		if not _saved.has(loan.server): continue
+		var host: RefCounted = Host.new(); host.patience = 3000
+		Sources.media(_saved[loan.server],_return_of(loan),host); host.close()
+	_loans.clear()
+
+## A film between its answer and its first picture is not known here yet, so a fresh loan is left alone for a while.
+func _give_back() -> void:
+	_loans_due = false
+	if _closing: return
+	var opening: bool = _pending.values().any(func(job): return job.op=="stream")
+	for key in _loans.keys():
+		if key==_film or opening or Time.get_ticks_msec()-int(_loans[key].at)<30000: continue
+		var loan: Dictionary = _loans[key]
+		_loans.erase(key)
+		if _saved.has(loan.server): _dispatch("give_back",_saved[loan.server],_return_of(loan))
+	if _loans.keys().any(func(key): return key!=_film): _look_at_loans()
 
 func _flush_reports() -> void:
 	if _sending or _closing: return
@@ -676,8 +735,29 @@ func _photo_source(uri: String,callback: Callable,route := false) -> int:
 	if a.has("mount") and not Sources.remote_path(Sources.MediaUri.decode_path(uri.get_slice("://",1).trim_prefix(str(a.id)+"/"))): return 0
 	return _dispatch("photo",a,{"uri":uri,"location":true,"route":route},callback)
 
+## Pictures viewed from a server, kept on this PC. The viewer says which (photo.gd).
+var originals := preload("res://pcvr/photo_originals.gd").new()
+
+func set_photo_originals_limit(megabytes: int) -> void: originals.set_limit(megabytes*1048576)
+func clear_photo_originals() -> void: originals.clear()
+func clear_photo_cache() -> void:
+	super()
+	originals.clear()
+func photo_cache_usage() -> String:
+	return JSON.stringify(JSON.parse_string(super.photo_cache_usage()).merged({"original_bytes":originals.bytes_kept()}))
+
 ## [limit]: a larger picture is not fetched. One prepared ahead need not fill the memory.
 func fetch_photo(uri: String, callback: Callable, limit := MAX_PICTURE) -> int:
+	if not originals.holds(uri,limit) or originals.unsure(uri)>0: return _fetch_photo(uri,callback,limit)
+	var owner := str(_saved.get(uri.get_slice("/",2),{}).get("id",""))
+	if owner.is_empty() and not uri.begins_with("dlna://"): return 0
+	var q := {"uri":uri,"limit":limit,"kept":true}
+	if owner.is_empty(): q.loose = true
+	return _dispatch("photo",{"id":owner},q,func(reply: Dictionary):
+		if reply.get("bytes",PackedByteArray()).is_empty() and _fetch_photo(uri,callback,limit)>0: return
+		callback.call(reply))
+
+func _fetch_photo(uri: String, callback: Callable, limit := MAX_PICTURE) -> int:
 	if uri.begins_with("pdfpage://") and _pdfs.has(uri.get_slice("/",2)): return int(_pdfs.page(uri,callback))
 	if uri.begins_with("pdfpage://"):
 		var key := uri.get_slice("/",2)
@@ -714,7 +794,16 @@ func _read_remote(a: Dictionary,q: Dictionary,limit: int) -> PackedByteArray:
 		bytes = reader.get_buffer(reader.get_length())
 	elif target.has("url"):
 		var client = ClassDB.instantiate("PcvrStorage")
-		var data: Dictionary = client.request(target.url,target.get("headers",""),"GET","",Host.route(target.url) if server or q.get("outside",false) else "",limit)
+		var route: String = Host.route(target.url) if server or q.get("outside",false) else ""
+		# No folder said how large it is. The answer does, before any of it is read.
+		if q.get("_unsure",0)>0:
+			var said: Dictionary = client.request(target.url,target.get("headers",""),"GET","",route,0)
+			var kept := originals.take(q.uri) if said.get("length",-1)==q._unsure else {}
+			if not kept.is_empty():
+				q.kept = true
+				return kept.bytes
+			if said.has("length"): originals.forget(q.uri)
+		var data: Dictionary = client.request(target.url,target.get("headers",""),"GET","",route,limit)
 		q._large = data.get("too_large",false)
 		if not data.has("body") or data.get("code")!=200: return PackedByteArray()
 		bytes = data.body
@@ -762,6 +851,10 @@ var _apart := _pictures_apart()
 func _pictures_apart() -> Apart:
 	var made := Apart.new()
 	made.fetch = fetch_photo
+	made.fetch_small = func(item: Dictionary,callback: Callable) -> int:
+		var a: Dictionary = _saved.get(str(item.uri).get_slice("/",2),{})
+		if a.get("kind")!="cloud" or not a.has("mount") or str(item.get("cloud_id","")).is_empty(): return 0
+		return _dispatch("thumbnail",a,{"object_id":str(item.cloud_id),"size":int(item.size),"modified":int(item.modified)},callback)
 	made.fetch_url = func(url: String,callback: Callable,limit: int) -> int:
 		return _dispatch("photo",{"loopback":url},{"uri":url,"limit":limit,"loose":true},callback)
 	made.children = func(uri: String,limit: int,callback: Callable) -> int:
@@ -1268,7 +1361,7 @@ func _store(id: String, value: Dictionary) -> bool:
 	for job_id in _pending.keys():
 		if not _pending.has(job_id) or _pending[job_id].owner != id: continue
 		if _pending[job_id].op in ["stream","photo","caption","document","folder"]: _expire_stream(job_id)
-		elif _pending[job_id].op not in ["login","report","turn"]: _pending.erase(job_id)
+		elif _pending[job_id].op not in ["login","report","turn","give_back"]: _pending.erase(job_id)
 	return true
 
 ## What is learnt about a server that stays the same one. Nothing opened or listed from it is let go.
@@ -1608,6 +1701,7 @@ func _cloud_response(id: int, result: Dictionary) -> void:
 		"beside":
 			_cloud.found(q.uri,result)
 			_finish(id,_drive_sidecars(q.uri))
+		"thumbnail": _finish(id,result)
 		"stream","caption","photo":
 			var url := str(result.get("url",""))
 			var valid := (url.begins_with("http://") or url.begins_with("https://")) if q.get("dlna",false) else url.begins_with("http://127.0.0.1:")
@@ -1659,7 +1753,7 @@ func _dispatch(op: String, account: Dictionary, query: Dictionary, callback := C
 	_pending[id] = {"begin_ms":Time.get_ticks_msec(),"op":op,"args":query,"callback":callback,"owner":account.get("id","")}
 	if op=="stream" and query.get("stream"): preload("res://pcvr/surround.gd").mark(query.stream)
 	if op=="folder" and ticket==0: get_tree().create_timer(DISC_MS/1000.0).timeout.connect(_expire_stream.bind(id))
-	if op in ["photo","caption","document"]: get_tree().create_timer(60.0 if op=="photo" else 35.0 if op=="document" else 120.0 if query.get("ext") in ["sup","sub"] else 25.0).timeout.connect(_expire_stream.bind(id))
+	if op in ["photo","caption","document","thumbnail"]: get_tree().create_timer(60.0 if op=="photo" else 9.0 if op=="thumbnail" else 35.0 if op=="document" else 120.0 if query.get("ext") in ["sup","sub"] else 25.0).timeout.connect(_expire_stream.bind(id))
 	if op in ["stream","photo"] and account.get("kind")=="dlna":
 		query.dlna = true
 		get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
@@ -1667,7 +1761,7 @@ func _dispatch(op: String, account: Dictionary, query: Dictionary, callback := C
 			"object_id":Sources.MediaUri.decode_path(str(query.uri).get_slice("/",3)),"parent_id":_dlna_parents.get(str(query.uri),""),"documents":_documents_named()})
 		return id
 	if query.has("loopback"): account = {"loopback":query.loopback}
-	if account.has("mount") and (op in ["cloud","stream","remove","caption","photo","beside"] or op=="folder" and not query.has("door")):
+	if account.has("mount") and (op in ["cloud","stream","remove","caption","photo","beside","thumbnail"] or op=="folder" and not query.has("door")):
 		if op == "stream": get_tree().create_timer(25.0).timeout.connect(_expire_stream.bind(id))
 		_cloud.send(id,"list" if op == "cloud" else op,account,query)
 		return id
@@ -1685,7 +1779,9 @@ func _dispatch(op: String, account: Dictionary, query: Dictionary, callback := C
 	if op in ["smb","stream","photo","caption","share_path"] and Sources.follows(account):
 		query._others = _saved.values().filter(func(s): return s.get("kind")=="smb" and s.id!=account.id and s.get("was","")!=str(account.host).get_slice("/",0)).map(func(s): return str(s.host).get_slice("/",0))
 	if query.get("action")=="cover_animation": _moving[id] = true
-	if worker.start(_work.bind(id,op,account.duplicate(true),query)) != OK:
+	var told := account.duplicate(true)
+	if account.get("provider")=="stash": told.loans = _loans.values().filter(func(loan): return loan.server==account.id)
+	if worker.start(_work.bind(id,op,told,query)) != OK:
 		_workers.erase(id)
 		_finish.call_deferred(id,{})
 	return id
@@ -1733,12 +1829,14 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 				# Asking for the way there can take a while the first time.
 				if q.get("route",false) and result.source.has("url") and not str(q.uri).begins_with("cloud://"):
 					result.source = result.source.merged({"proxy":Host.route(result.source.url)},true)
+			elif q.get("kept",false): result = originals.take(q.uri)
 			else:
+				if not q.has("loose"): q._unsure = originals.unsure(q.uri) if originals.holds(q.uri,q.get("limit",MAX_PICTURE)) else 0
 				result.bytes = _read_remote(a,q,q.get("limit",MAX_PICTURE))
 				result.name = q._name
 				if q.get("_large",false): result.error = "PHOTO_TOO_LARGE"
 		"login": result = _server_call(a,q,"login")
-		"form","turn": result = _server_call(a,q,"media")
+		"form","turn","give_back": result = _server_call(a,q,"media")
 		"smb_connect": result = Sources.smb(a,"",false)
 		"share_path":
 			if q.remote=="/" and not a.host.contains("/"):
@@ -1762,6 +1860,7 @@ func _work(id: int, op: String, a: Dictionary, q: Dictionary) -> void:
 			q._why = {}
 			var begun := Time.get_ticks_msec()
 			var resolved := {"file":a.path} if a.has("path") else {"url":a.loopback,"headers":a.get("web_headers","")} if a.has("loopback") else (_server_call(a,q,"stream") if a.get("kind")=="server" else Sources.resolve(a,q.uri,null,q._why))
+			if resolved.has("loan"): result.loan = resolved.loan.merged({"server":a.id})
 			var direct := Sources.direct_media(resolved) if a.get("kind")=="server" else ""
 			# Retry the same selected source through its media server on open failure.
 			# The external reader receives neither server credentials nor its proxy.
@@ -1895,6 +1994,7 @@ func _finish(id: int, result: Dictionary) -> void:
 		_moving.erase(id)
 		_drain_posters()
 	_layouts.erase(id)
+	if result.has("loan") and not _closing: _keep_loan(result.loan)
 	if _closing or not _pending.has(id): return
 	var job: Dictionary = _pending[id]
 	_pending.erase(id)
@@ -1959,7 +2059,7 @@ func _finish(id: int, result: Dictionary) -> void:
 	if job.op=="dav_search":
 		if _saved.has(job.owner): _deliver(id,_dav_searched(q,result))
 		return
-	if job.op=="turn": return
+	if job.op in ["turn","give_back"]: return
 	if job.op == "report":
 		_sending = false
 		if _saved.has(job.owner): _note_report(job.owner,str(q.event),result)
@@ -1982,8 +2082,11 @@ func _finish(id: int, result: Dictionary) -> void:
 	if job.op=="folder":
 		_disc_folder_ready(job,result)
 		return
-	if job.op in ["caption","photo","beside"]:
+	if job.op in ["caption","photo","beside","thumbnail"]:
 		if not q.has("loose") and not _saved.has(job.owner) and not (q.get("dlna",false) and _found.has(job.owner)): result = {}
+		if job.op=="photo" and not q.has("loose") and not q.get("kept",false) and result.has("bytes"):
+			var name := str(result.get("name",""))
+			originals.keep(q.uri,name if name.contains(".") else Sources.MediaUri.filename(q.uri),result.bytes)
 		if job.callback.is_valid(): job.callback.call(result)
 		return
 	if job.op == "move":
@@ -2044,7 +2147,7 @@ func _keep_home(id: String,answered: bool,result: Dictionary,inside := true) -> 
 	var a: Dictionary = _saved.get(id,{})
 	if not Sources.follows(a): return
 	if not answered:
-		Sources.doubt(a,result.get("auth_required",false) or result.get("error","")=="SMB server or share not found")
+		Sources.doubt(a,result.get("auth_required",false) or result.has("reason"))
 		return
 	var known := Sources._home(a)
 	if _write_busy(id): return # what is being written was checked against the record as it is
@@ -2291,6 +2394,7 @@ func cancel_prepare(id: int) -> void:
 	_pending.erase(id)
 
 func _exit_tree() -> void:
+	_give_all_back()
 	for service in _layouts.values(): service.abort()
 	_poster_queue.clear()
 	_artwork.clear()
@@ -2302,6 +2406,7 @@ func _exit_tree() -> void:
 	_incoming.shutdown()
 	pictures.shutdown()
 	_apart.shutdown()
+	originals.shutdown()
 	songs.shutdown()
 	super._exit_tree()
 	for session in _idle_services: session.close()

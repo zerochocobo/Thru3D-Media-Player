@@ -26,7 +26,13 @@ const QUICK_RUN := 4
 const RETREAT_MS := 1500
 const CLOUD_START_INTERVAL_MS := 1500
 const CLOUD_PER_MINUTE := 8
+## The small pictures a cloud drive already has of its files: no download address, no original. The first
+## connection may take seconds.
+const CLOUD_SMALL_INTERVAL_MS := 250
+const CLOUD_SMALL_PER_MINUTE := 60
+const CLOUD_SMALL_PATIENCE := 7000
 const HOST_FULL_MS := 5000
+const PASSING := ["directory_loading", "foreground_busy", "view_inactive", "source_disabled", "declared_cover_active", "index_loading"]
 const BACKOFF_SCOPES := 64
 const FILE_FAILURE_POLICY := 2
 const FILE_NEGATIVE_SECONDS := 86400
@@ -36,8 +42,11 @@ var menu: Node
 var enabled := true
 var smb_enabled := true
 var dlna_enabled := true
+var cloud_enabled := true
 var limit := DEFAULT_LIMIT
 var may_run: Callable
+## A cloud folder's cover is read through the same connections as an open film; the small pictures are not.
+var covers_may_run: Callable
 var budget := preload("res://scripts/background_resource_budget.gd").new()
 var used := 0
 var _visit := ""
@@ -61,6 +70,8 @@ var _disposed := false
 var _writer_lock := Mutex.new()
 var _cloud_last_start := -CLOUD_START_INTERVAL_MS
 var _cloud_starts := {}
+var _cloud_small_last := -CLOUD_SMALL_INTERVAL_MS
+var _cloud_small_starts := {}
 var _diagnostic_status := {}
 var _diagnostic_recent: Array[Dictionary] = []
 var _diagnostic_totals := {}
@@ -79,6 +90,7 @@ class Job extends RefCounted:
 	var sample_limit := 0
 	var started := 0
 	var poll_at := 0
+	var patience := 3300
 	var reading_at := -1
 	var ahead := false
 	var retry := ""
@@ -103,12 +115,13 @@ static func normalized_limit(value: Variant) -> int:
 		if requested <= choice: return int(choice)
 	return UNLIMITED # 200, the largest there used to be, asked for everything too
 
-func configure(wanted: bool, count: int, smb_wanted: bool = true, dlna_wanted: bool = true, protect_frames: bool = true) -> void:
+func configure(wanted: bool, count: int, smb_wanted: bool = true, dlna_wanted: bool = true, protect_frames: bool = true, cloud_wanted: bool = true) -> void:
 	var next := normalized_limit(count)
 	if next != UNLIMITED and (limit == UNLIMITED or next < limit): cancel()
 	enabled = wanted
 	smb_enabled = smb_wanted
 	dlna_enabled = dlna_wanted
+	cloud_enabled = cloud_wanted
 	if budget.protect_preview_frames != protect_frames:
 		budget.stop()
 		budget.protect_preview_frames = protect_frames
@@ -121,7 +134,7 @@ func _source_enabled() -> bool:
 		menu.Section.LOCAL: return enabled
 		menu.Section.SMB: return smb_enabled
 		menu.Section.DLNA: return dlna_enabled
-		menu.Section.CLOUD: return true
+		menu.Section.CLOUD: return cloud_enabled
 	return false
 
 func tick(delta: float) -> void:
@@ -187,10 +200,12 @@ func _start_next(choices: Array, folder: String, now: int) -> void:
 	var endpoint := _endpoint()
 	if _frames_short(): _retreat(endpoint, source, 0)
 	if free_lanes() <= 0: return
+	var small_wait := ""
 	if source == "cloud":
-		if now - _cloud_last_start < CLOUD_START_INTERVAL_MS: _note_idle("network_spacing"); return
-		var starts: Array = _cloud_starts.get(endpoint, []).filter(func(time): return now - int(time) < 60000)
-		if starts.size() >= CLOUD_PER_MINUTE: _note_idle("network_limit"); return
+		small_wait = _cloud_wait(true, endpoint, now)
+		var cover_wait := _cloud_wait(false, endpoint, now)
+		choices = choices.filter(func(item): return (small_wait if item.has("thumb") else cover_wait).is_empty())
+		if choices.is_empty() and not cover_wait.is_empty() and not small_wait.is_empty(): _note_idle(small_wait); return
 	if now < int(_pace(endpoint, source).next) and (source != "cloud" or _frames_short()):
 		_note_idle("frame_budget" if _frames_short() else "network_spacing")
 		return
@@ -201,27 +216,35 @@ func _start_next(choices: Array, folder: String, now: int) -> void:
 		if cooling and not _jobs.is_empty(): backoff.probe_used = true
 		return
 	if cooling: _note_idle("backoff"); return
-	if menu.section != menu.Section.CLOUD:
-		next = _pick_folder(choices, peak, refused)
+	if not small_wait.is_empty(): _note_idle(small_wait); return
+	next = _pick_folder(choices, peak, refused)
+	if not next.is_empty():
+		if now - _view_at >= FOLDER_SETTLE: _start(next, choices, _samples(source), endpoint)
+		return
+	var here := [_visit_id, menu.rows.size(), _view]
+	if _ahead_done != here:
+		var ahead := _ahead_choices()
+		next = _pick(ahead, false, peak, refused)
+		var samples := 0
+		if next.is_empty():
+			next = _pick_folder(ahead, peak, refused)
+			samples = _samples(source)
 		if not next.is_empty():
-			if now - _view_at >= FOLDER_SETTLE: _start(next, choices, _samples(source), endpoint)
+			_start(next, ahead, samples, endpoint, true)
 			return
-		var here := [_visit_id, menu.rows.size(), _view]
-		if _ahead_done != here:
-			var ahead := _ahead_choices()
-			next = _pick(ahead, false, peak, refused)
-			var samples := 0
-			if next.is_empty():
-				next = _pick_folder(ahead, peak, refused)
-				samples = _samples(source)
-			if not next.is_empty():
-				_start(next, ahead, samples, endpoint, true)
-				return
-			if not refused.has("memory_limit"): _ahead_done = here
+		if not refused.has("memory_limit"): _ahead_done = here
 	_note_idle("memory_limit" if refused.has("memory_limit") else ("negative_cache" if refused.has("negative_cache") else "no_eligible_visible"))
+
+## Why the next read of this cloud account has to wait, or nothing. Covers and small pictures keep apart.
+func _cloud_wait(small: bool, endpoint: String, now: int) -> String:
+	if now - (_cloud_small_last if small else _cloud_last_start) < (CLOUD_SMALL_INTERVAL_MS if small else CLOUD_START_INTERVAL_MS): return "network_spacing"
+	if small and now < int(_pace(endpoint, "cloud").next): return "network_spacing"
+	var starts: Array = (_cloud_small_starts if small else _cloud_starts).get(endpoint, [])
+	return "network_limit" if starts.filter(func(time): return now - int(time) < 60000).size() >= (CLOUD_SMALL_PER_MINUTE if small else CLOUD_PER_MINUTE) else ""
 
 func _pick(choices: Array, manual_only: bool, active_peak: int, refused: Dictionary) -> Dictionary:
 	var next := {}
+	var replaces := false
 	for item in choices:
 		if item.kind == "folder": continue
 		var manual := _refresh_candidates.has(item.ticket)
@@ -233,7 +256,11 @@ func _pick(choices: Array, manual_only: bool, active_peak: int, refused: Diction
 		if not budget.can_start(active_peak + _memory_peak(item)):
 			refused["memory_limit"] = true
 			continue
-		if next.is_empty() or manual: next = item
+		# A file without a picture goes before one that only gets a better one.
+		var again := _outdated(item)
+		if next.is_empty() or manual or (replaces and not again):
+			next = item
+			replaces = again
 		if manual: break
 	return next
 
@@ -362,11 +389,11 @@ static func smb_sidecar(images: Dictionary, title: String) -> Dictionary:
 	return {}
 
 func _visible_choices() -> Array:
-	if menu.section == menu.Section.CLOUD:
-		var cover: Dictionary = menu.directory_artwork.cloud_cover(_visit)
-		return [] if cover.is_empty() else [cover]
+	var cover: Dictionary = menu.directory_artwork.cloud_cover(_visit) if menu.section == menu.Section.CLOUD else {}
 	var first: int = menu._visible_line() * menu._cols()
-	return _choices(first, first + int(menu._lines() * menu._cols()))
+	var choices := _choices(first, first + int(menu._lines() * menu._cols()))
+	if not cover.is_empty() and (not covers_may_run.is_valid() or bool(covers_may_run.call())): choices.push_front(cover)
+	return choices
 
 func ahead_rows() -> Array:
 	var last: int = (menu._visible_line() + menu._lines()) * menu._cols()
@@ -394,7 +421,11 @@ func _choices(first: int, last: int) -> Array:
 			result.append(item)
 		elif row.get("kind") in ["image", "video"] and not row.get("thumb_item", {}).is_empty():
 			if menu.section == menu.Section.DLNA and menu._folder_covers.awaiting_cover(row): continue
+			if menu.section == menu.Section.CLOUD and not row.get("thumb", false): continue
 			var item: Dictionary = row.thumb_item.duplicate()
+			if menu.section == menu.Section.CLOUD:
+				item.thumb = true
+				item.cloud_id = str(row.get("cloud_id", ""))
 			item.kind = row.kind
 			item.name = str(row.get("title", ""))
 			item.size = int(row.get("size", -1))
@@ -411,7 +442,9 @@ func _eligibility(item: Dictionary) -> String:
 	if item.kind == "folder":
 		var cover := References.cover(item.folder)
 		if Cache.has_digest(str(cover.get("picture", "")), true): return "cached"
-	elif Cache.has(item.uri): return "cached"
+	elif Cache.has(item.uri):
+		if not _outdated(item): return "cached"
+		return "attempted" if _attempted.has(item.ticket) else "eligible"
 	if _refresh_candidates.has(item.ticket): return "eligible"
 	if _attempted.has(item.ticket): return "attempted"
 	var prior := References.fingerprint(_visit, item.identity)
@@ -419,6 +452,12 @@ func _eligibility(item: Dictionary) -> String:
 		or (item.kind != "folder" and prior.get("failure_policy", 0) != FILE_FAILURE_POLICY)
 		or int(prior.get("failed_until", 0)) <= int(Time.get_unix_time_from_system()))
 	return "eligible" if eligible else "negative_cache"
+
+## A film on a share whose picture is still its opening frame. Taken again once; a picture beside the file or
+## one that playing left stays.
+func _outdated(item: Dictionary) -> bool:
+	return (item.kind == "video" and str(item.uri).begins_with("smb://") and str(item.get("sidecar", "")).is_empty()
+		and Cache.outdated(item.uri))
 
 ## Explicit refresh can retry an unchanged visible miss once per visit.
 ## A hit stays cached and every new read still counts against the same quota.
@@ -439,6 +478,7 @@ func _start(item: Dictionary, page: Array, samples: int, endpoint: String, ahead
 	if item.has("cloud_id"):
 		request.cloud_id = item.cloud_id
 		request.modified = item.modified
+	if item.has("thumb"): request.thumb = true
 	var now := Time.get_ticks_msec()
 	var id: int = menu.platform.local_thumbnail_request(JSON.stringify(request))
 	if id <= 0:
@@ -463,6 +503,7 @@ func _start(item: Dictionary, page: Array, samples: int, endpoint: String, ahead
 	job.sample_limit = samples
 	job.started = now
 	job.ahead = ahead
+	if item.has("thumb"): job.patience = CLOUD_SMALL_PATIENCE
 	_jobs.append(job)
 	_attempted[item.ticket] = true
 	if _refresh_candidates.erase(item.ticket):
@@ -470,12 +511,15 @@ func _start(item: Dictionary, page: Array, samples: int, endpoint: String, ahead
 		job.retry = "manual_refresh"
 	used += 1
 	if job.source == "cloud":
-		_cloud_last_start = now
-		var starts: Array = _cloud_starts.get(endpoint, []).filter(func(time): return now - int(time) < 60000)
+		var small := item.has("thumb")
+		if small: _cloud_small_last = now
+		else: _cloud_last_start = now
+		var log := _cloud_small_starts if small else _cloud_starts
+		var starts: Array = log.get(endpoint, []).filter(func(time): return now - int(time) < 60000)
 		starts.append(now)
-		_cloud_starts.erase(endpoint)
-		_cloud_starts[endpoint] = starts
-		if _cloud_starts.size() > 32: _cloud_starts.erase(_cloud_starts.keys().front())
+		log.erase(endpoint)
+		log[endpoint] = starts
+		if log.size() > 32: log.erase(log.keys().front())
 	_note_status("active")
 
 func _drain(now: int) -> void:
@@ -505,7 +549,7 @@ func _poll(job: Job, now: int) -> void:
 	var state := str(parsed.get("state", "gone"))
 	if state in ["queued", "reading", "cancelling"]:
 		if state == "reading" and job.reading_at < 0: job.reading_at = now
-		if now - job.started > 2800 and not job.cancelled:
+		if now - job.started > job.patience and not job.cancelled:
 			_temporary(job)
 			_cancel(job, "ui_deadline")
 		return
@@ -531,13 +575,18 @@ func _poll(job: Job, now: int) -> void:
 		job.encoded_size = data.size()
 		job.writer = WorkerThreadPool.add_task(_stage.bind(job, key, data))
 		return
-	if current and state == "missing":
+	if current and state == "missing" and _outdated(job.item): Cache.settle(job.item.uri)
+	elif current and state == "missing":
 		var item := job.item
 		var expiry := int(Time.get_unix_time_from_system()) + (FOLDER_NEGATIVE_SECONDS if item.kind == "folder" else FILE_NEGATIVE_SECONDS)
 		References.remember_fingerprint(job.scope, item.identity, item.uri, item.version, "", expiry, 0,
 			FILE_FAILURE_POLICY if item.kind != "folder" else 0)
 	elif current and state in ["temporary", "cancelled"]:
 		_temporary(job)
+	elif current and state == "busy":
+		_forget_attempt(job)
+		var pace := _pace(job.endpoint, job.source)
+		pace.next = maxi(int(pace.next), now + RETREAT_MS)
 	var outcome := state
 	if not current: outcome = "discarded"
 	elif state == "ready": outcome = "result_rejected"
@@ -667,7 +716,7 @@ static func declared_cover_failure(result: int) -> String:
 
 func diagnostics_snapshot() -> Dictionary:
 	if not _diagnostics_allowed(): return {}
-	var snapshot := {"enabled": {"local": enabled, "smb": smb_enabled, "dlna": dlna_enabled}, "limit": limit,
+	var snapshot := {"enabled": {"local": enabled, "smb": smb_enabled, "dlna": dlna_enabled, "cloud": cloud_enabled}, "limit": limit,
 		"frame_protection": budget.protect_preview_frames,
 		"status": _diagnostic_status.duplicate(true), "recent": _diagnostic_recent.duplicate(true),
 		"totals": _diagnostic_totals.duplicate(true), "admission": _diagnostic_admission.duplicate()}
@@ -712,7 +761,14 @@ func _cancel(job: Job, reason: String) -> void:
 	if job.cancelled: return
 	job.cancelled = true
 	job.cancel_reason = reason
+	# The next page loads, a film opens: the drive's small picture is asked for again afterwards.
+	if job.item.has("thumb") and reason in PASSING: _forget_attempt(job)
 	if job.id > 0 and is_instance_valid(job.host): job.host.local_thumbnail_cancel(job.id)
+
+func _forget_attempt(job: Job) -> void:
+	if job.visit != _visit_id: return
+	_attempted.erase(job.item.ticket)
+	used = maxi(0, used - 1)
 
 func attach() -> void:
 	_writer_lock.lock()

@@ -90,7 +90,7 @@ internal object PanoramaDepth {
 
     /** The photo-depth payload Godot reads (photo_display._read_depth), with "panorama": true.
      * [store]: depth maps kept between openings, as photos' (null when the privacy setting keeps none). */
-    fun prepare(context: Context, source: File, strength: Float, store: PhotoDepthStore?, check: () -> Unit, stage: (String) -> Unit): JSONObject {
+    fun prepare(context: Context, source: File, strength: Float, eyes: Int, store: PhotoDepthStore?, check: () -> Unit, stage: (String) -> Unit): JSONObject {
         val started = System.nanoTime()
         val directory = source.parentFile ?: error("PHOTO_UNAVAILABLE")
         val near = ByteBuffer.allocateDirect(WIDTH * HEIGHT * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -129,11 +129,11 @@ internal object PanoramaDepth {
         val picture = colourOf(source, check)
         check()
         val w = picture.width; val h = picture.height
-        val target = File(directory, "pano-stereo-${(strength * 100).roundToInt()}-${w * 2}x$h.rgba")
+        val target = File(directory, "pano-stereo-${(strength * 100).roundToInt()}${if (eyes == 0) "" else "-e$eyes"}-${w * 2}x$h.rgba")
         var micros = 0L
         if (target.length() != w.toLong() * h * 8) {
             val pair = ByteBuffer.allocateDirect(w * h * 8).order(ByteOrder.LITTLE_ENDIAN)
-            micros = DepthNative.panoStereo(picture.rgba.duplicate(), w, h, near, WIDTH, HEIGHT, strength, pair)
+            micros = DepthNative.panoStereo(picture.rgba.duplicate(), w, h, near, WIDTH, HEIGHT, strength, eyes, pair)
             require(micros > 0)
             check()
             val temporary = File(directory, "pano-stereo.tmp")
@@ -150,7 +150,7 @@ internal object PanoramaDepth {
         }
         return result.put("path", depthFile.path).put("width", WIDTH).put("height", HEIGHT).put("rect", JSONArray(listOf(0.0, 0.0, 1.0, 1.0)))
             .put("depth_model", "panorama").put("stereo_path", target.path).put("stereo_width", w * 2).put("stereo_height", h)
-            .put("stereo_strength", strength.toDouble()).put("stereo_strategy", "panorama_ods").put("stereo_rotation", 0)
+            .put("stereo_strength", strength.toDouble()).put("stereo_strategy", "panorama_ods").put("stereo_rotation", 0).put("stereo_eyes", eyes)
             .put("stereo_render_us", micros).put("stereo_total_ms", (System.nanoTime() - stereoStarted) / 1_000_000.0)
             .put("total_ms", (System.nanoTime() - started) / 1_000_000.0)
     }

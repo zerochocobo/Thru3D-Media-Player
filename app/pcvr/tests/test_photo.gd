@@ -107,8 +107,8 @@ func stretched() -> void:
 	var side: int = photo._pc_model_size.x
 	for turned in 2:
 		if turned:
-			photo.rotate_clockwise()
-			check(await wait(func(): return photo.depth_enabled and not photo._rotation_preview),"Depth of the turned still")
+			# Not while the 3D still sweeps in.
+			check(await wait(photo.can_rotate_image) and photo.rotate_clockwise() and await wait(func(): return photo.depth_enabled and not photo._rotation_preview),"Depth of the turned still")
 			for i in 5: await process_frame
 		var near: Texture2D = photo.material.get_shader_parameter("depth_texture")
 		check(near!=null and Vector2i(near.get_size())==Vector2i(side*2,side) and photo._pc_depth.pair.output==null,"A map for each eye, turned %d"%turned)

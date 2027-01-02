@@ -74,9 +74,9 @@ func _run() -> void:
 			main._update_flat_grab_stick(Vector2(0, 1), Vector2.ZERO, 0.4)
 			check(video.screen_scale == 1.0 and video.screen_distance == 2.0, "Other hand cannot push the held screen")
 			main._update_flat_grab_stick(Vector2.ZERO, Vector2(0, 1), 0.4)
-			check(video.screen_scale == 1.0 and is_equal_approx(video.screen_distance, 2.6), "%s shared held-pointer distance helper pushes away without scaling" % mode)
+			check(video.screen_scale == 1.0 and is_equal_approx(video.screen_distance, main.InterfaceMove.pushed(2.0, 0.6)), "%s shared held-pointer distance helper pushes away without scaling" % mode)
 			video._apply_geometry() # Next native frame must retain the new mesh and pose.
-			check(video._flat.size.is_equal_approx(size) and is_equal_approx(video.panel.global_position.distance_to(eye), 2.6), "%s presented frame preserves size and changed distance" % mode)
+			check(video._flat.size.is_equal_approx(size) and is_equal_approx(video.panel.global_position.distance_to(eye), main.InterfaceMove.pushed(2.0, 0.6)), "%s presented frame preserves size and changed distance" % mode)
 			check(video.screen_corner(1).is_equal_approx(bend), "Held-pointer movement preserves the curved screen shape")
 			main._update_flat_grab_stick(Vector2.ZERO, Vector2(0, -1), 0.4)
 			check(is_equal_approx(video.screen_scale, 1) and is_equal_approx(video.screen_distance, 2), "%s down pulls closer symmetrically" % mode)

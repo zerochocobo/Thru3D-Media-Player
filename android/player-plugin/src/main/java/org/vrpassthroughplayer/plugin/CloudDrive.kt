@@ -4,7 +4,9 @@ import org.json.JSONObject
 import java.net.HttpCookie
 import java.net.URI
 
-internal class CloudFile(val name: String, val folder: Boolean, val size: Long, val id: String, val pickCode: String = "", val modified: Long = -1, val objectId: String = id, val canDelete: Boolean = false, val canRename: Boolean = false, val created: Long? = null)
+internal class CloudFile(val name: String, val folder: Boolean, val size: Long, val id: String, val pickCode: String = "", val modified: Long = -1, val objectId: String = id, val canDelete: Boolean = false, val canRename: Boolean = false, val created: Long? = null,
+    /** The drive keeps a small picture of this file. Only the core knows where. */
+    val thumb: Boolean = false)
 internal class CloudLink(val url: String, val headers: (URI) -> Map<String, String>)
 internal data class CloudPage(val files: List<CloudFile>, val nextOffset: Int, val total: Int = -1,
     val pageSize: Int = CloudDrive.PAGE_SIZE, val rawCount: Int = files.size,
@@ -195,6 +197,9 @@ internal class CloudDrive(val provider: String, private val cookie: String, priv
         fun isWebSession(provider: String) = provider == BITQIU || provider == MOBILE139
         /** Services that list in an order of their own and take no other: the core reads a folder whole to list it by name. */
         fun namedByCore(provider: String) = isWebSession(provider) || provider in setOf(OPEN123, PIKPAK, THUNDER)
+        /** The orders the core makes for such a service. PikPak's rows carry the time they were last changed. */
+        fun coreOrders(provider: String): Set<String> =
+            if (provider == PIKPAK) CloudSortedPages.NAME_ORDERS + CloudSortedPages.TIME_ORDERS else CloudSortedPages.NAME_ORDERS
         val PROVIDERS = linkedMapOf(OPEN115 to "115", CLIENT115 to "115 Client", BAIDU to "百度网盘", ALIYUN to "阿里云盘", QUARK to "夸克网盘", OPEN123 to "123云盘", ONEDRIVE to "OneDrive", WEBDAV to "WebDAV", THUNDER to "迅雷云盘（测试版）", GUANGYA to "光鸭云盘", PIKPAK to "PikPak（测试版）",
             BITQIU to "比特球云盘（测试版）", MOBILE139 to "移动云盘（测试版）")
         // Candidate providers remain outside the Release provider list.

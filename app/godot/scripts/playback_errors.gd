@@ -67,10 +67,14 @@ const REASONS := {
 	"host_not_found": "The media server could not be found.",
 	"connection_failed": "Could not connect to the media server.",
 	"smb_full": "The SMB server accepts no more connections. Close the connections from other devices, or restart the server, then try again.",
+	"smb_no_answer": "This computer does not answer. Check that it is on and awake, and that its address has not changed, then try again.",
+	"smb_share_missing": "This shared folder is no longer on the computer. Share it again there, or open the file from where it is now.",
+	"smb_file_denied": "This account is not allowed to open this file. Change the file's permissions on the computer, or sign in with another account.",
 	"smb_other_network": "The headset and this computer are not on the same network. Connect both to the same router, then try again.",
 	"dlna_server_missing": "This DLNA server was not found. Make sure it is turned on and on the same network as the headset, then try again.",
 	"http_error": "The media server returned an error.",
 	"server_busy": "The media server is busy or not ready yet. Try again later.",
+	"server_rate_limited": "The media server says requests are coming too fast. Wait a minute, then try again.",
 	"source_cut": "The media server closed the connection without sending the video. Try again later, or check the server.",
 	"cloud_no_address": "The cloud drive did not give a download address for this file. Try again later.",
 	"cloud_answer_unusable": "The cloud drive returned incomplete file information. Refresh the folder and try again.",
@@ -113,7 +117,7 @@ const MPV_REASONS := {-14: "audio_output_failed", -15: "video_output_failed", -1
 
 ## A one-tap log upload files the failure under the problem type the user would most likely pick
 ## (library_menu DIAGNOSTIC_CATEGORIES): reaching the media, AI passthrough, audio, or playback.
-const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "usb_absent", "usb_denied", "volume_absent", "drive_read_error", "smb_other_network", "cloud_same_name", "source_missing",
+const FILES_NETWORK_REASONS := ["access_denied", "login_required", "not_found", "storage_full", "storage_provider_failed", "file_access_denied", "usb_reopen", "usb_absent", "usb_denied", "volume_absent", "drive_read_error", "smb_other_network", "smb_no_answer", "smb_share_missing", "smb_file_denied", "server_rate_limited", "cloud_same_name", "source_missing",
 	"link_expired", "file_changed", "location_expired", "disc_incomplete", "bluray_incomplete", "disc_image_incomplete", "not_a_disc", "media_incomplete", "media_blank", "archive_file", "network_timeout", "cloud_timeout", "connections_limited", "tls_failed", "host_not_found", "connection_failed", "smb_full", "dlna_server_missing",
 	"download_limited", "cloud_refused", "cloud_no_address", "cloud_answer_unusable", "http_error", "server_busy", "source_cut", "not_media", "range_unsupported", "invalid_range", "invalid_response", "redirect_failed", "stream_interrupted", "sender_local_address"]
 const FILES_NETWORK_CODES := ["MPV_OPEN_TIMEOUT", "MPV_BUFFER_TIMEOUT", "MPV_READ_STALL", "MPV_READ_REFUSED", "MPV_CLOUD_TIMEOUT", "LOCAL_DOCUMENT_PROVIDER_FAILED", "LOCAL_DOCUMENT_NO_VOLUME",

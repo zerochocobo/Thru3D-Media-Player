@@ -614,11 +614,6 @@ func _remove_rows(items: Array, clear_all: bool = false) -> void:
 		var persisted: bool = menu.catalog.purge_keys([]) if not removed.is_empty() else false
 		if persisted:
 			menu._cancel_covers()
-			if clear_all:
-				var known_local: Array[String] = []
-				menu.Thumbnails.clear_in_background(false, known_local, "history_clear")
-			else:
-				for entry in removed: menu.Thumbnails.forget(str(entry.uri))
 		success = removed.size() == items.size() and persisted
 		if not removed.is_empty(): history_undo = {"entries":removed, "until":Time.get_ticks_msec() + 8000, "marker":menu.catalog.undo.duplicate(true)}
 	if success: selection.clear(); batch.clear(); modal = ""

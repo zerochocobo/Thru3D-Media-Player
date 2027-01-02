@@ -99,7 +99,7 @@ func sync(now: int = -1) -> void:
 	if not global_transform.is_equal_approx(pose):
 		global_transform = pose; composition_layout_changed.emit()
 	if not host.depth.enabled: strength_open = false
-	if host.depth.strength > host.depth.Strength.MAX: boosted = true
+	if host.depth.strength > host.depth.Strength.VIDEO_NORMAL: boosted = true
 	var next := _state()
 	if next != state_key: state_key = next; refresh()
 	refresh_session_controls()
@@ -285,10 +285,7 @@ func _draw() -> void:
 	button.base_color = Color(TILE,0); button.node.material_override.set_shader_parameter("surface_color",button.base_color)
 	var rail := _quad(Vector2(0.012,RAIL.y-RAIL.x),Vector3(SLIDER_X,(RAIL.x+RAIL.y)/2,0.004),UiTheme.color("track"),14)
 	add_child(rail); _decorations.append(rail)
-	_decoration(Vector2(0.035,0.003),Vector2(SLIDER_X,RAIL.y),MUTED)
-	var recommended := lerpf(RAIL.x,RAIL.y,host.depth.Strength.VIDEO_DEFAULT)
-	_decoration(Vector2(0.05,0.004),Vector2(SLIDER_X,recommended),ACCENT)
-	_icon("star_filled",Vector3(SLIDER_X-0.048,recommended,0.004),0.022,ACCENT)
+	for value in [1.0,2.0]: _decoration(Vector2(0.035,0.003),Vector2(SLIDER_X,lerpf(RAIL.x,RAIL.y,host.depth.Strength.video_to_fraction(value))),MUTED)
 	fill = _quad(rail.mesh.size,rail.position,ACCENT,15); add_child(fill); _decorations.append(fill)
 	if boosted:
 		_decoration(Vector2(0.012,BOOST_HEIGHT),Vector2(SLIDER_X,RAIL.y+BOOST_HEIGHT/2),Color(UiTheme.color("warning"),0.35))
@@ -353,8 +350,8 @@ func _raise_rail(node: Node) -> void:
 
 func _refresh_strength() -> void:
 	if not knob or not host: return
-	var value: float = host.depth.Strength.to_fraction(host.depth.strength)
-	var extra: float = clampf(host.depth.strength-1.0,0,1) if boosted else 0.0
+	var value: float = host.depth.Strength.video_to_fraction(host.depth.strength)
+	var extra: float = clampf(host.depth.strength-host.depth.Strength.VIDEO_NORMAL,0,1) if boosted else 0.0
 	knob.position.y = RAIL.y+BOOST_HEIGHT*extra if extra>0 else lerpf(RAIL.x,RAIL.y,value)
 	knob.material_override.set_shader_parameter("surface_color",UiTheme.color("warning") if extra>0 else UiTheme.color("knob"))
 	fill.mesh.size.y = maxf(0.001,(RAIL.y-RAIL.x)*value)
@@ -378,7 +375,7 @@ func _activate(target: int) -> void:
 		if host.depth.enabled: host._activate(DEPTH)
 	elif target == BOOST:
 		boosted = not boosted
-		if not boosted and host.depth.strength>1.0: host._depth_changed("strength",100.0)
+		if not boosted and host.depth.strength>host.depth.Strength.VIDEO_NORMAL: host._depth_changed("strength",host.depth.Strength.VIDEO_NORMAL*100.0)
 		refresh()
 
 func has_pointer_capture() -> bool: return footer_captured() or not capture_hand.is_empty()
@@ -389,9 +386,9 @@ func drag_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bo
 	var point: Variant = project_pointer(origin,direction,Transform3D.IDENTITY,false)
 	if point == null: return
 	var fraction: float = inverse_lerp(RAIL.x,RAIL.y,point.y)
-	host.depth.strength = host.depth.Strength.from_fraction(fraction)
+	host.depth.strength = host.depth.Strength.video_from_fraction(fraction)
 	if boosted and point.y>RAIL.y:
-		host.depth.strength = host.depth.Strength.clamp_value(1.0+(point.y-RAIL.y)/BOOST_HEIGHT,2.0)
+		host.depth.strength = host.depth.Strength.clamp_value(host.depth.Strength.VIDEO_NORMAL+(point.y-RAIL.y)/BOOST_HEIGHT,host.depth.Strength.VIDEO_MAX)
 	if fraction<0.02: host.depth.strength=0.0
 	_refresh_strength()
 	_sync_rail_hold()

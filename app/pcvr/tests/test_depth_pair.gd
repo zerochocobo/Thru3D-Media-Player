@@ -3,6 +3,18 @@ const Pair = preload("res://pcvr/depth_pair.gd")
 func _initialize() -> void:
 	call_deferred("run")
 
+func shape(pair: Pair,tex: Texture2D,map: Image,params: Dictionary) -> Image:
+	await RenderingServer.frame_post_draw
+	return pair.output.get_image() if pair.render(tex,map.get_data(),params,1) and pair.output else Image.create_empty(1024,288,false,Image.FORMAT_RGBA8)
+
+## The largest difference between two pictures, of 255.
+func most(a: Image,b: Image) -> int:
+	var one := a.get_data()
+	var two := b.get_data()
+	var far := 0
+	for i in one.size(): if i%4!=3: far = maxi(far,absi(one[i]-two[i]))
+	return far
+
 func run() -> void:
 	var pair := Pair.new()
 	var pic := Image.create_empty(512,288,false,Image.FORMAT_RGBA8)
@@ -98,6 +110,18 @@ func run() -> void:
 			quit(8)
 			return
 		pair.made = {}
+	# One eye moving alone: the other shows the picture itself, the moving one what both show at twice the strength.
+	var single := pair.options(tex,0.04375,0.35,0,Vector4(0,0,1,1),true,512)
+	single.eyes = 0
+	var both := await shape(pair,tex,map,single.merged({"shift":0.0875},true))
+	for eyes in [1,2]:
+		var alone := await shape(pair,tex,map,single.merged({"eyes":eyes},true))
+		var moving := Rect2i(0 if eyes==1 else 512,0,512,288)
+		var still := Rect2i(512-moving.position.x,0,512,288)
+		if most(alone.get_region(still),pic)>1 or most(alone.get_region(moving),both.get_region(moving))>1 or most(alone.get_region(moving),pic)<50:
+			push_error("PCVR_PAIR eyes %d: still %d, moving %d"%[eyes,most(alone.get_region(still),pic),most(alone.get_region(moving),both.get_region(moving))])
+			quit(10)
+			return
 	pair.clear()
 	print("PCVR_PAIR passed")
 	quit(0)

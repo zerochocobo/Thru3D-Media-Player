@@ -28,6 +28,15 @@ func run() -> void:
 	check(Facts.caption({"kind": "image", "width": 6000, "height": 4000, "fps": 10.0}) == "6000×4000", "A picture has no frame rate")
 	check(Facts.caption({"width": 0, "height": 0, "fps": 25.0}) == "25 fps", "Only the known half")
 
+	# [width, height, what the card says]
+	for film in [[3840, 2160, "4K"], [4096, 2160, "4K"], [3840, 1600, "4K"], [2880, 2160, "4K"], [3840, 2880, "4K"], [1920, 1080, ""], [2560, 1440, ""],
+			[7680, 4320, "8K"], [7680, 3840, "8K"], [8192, 4096, "8K"], [8640, 4320, "8K"], [5760, 2880, "6K"], [6144, 3072, "6K"], [5120, 2560, "5K"], [5400, 2700, "5K"],
+			[7168, 3584, "7K"], [3840, 1920, "4K"], [3840, 3840, "4K"], [11520, 5760, "12K"], [16384, 8192, "16K"],
+			[3840, 1080, ""], [3840, 804, ""], [7680, 2160, "4K"], [3840, 4320, "4K"], [1920, 2160, ""],
+			[1080, 1920, ""], [2160, 3840, "4K"], [0, 2160, ""], [3840, 0, ""]]:
+		check(Facts.definition({"width": film[0], "height": film[1]}) == film[2], "%d×%d is called \"%s\", not \"%s\"" % [film[0], film[1], film[2], Facts.definition({"width": film[0], "height": film[1]})])
+	check(Facts.definition({"kind": "image", "width": 8000, "height": 6000}).is_empty() and Facts.definition({}).is_empty(), "Only a film has one")
+
 	var details := {"video_stream": {"codec": "hevc", "width": "3840", "height": "2160", "fps": "59.940"},
 		"container_fps": "59.940060", "duration_seconds": "120.5", "file_size": "1000", "color_transfer": "pq"}
 	var played := Facts.from_playback(details, {"width": 7680, "height": 2160})
@@ -76,11 +85,13 @@ func run() -> void:
 	Facts.remember("file:///sdcard/Movies/d.mp4", {"kind": "video", "width": 3840, "height": 2160, "fps": 23.976, "size": 2147483648})
 	var row := {"title": "d.mp4", "uri": "file:///sdcard/Movies/d.mp4", "kind": "video", "size": 2147483648, "duration_ms": 65000, "modified": 0}
 	check(Info.info(row).subtitle == "2.0 GB · 1:05 · 3840×2160 · 24 fps", "List row: size, length, resolution, frame rate")
-	check(Info.info(row).badge == "2.0 GB", "Grid cards keep their corner text")
+	check(Info.info(row).badge == "4K · 2.0 GB", "A card names the definition before its size")
+	check(Info.info(row, null, true).badge == "4K · 2.0 GB", "and among the recent ones")
 	row = {"title": "p.jpg", "uri": "file:///p.jpg", "kind": "image", "size": 1048576, "width": 6000, "height": 4000}
 	check(Info.info(row).subtitle == "1.0 MB · 6000×4000", "Picture row: size and resolution")
 	row = {"title": "e.mp4", "uri": "file:///sdcard/Movies/e.mp4", "kind": "video", "size": 10}
 	check(Info.info(row).subtitle == "1 KB", "Unknown files show nothing extra")
+	check(Info.info(row).badge == "1 KB", "nor do their cards")
 	row = {"title": "f.mp4", "uri": "file:///f.mp4", "kind": "video", "width": 1920, "height": 1080, "fps": 50.0}
 	check(Info.info(row).subtitle == "1920×1080 · 50 fps", "A listing's own values are shown as they come")
 	Facts.clear()

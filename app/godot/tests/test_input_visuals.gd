@@ -102,6 +102,19 @@ func _run() -> void:
 	var hand_material: ShaderMaterial = visuals._material
 	check(hand_material.render_priority > 25 and hand_material.render_priority < 28, "Hand models draw after menu holes and before the wrist watch")
 	check("depth_draw_always" in hand_material.shader.code and "ALPHA=1.0" in hand_material.shader.code, "Ordered hand pass stays solid and keeps writing depth")
+	# The bundled hand: a depth pass after every menu hole, then the translucent colour pass.
+	var hand_depth: ShaderMaterial = visuals._hand_material
+	var hand_colour := hand_depth.next_pass as ShaderMaterial
+	check(hand_depth.render_priority >= 25 and hand_depth.render_priority < hand_colour.render_priority and hand_colour.render_priority == visuals.MODEL_PRIORITY, "Translucent hand lays down depth after the menu holes and before its colour")
+	check("depth_draw_always" in hand_depth.shader.code and "ALPHA = 0.0" in hand_depth.shader.code, "Depth pass leaves the picture alone")
+	for hand in visuals.hands:
+		for mesh: MeshInstance3D in visuals.hands[hand].hand_fallback.find_children("*", "MeshInstance3D", true, false):
+			check(mesh.material_override == hand_depth, hand + " bundled hand is translucent")
+			var colours: PackedColorArray = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+			var fades := Array(colours).map(func(c: Color) -> float: return c.r)
+			check(not fades.is_empty() and fades.min() < 0.01 and fades.max() > 0.99, hand + " mesh carries its wrist fade")
+		for mesh: MeshInstance3D in visuals.hands[hand].fallback.find_children("*", "MeshInstance3D", true, false):
+			check(mesh.material_override != hand_depth, hand + " generic controller stays solid")
 	var runtime_model := MeshInstance3D.new(); runtime_model.mesh = BoxMesh.new()
 	var runtime_source := StandardMaterial3D.new(); runtime_source.albedo_color = Color(0.3, 0.4, 0.5)
 	runtime_source.vertex_color_use_as_albedo = true

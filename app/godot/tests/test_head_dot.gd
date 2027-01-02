@@ -78,8 +78,13 @@ func films(app: App) -> void:
 
 func photos(app: App) -> void:
 	app.photo_active = true; app.player_menu = app.photo_menu
+	var was: String = app.photo.local_uri
+	app.photo.local_uri = "file:///head-dot.png"
 	app.point_with("controller")
-	check(world_drawn(app), "A controller keeps its ray on a photo")
+	check(not world_drawn(app), "A controller draws no ray on a photo")
+	app._reveal_ray("right_hand")
+	check(world_drawn(app), "A grip shows it, as over a film")
+	app.photo.local_uri = was
 	for source in ["eyes", "mouse", "head"]:
 		app.point_with(source)
 		check(world_drawn(app) == (source == "mouse"), "Only the mouse keeps a head-origin dot on a photo: " + source)

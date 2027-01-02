@@ -29,6 +29,8 @@ internal object VideoLayerNative {
     @JvmStatic external fun createCompressedImage(slot: Int, width: Int, height: Int, levels: Int): Boolean
     @JvmStatic external fun uploadCompressed(slot: Int, level: Int, y: Int, rows: Int, buffer: java.nio.ByteBuffer, offset: Long): Boolean
     @JvmStatic external fun destroyImage(slot: Int)
+    /** Trades two slots' pictures: one filled ahead takes the shown one's place at once. */
+    @JvmStatic external fun swapImages(first: Int, second: Int): Boolean
     @JvmStatic external fun acquireImage(slot: Int): Int
     @JvmStatic external fun uploadRows(slot: Int, y: Int, rows: Int, pixels: ByteArray, channels: Int): Boolean
     @JvmStatic external fun copyTexture(slot: Int, texture: Int): Boolean
@@ -179,6 +181,6 @@ internal object VideoLayerNative {
     @JvmStatic external fun qiyuPassthroughLayer(enabled: Boolean): Long
     @JvmStatic external fun layerCount(): Int
     @JvmStatic external fun layerAddress(index: Int): Long
-    /** ChromaKey passthrough drawn into the acquired image of [slot] (params: 14 floats, see chroma_layer.h). */
+    /** ChromaKey passthrough drawn into the acquired image of [slot] (params: 17 floats, see chroma_layer.h). */
     @JvmStatic external fun drawChroma(slot: Int, texture: Int, external: Boolean, params: FloatArray, grade: FloatArray?): Boolean
 }

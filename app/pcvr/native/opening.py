@@ -96,6 +96,16 @@ void pcvr_close_later(Ref<VideoDecoder> &decoder, std::vector<Ref<RefCounted>> &
     }), over});
 }
 
+void pcvr_close_later(std::shared_ptr<void> thing) {
+    std::lock_guard<std::mutex> guard(closing.lock);
+    closing.sweep(false);
+    auto over = std::make_shared<std::atomic<bool>>(false);
+    closing.tasks.push_back({std::thread([last = std::move(thing), over]() mutable {
+        last.reset();
+        *over = true;
+    }), over});
+}
+
 void pcvr_close_all() {
     std::lock_guard<std::mutex> guard(closing.lock);
     closing.sweep(true);
@@ -141,6 +151,8 @@ VideoDecoder::~VideoDecoder() {"""),
         ('#include "video_decoder.h"\n', """#include "video_decoder.h"
 #include <vector>
 void pcvr_close_later(Ref<VideoDecoder> &decoder, std::vector<Ref<RefCounted>> &&held = {});
+void pcvr_close_later(std::shared_ptr<void> thing);
+int pcvr_refusal(const String &path);
 """),
         ("    VideoStreamFFmpegPlayback();", """    Dictionary open_failure() const { return decoder.is_valid() ? decoder->open_failure() : Dictionary(); }
     VideoStreamFFmpegPlayback();
@@ -150,6 +162,7 @@ void pcvr_close_later(Ref<VideoDecoder> &decoder, std::vector<Ref<RefCounted>> &
         ("            if (!fa.is_valid()) return false;", """            if (!fa.is_valid()) {
                 open_failure["kind"] = "file";
                 open_failure["error"] = int(FileAccess::get_open_error());
+                open_failure["code"] = pcvr_refusal(path);
                 return false;
             }"""),
         ("        open_status = pending->http_status();\n", "        open_status = pending->http_status();\n        open_failure = ready ? Dictionary() : pending->open_failure();\n"),

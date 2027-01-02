@@ -76,7 +76,9 @@ class ExternalVideoRangeTest {
     @Test fun invalidSuccessResponsesKeepTheirStatusAndSafeRangeEvidence() {
         for ((response, reason) in listOf(
             Reply(200, "Content-Type: text/html\r\n", "login".toByteArray()) to "not_media",
-            Reply(200, "Content-Range: bytes 0-0/32\r\n", byteArrayOf(7)) to "invalid_range",
+            Reply(200, "Content-Type: application/json\r\n", "{}".toByteArray()) to "not_media",
+            Reply(206, "Content-Type: text/html\r\n", "login".toByteArray()) to "not_media",
+            Reply(206, "Content-Range: bytes 0-0/0\r\n", byteArrayOf(7)) to "invalid_range",
             Reply(206, "Content-Range: bytes 1-1/32\r\n", byteArrayOf(7)) to "invalid_range",
             Reply(206, "Content-Range: fixture-secret\r\n", byteArrayOf(7)) to "invalid_range"
         )) {
@@ -86,6 +88,48 @@ class ExternalVideoRangeTest {
                 assertEquals(response.code, error.httpStatus)
                 assertEquals("resolving", error.stage)
                 assertFalse(error.detail.contains("fixture-secret"))
+            }
+        }
+    }
+
+    /** What NAS and phone servers send for a part, which other players read. Each serves the right bytes. */
+    @Test fun looselyAnsweredPartsPlayAndSeekLikeProperOnes() {
+        val last = bytes.lastIndex
+        fun part(a: Int, b: Int) = bytes.copyOfRange(a, b + 1)
+        val answers = mapOf<String, (Int, Int) -> Reply>(
+            "no Content-Range" to { a, b -> Reply(206, body = part(a, b)) },
+            "no total" to { a, b -> Reply(206, "Content-Range: bytes $a-$b/*\r\n", part(a, b)) },
+            "other spelling" to { a, b -> Reply(206, "Content-Range: Bytes=$a-$b/${bytes.size}\r\n", part(a, b)) },
+            "200 for a part" to { a, b -> Reply(200, "Content-Range: bytes $a-$b/${bytes.size}\r\n", part(a, b)) },
+            "start moved to a block" to { a, b -> (a / 4096 * 4096).let { Reply(206, "Content-Range: bytes $it-$b/${bytes.size}\r\n", part(it, b)) } },
+            "end one past the last" to { a, b -> Reply(206, "Content-Range: bytes $a-${if (b == last) b + 1 else b}/${bytes.size}\r\n", part(a, b)) },
+            "shorter than it says" to { a, b -> minOf(b, a + 65535).let { Reply(206, "Content-Range: bytes $a-$b/${bytes.size}\r\n", part(a, it)) } },
+            "no length" to { a, b -> Reply(206, "Content-Range: bytes $a-$b/${bytes.size}\r\n", part(a, b), declaredLength = null) },
+            "called a page" to { a, b -> Reply(206, "Content-Range: bytes $a-$b/${bytes.size}\r\nContent-Type: text/html\r\n", part(a, b)) },
+            "called a page, no total" to { a, b -> Reply(206, "Content-Type: text/html\r\n", part(a, b)) },
+        )
+        for ((name, answer) in answers) Fixture { _, headers, _ ->
+            val (start, end) = LocalStreamServer.parseRange(headers.getValue("range"), bytes.size.toLong())!!
+            answer(start.toInt(), end.toInt())
+        }.use { origin ->
+            try {
+                withVideo(origin.url) { url ->
+                    readRange(url, 0, 300000)
+                    readRange(url, bytes.size - 64, last)
+                    readRange(url, 70001, 140000)
+                }
+            } catch (error: Throwable) { throw AssertionError(name, error) }
+        }
+        Fixture { _, _, _ -> Reply(200, "Content-Type: text/html\r\n", bytes) }.use { origin ->
+            withVideo(origin.url) { url -> readRange(url, 500, 900) }
+        }
+    }
+
+    @Test fun mediaServersKeepTheStrictRules() {
+        for (reply in listOf(Reply(206, body = bytes), Reply(206, "Content-Range: bytes 0-0/*\r\n", byteArrayOf(7)),
+            Reply(206, "Content-Range: bytes 0-0/${bytes.size}\r\nContent-Type: text/html\r\n", byteArrayOf(7)))) {
+            Fixture { _, _, _ -> reply }.use { origin ->
+                assertThrows(MediaServerFailure::class.java) { HttpRangeStreamSource.remote(java.net.URI(origin.url + "/video")).close() }
             }
         }
     }

@@ -197,3 +197,13 @@ func _notices(folder: String,name: String) -> PackedStringArray:
 		result.append((member.get_file()+"\n\n" if wanted.is_empty() else "")+zip.read_file(member).get_string_from_utf8().strip_edges())
 	zip.close()
 	return result
+
+# Loudspeakers of this PC, under the choice between plain stereo and surround.
+func _track_language_rows(settings: Dictionary) -> Array[Dictionary]:
+	var entries := super._track_language_rows(settings)
+	const Surround := preload("res://pcvr/surround.gd")
+	if not settings.has(Surround.SPEAKERS): return entries
+	var after := entries.find_custom(func(entry): return entry.get("key")==Surround.SoundField.KEY)
+	entries.insert(after+1 if after>=0 else entries.size(),{"title":I18n.t(Surround.SPEAKERS_TITLE),"key":Surround.SPEAKERS,"switch":true,"choices":[],
+		"value":bool(settings[Surround.SPEAKERS]),"hint":Surround.SPEAKERS_INFO if Surround.around() else Surround.SPEAKERS_MISSING})
+	return entries

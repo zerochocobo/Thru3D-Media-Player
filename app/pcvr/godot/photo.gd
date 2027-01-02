@@ -357,6 +357,9 @@ func _refresh_rotated_depth() -> void:
 		_depth_texture = null
 		set_depth(true)
 
+## The pair follows the choice by itself: _process() draws it with the settings in use.
+func _eyes_match(_data: Dictionary,_at := -1) -> bool: return true
+
 func _pc_render() -> void:
 	if _pc_raw_id!=_display_request or _pc_depth.raw.is_empty(): return
 	var turns := posmod(roundi(screen_rotation/90.0),4)
@@ -368,7 +371,12 @@ func _pc_render() -> void:
 	params.model = _pc_model_size
 	params.fade = edge_steady and fill_mode=="stretch"
 	# Looked up at full size, the still moves by depth_strength itself: no upper limit in pixels, as a pair has.
-	if not params.layered or pair.unavailable: params.shift = 0.035*depth_strength
+	if params.layered and not pair.unavailable: params.eyes = _depth_eyes()
+	else:
+		# Both maps are made for the eye that moves, and the shader gives each its share: a flip needs no new ones.
+		var shares := DepthEyes.shares()
+		params.shift = 0.035*depth_strength*maxf(shares.x,shares.y)
+		params.eyes = 0
 	if not pair.render(_texture,_pc_depth.raw,params,_display_request): return
 	var wide := _pc_model_size*Vector2i(2,1)
 	var map := Image.create_from_data(wide.x,wide.y,false,Image.FORMAT_R8,_pc_depth.raw)
@@ -387,6 +395,8 @@ func _pc_release(final := false) -> void:
 	_pc_ahead = {}
 	_pc_pano.clear(final)
 	splat.stop()
+	portrait_splat.cancel(self)
+	splat.give_up() # the page waits for its thread
 	pc_cpu_notice_until = 0
 	_pc_cancel()
 	if final:
@@ -537,6 +547,36 @@ func _pc_ahead_received(reply: Dictionary,id: int,uri: String) -> void:
 static func _pc_path(uri: String,reply: Dictionary) -> String:
 	var ext := str(reply.get("name","")).get_extension().to_lower()
 	return uri+"?."+ext if uri.begins_with("medialib://") and ext in preload("res://pcvr/photo_codec.gd").RAW else uri
+
+## Said before every opening: the folder's own size and date tell a kept file from one that has changed since.
+func _keep_original(item: Dictionary) -> void:
+	var owner := _page_owner()
+	var uri := str(item.get("uri",""))
+	if not owner or not owner.get("originals"): return
+	var facts := [0,0]
+	for i in 2:
+		var value: Variant = item.get(["size","modified"][i])
+		if (value is int or value is float) and is_finite(value): facts[i] = maxi(0,int(value))
+	owner.originals.allow(uri,uri!=ephemeral_uri and preload("res://scripts/media_privacy.gd").cache_allowed(uri),facts[0],facts[1])
+
+## A kept file that is no picture is fetched anew the next time.
+func _prepare_display(result: Dictionary,job: Dictionary) -> void:
+	var at := int(job.get("index",-1))
+	if result.has("error") and at>=0 and at<queue.size() and _pc_remote(str(queue[at].uri)):
+		var owner := _page_owner()
+		if owner and owner.get("originals"): owner.originals.forget(str(queue[at].uri))
+	super(result,job)
+
+## The next picture in the turning direction waits decoded. Its size is not known here before that, as the headset's
+## is: memory that is free now has to hold the largest one the shared decoder takes, twice while it is made.
+const AHEAD_IMAGE := 32*1024*1024*16/3+4096
+func _ahead_bytes(target: int,entry: Dictionary) -> int:
+	var next := _neighbors(pending_index if loading and pending_index>=0 else index)
+	var info: Dictionary = entry.get("info",{})
+	if next.is_empty() or next[0]!=target or info.is_empty() or entry.get("ahead",false) or entry.get("result",{}).has("image") \
+		or info.get("animated",false) or info.get("preview_only",false) or _requires_depth(target,info): return 0
+	var memory := OS.get_memory_info() # "available" counts the page file
+	return AHEAD_IMAGE if mini(int(memory.get("free",0)),int(memory.get("available",0)))>=AHEAD_IMAGE*2+2*1024*1024*1024 else 0
 
 func background_source() -> Dictionary:
 	var source := super()

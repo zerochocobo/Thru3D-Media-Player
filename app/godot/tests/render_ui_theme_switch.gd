@@ -31,14 +31,12 @@ func _run() -> void:
 	var library := Library.new(); library.settings_provider = func(): return {Palette.KEY: Palette.current}
 	library.setting_changed.connect(func(key, value):
 		if key == Palette.KEY: Palette.use(value))
-	origin.add_child(library); library.toggle(); library.section = Library.Section.SETTINGS; library.tab = Library.DISPLAY_TAB
-	library.reveal_display_interface()
+	origin.add_child(library); library.toggle(); library.section = Library.Section.SETTINGS; library.tab = Library.DISPLAY_TAB; library.refresh()
 	for option in Palette.OPTIONS:
 		var theme: String = option.value
 		Palette.use(theme); await frames()
 		library.clear_pointer_visuals(); library._update_highlights(); await frames()
-		check(library.rows[0].key == Palette.KEY and library.rows[1].key == "watch_color" and library.rows[2].setting[0] == "bar_transparency",
-			"Top-level appearance swatches precede bar transparency without scrolling")
+		check(library.rows[0].get("key") == Palette.KEY and library.rows[1].get("key") == "watch_color", "The swatches lead Display without scrolling")
 		var image: Image = viewport.get_texture().get_image()
 		image.save_png(output.path_join("display-" + theme + ".png"))
 		for button in library._buttons:
@@ -62,7 +60,7 @@ func _run() -> void:
 		var themes := 0
 		for item in library.choices.targets.values():
 			if item.get("key") == Palette.KEY and item.kind == "choose": themes += 1
-		check(themes == 7 and library.choices.opened.is_empty(), "Seven direct theme swatches have no dropdown")
+		check(themes == 9 and library.choices.opened.is_empty(), "Nine direct theme swatches have no dropdown")
 		for key in [Palette.KEY, "watch_color"]:
 			var targets: Array = library._buttons.filter(func(button): return library.choices.targets.get(button.target, {}).get("key") == key)
 			check(not targets.is_empty(), "Swatches are visible: " + key)
@@ -99,7 +97,7 @@ func _run() -> void:
 	for candidate in capture.slots:
 		if candidate.used and candidate.nodes.has(menu._backdrop):
 			check(candidate.raw.get_texture().get_image().get_data().hex_encode().sha256_text() == direct.get("default"), "Returning to original restores identical compositor pixels")
-	check(direct.values().size() == 6 and direct.values().all(func(value): return direct.values().count(value) == 1), "All six native captures have distinct palettes")
+	check(direct.values().size() == Palette.OPTIONS.size() and direct.values().all(func(value): return direct.values().count(value) == 1), "All native captures have distinct palettes")
 	FileAccess.open(output.path_join("switch-verification.json"), FileAccess.WRITE).store_string(JSON.stringify({"checks": checks, "failures": failures, "scope": "Desktop GL native-layer capture emulation; headset runtime not exercised"}, "\t"))
 	viewport.free(); await process_frame
 	for failure in failures: push_error(failure)

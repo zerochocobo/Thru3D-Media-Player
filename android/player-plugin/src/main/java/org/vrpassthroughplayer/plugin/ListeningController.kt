@@ -68,7 +68,8 @@ internal class ListeningController(private val context: ()->Context?,private val
     private var eof=false
     private var buffered=false
     // Recognized cues per video: covered media time is never transcribed twice.
-    private var cueCache: ListeningCueCache?=null
+    // Replaced under [lock]; a session reads it without, from inside its own monitor.
+    @Volatile private var cueCache: ListeningCueCache?=null
     private var coverFrom=0.0
     private var duration=0.0
     private var modelIdentity=""
@@ -81,6 +82,9 @@ internal class ListeningController(private val context: ()->Context?,private val
     @Volatile private var readerEpoch=-1L
     private var modelLanguage=""
     @Volatile private var engine=0L
+    // Recognition on the viewer's computer: [engine] only reads then, and [standIn] is the headset's own model.
+    @Volatile private var standIn=0L
+    @Volatile private var remote: RemoteListeningSession?=null
     @Volatile private var report="{\"state\":\"off\"}"
     private val cues=linkedMapOf<String,ListeningPolicy.Cue>()
     init {clock.scheduleWithFixedDelay({runCatching {tick()}.onFailure {error->diagnose("clock",error);synchronized(lock){fail("listening_error")}}},0,100,TimeUnit.MILLISECONDS)}
@@ -92,7 +96,7 @@ internal class ListeningController(private val context: ()->Context?,private val
     fun configure(value: String): Boolean {
         val next=runCatching {ListeningPolicy.Config.parse(value)}.getOrNull() ?: return false
         synchronized(lock){if(closed)return false;if(config==next)return true
-            if(config.backend!=next.backend || config.language!=next.language){
+            if(config.engine!=next.engine){
                 // Detach before publish: the old film may already be 100% complete.
                 val old=cueCache
                 cueCache=null;cacheLoaded=false;verifiedBytes=0;modelBytes=0
@@ -114,7 +118,7 @@ internal class ListeningController(private val context: ()->Context?,private val
             .put("cache_loaded",cacheLoaded).toString()
     }
     fun transportChanged()=synchronized(lock){if(!closed&&config.enabled){invalidate();identity="";failure=false;state="preparing";publish();playbackChanged()}}
-    private fun invalidate(){epoch++;cues.clear();buffered=false;eof=false;preparing=false;engine.takeIf {it>0}?.let {ListeningNative.cancel(it)}}
+    private fun invalidate(){epoch++;cues.clear();buffered=false;eof=false;preparing=false;remote?.cancel();remote=null;for(it in longArrayOf(engine,standIn))if(it>0)ListeningNative.cancel(it)}
     private fun restart(reason: String){
         restarts[reason]=(restarts[reason] ?: 0)+1
         // Android Log stubs throw on the JVM test host.
@@ -128,6 +132,7 @@ internal class ListeningController(private val context: ()->Context?,private val
         .put("buffer_progress",ListeningPolicy.percent(maxOf(0.0,through-position),ListeningPolicy.horizon(0.0,speed,config.lead)))
         .put("required_ahead",ListeningPolicy.horizon(0.0,speed,config.lead))
         .put("filtered_updates",filteredUpdates).put("restarts",JSONObject(restarts as Map<*,*>))
+        .put("remote",remote?.report())
         .put("late_clocks",lateClocks).put("max_clock_age",maxClockAge).put("io_bytes",activeInput?.bytesRead ?: 0L).put("io_reads",activeInput?.readCalls ?: 0L)
         .put("io_ms",(activeInput?.readNanos ?: 0L)/1e6)
         .put("source_io",JSONObject(activeInput?.snapshot?.invoke() ?: emptyMap<String,Long>()))
@@ -188,13 +193,13 @@ internal class ListeningController(private val context: ()->Context?,private val
             val previous=cueCache;cueCache=null;cacheLoaded=false;cues.clear()
             if(previous!=null&&!previous.revoked&&previous.persistent==config.persist)worker.execute{previous.flush(true)}
         }
-        val key="${current.handle}:$selected:$track:$seek:${current.playlist}:${config.backend}:${config.language}:${config.target}:${config.lead}"
+        val key="${current.handle}:$selected:$track:$seek:${current.playlist}:${config.engine}:${config.target}:${config.lead}"
         // Fast seeks can settle on an earlier keyframe after the optimistic
         // target clock was published. Do not miss that speech or wait for an
         // anchor horizon which the current-position work limit cannot reach.
         // Only once this epoch's reader is open: model loading may legitimately
         // take longer than the gap, and restarting it would never finish.
-        if(identity!=key||position<anchor-.5||readerEpoch==epoch&&ListeningPolicy.behind(through+preroll,position)){
+        if(identity!=key||position<anchor-.5||readerEpoch==epoch&&ListeningPolicy.behind(remote?.readThrough ?: (through+preroll),position)){
             restart(when {identity.isEmpty()->"start";identity!=key->"transport";position<anchor-.5->"backward";else->"behind"})
             // Already recognized media time shows at once after a seek back.
             invalidate();identity=key;anchor=maxOf(0.0,position-.25);through=maxOf(anchor,cueCache?.coveredEnd(anchor) ?: anchor)
@@ -203,7 +208,10 @@ internal class ListeningController(private val context: ()->Context?,private val
         if(preparing&&System.nanoTime()>=deadline){preparing=false;state="catching_up";playbackChanged()}
         if(!busy)through=maxOf(through,cueCache?.coveredEnd(position) ?: 0.0)
         if(cueCache?.analyzed(duration)==true)eof=true
-        cueCache?.cues(position-.25,minOf(through,position+65))?.forEach {cues[it.key]=it}
+        if(config.remote){ // Lines of an earlier visit, until this one has a session of its own.
+            cues.clear();RemoteListening.readable(cueCache?.cues(position-RemoteListening.READING,position+65).orEmpty()).forEach {cues[it.key]=it}
+        }else cueCache?.cues(position-.25,minOf(through,position+65))?.forEach {cues[it.key]=it}
+        remote?.let {session->through=maxOf(session.through(position),cueCache?.coveredEnd(position) ?: 0.0);show(session)}
         val retained=ListeningPolicy.retain(cues.values,position);cues.clear();retained.forEach {cues[it.key]=it}
         // A seek may publish its settled position after the initial anchor.
         // Do not resume on a buffer which is already behind that position.
@@ -220,7 +228,8 @@ internal class ListeningController(private val context: ()->Context?,private val
         }
         // Past every hold: recognition may run, so the last hold no longer applies.
         hold=""
-        if(busy||eof||through>=ListeningPolicy.workHorizon(anchor,position,preparing,speed,config.lead))return@synchronized
+        val session=remote
+        if(busy||eof||(if(session!=null)!session.busy(position,speed,config.ahead) else through>=ListeningPolicy.workHorizon(anchor,position,preparing,speed,config.lead)))return@synchronized
         val token=epoch;val requested=config;busy=true
         worker.execute {
             var stage="models"
@@ -232,14 +241,20 @@ internal class ListeningController(private val context: ()->Context?,private val
                 synchronized(lock){through=maxOf(through,cueCache?.coveredEnd(position) ?: 0.0);if(cueCache?.analyzed(duration)==true)eof=true}
                 if(ListeningWorkGate.delegated(requested.media,requested.language,track,current.playlist,requested.backend)) { phase="task";releaseEngine();return@execute }
                 // Cached text already covers the horizon: no model work, so no stale "checking model" stage.
-                if(synchronized(lock){eof || through>=ListeningPolicy.workHorizon(anchor,position,preparing,speed,config.lead)}){phase="idle";return@execute}
-                val modelKey=requested.backend+":"+requested.language
+                if(synchronized(lock){eof || remote==null && through>=ListeningPolicy.workHorizon(anchor,position,preparing,speed,config.lead)}){phase="idle";return@execute}
+                val modelKey=requested.engine
                 if(engine==0L||modelLanguage!=modelKey){
                     releaseEngine();val app=context() ?: error("listening_unavailable")
-                    engine=ListeningModels.create(app,requested.backend,requested.language,
-                        {synchronized(lock){!closed&&epoch==token}},
-                        {stage="model_load";phase=stage},
-                        {done,total->verifiedBytes=done;modelBytes=total})
+                    val current={synchronized(lock){!closed&&epoch==token}}
+                    val loading={stage="model_load";phase=stage}
+                    val progress={done: Long,total: Long->verifiedBytes=done;modelBytes=total}
+                    if(requested.remote){
+                        val reader=ListeningModels.createReader(app,current)
+                        // Without a working model here the computer still does; its first line only comes later.
+                        try{if(requested.stand.isNotEmpty())standIn=ListeningModels.create(app,requested.stand,requested.language,current,loading,progress)}
+                        catch(error: Throwable){if(current())diagnose("stand",error) else {ListeningNative.destroy(reader);throw error}}
+                        engine=reader
+                    }else engine=ListeningModels.create(app,requested.backend,requested.language,current,loading,progress)
                     modelLoads++;modelLanguage=modelKey
                 }
                 if(!synchronized(lock){!closed&&token==epoch})return@execute
@@ -253,13 +268,13 @@ internal class ListeningController(private val context: ()->Context?,private val
                     // the behind() check restarts this epoch forever at 0%.
                     val readingFrom=synchronized(lock){
                         anchor=maxOf(0.0,position-.25);coverFrom=maxOf(anchor,cueCache?.coveredEnd(anchor) ?: anchor)
-                        through=coverFrom;maxOf(0.0,coverFrom-ListeningCueCache.SETTLE_SECONDS).also{preroll=coverFrom-it}}
+                        through=coverFrom;(if(requested.remote)coverFrom else maxOf(0.0,coverFrom-ListeningCueCache.SETTLE_SECONDS)).also{preroll=coverFrom-it}}
                     if(synchronized(lock){token==epoch&&through>=ListeningPolicy.workHorizon(anchor,position,preparing,speed,config.lead)}){phase="idle";return@execute}
                     prepareAudio(audio.path)
                     if(!synchronized(lock){
                         if(closed||token!=epoch)false else {
                             sharedHandle=current.handle;updateReadAhead(current)
-                            ListeningNative.begin(engine);true
+                            ListeningNative.begin(engine);if(standIn>0)ListeningNative.begin(standIn);true
                         }
                     })return@execute
                     val directAudio=current.directAudio&&!audio.external
@@ -273,10 +288,13 @@ internal class ListeningController(private val context: ()->Context?,private val
                     var totalGap=0L;audioGapMax=0L
                     for(i in 2 until spans.size step 2){val gap=spans[i]-spans[i-1];totalGap+=gap;audioGapMax=maxOf(audioGapMax,gap)}
                     audioGapAverage=if(spans.size>2)totalGap/(spans.size/2-1) else 0L
-                    audioSpanCount=spans.size/2;readerEpoch=token
+                    audioSpanCount=spans.size/2
+                    val begun=if(requested.remote)session(requested,readingFrom) else null
+                    if(!synchronized(lock){if(closed||token!=epoch)false else {remote=begun;readerEpoch=token;true}}){begun?.cancel();return@execute}
                 }
                 if(!synchronized(lock){!closed&&token==epoch})return@execute
                 stage="recognition";phase=stage
+                if(requested.remote){work(requested,token);return@execute}
                 val result=JSONObject(synchronized(ListeningWorkGate.lock){ListeningNative.step(engine)})
                 synchronized(lock){if(!closed&&token==epoch){
                     val end=result.getDouble("through");require(end.isFinite()&&end>=readerThrough&&end<=readerThrough+1.01)
@@ -284,7 +302,7 @@ internal class ListeningController(private val context: ()->Context?,private val
                     readMs=result.optDouble("read_ms",0.0);inferenceMs=result.optDouble("inference_ms",0.0)
                     val rows=result.getJSONArray("cues")
                     for(i in 0 until minOf(rows.length(),128))ListeningPolicy.Cue.parse(rows.getJSONObject(i))?.let {raw->
-                        val cue=ListeningPolicy.clean(raw,requested.language)
+                        val cue=ListeningPolicy.heard(raw,requested.language)
                         if(cue==null)filteredUpdates++
                         else {
                             if(cue.end<=through+.01&&cue.end>coverFrom)cueCache?.add(cue)
@@ -307,15 +325,60 @@ internal class ListeningController(private val context: ()->Context?,private val
             }
         }
     }
+    /** Reading, sending and standing in for a film stretch that begins at [from]. */
+    private fun session(requested: ListeningPolicy.Config,from: Double): RemoteListeningSession {
+        val app=context() ?: error("listening_unavailable")
+        val service=RemoteListeningClient.service(app) ?: error("service_missing")
+        val reader=engine;val own=standIn
+        // Waiting for the computer must not hold the gate: film jobs and mirrored speech need it.
+        return RemoteListeningSession(from,requested.language,RemoteListeningClient.health(service),
+            {wav,done->RemoteListeningClient.ask(service,requested.language,wav,done)},
+            {samples,speech->
+                val row=JSONObject(synchronized(ListeningWorkGate.lock){ListeningNative.readAudio(reader,samples,speech)})
+                val end=row.getDouble("through");require(end.isFinite()&&end>=readerThrough&&end<=readerThrough+1.01)
+                readerThrough=end;readMs=row.optDouble("read_ms",0.0)
+                RemoteListeningSession.Read(row.getInt("samples"),row.getInt("windows"),end,row.optBoolean("eof"),row.optDouble("audio_end",0.0))},
+            if(own<=0)null else RemoteListeningSession.Local {samples,first,count,at,restart,finish->
+                val row=JSONObject(synchronized(ListeningWorkGate.lock){ListeningNative.feed(own,samples,first,count,at,restart,finish)})
+                inferenceMs=row.optDouble("inference_ms",0.0);val rows=row.getJSONArray("cues")
+                (0 until minOf(rows.length(),128)).mapNotNull {ListeningPolicy.Cue.parse(rows.getJSONObject(it))}},
+            object:RemoteListeningSession.Stored {
+                override fun end(at: Double)=cueCache?.coveredEnd(at)
+                override fun next(at: Double)=cueCache?.nextCovered(at)
+            })
+    }
+    /** Worker thread: several small steps at once, so that the first ten seconds are read quickly. */
+    private fun work(requested: ListeningPolicy.Config,token: Long){
+        val session=remote ?: return
+        val began=System.nanoTime()
+        while(System.nanoTime()-began<400_000_000L){
+            val (at,pace)=synchronized(lock){if(closed||token!=epoch)return;position to speed}
+            if(!session.busy(at,pace,requested.ahead))break
+            session.step(at,pace,requested.ahead)
+            synchronized(lock){
+                if(closed||token!=epoch)return
+                val (lines,spans)=session.take()
+                lines.forEach {cueCache?.add(it)};spans.forEach {cueCache?.cover(it[0],it[1])}
+                through=maxOf(session.through(position),cueCache?.coveredEnd(position) ?: 0.0)
+                if(session.finished){eof=true;cueCache?.finish(session.readThrough,duration,session.audioEnd.takeIf{it>0})}
+                show(session)
+            }
+        }
+    }
+    /** Under [lock]: the lines on offer, now that either recognizer may have said something new. */
+    private fun show(session: RemoteListeningSession){
+        val rows=ListeningPolicy.retain(session.cues(position,cueCache?.cues(position-RemoteListening.READING,position+65).orEmpty()),position)
+        cues.clear();rows.forEach {cues[it.key]=it}
+    }
     private fun unload(){
         flushCueCache(true);synchronized(lock){cueCache=null;cacheLoaded=false}
         releaseEngine()
     }
-    private fun releaseEngine(){val previous=engine;engine=0;readerEpoch=-1;modelLanguage="";if(previous>0)synchronized(ListeningWorkGate.lock){ListeningNative.destroy(previous)};activeInput=null}
+    private fun releaseEngine(){val previous=longArrayOf(engine,standIn);engine=0;standIn=0;readerEpoch=-1;modelLanguage="";for(it in previous)if(it>0)synchronized(ListeningWorkGate.lock){ListeningNative.destroy(it)};activeInput=null}
     /** Worker thread: file IO outside the lock. */
     private fun loadCueCache(requested: ListeningPolicy.Config,track: Int,playlist: Int,token: Long){
         val (seconds,current)=synchronized(lock){duration to cueCache}
-        val modelKey=requested.backend+":"+requested.language
+        val modelKey=requested.engine
         if(identityLanguage!=modelKey){
             val app=context() ?: return
             modelIdentity=ListeningModels.identity(app,requested.backend,requested.language)
@@ -334,7 +397,7 @@ internal class ListeningController(private val context: ()->Context?,private val
     }
     private fun updateReadAhead(current: Source?) {
         val handle=if(config.enabled&&!failure&&!closed&&current?.directAudio==true&&sharedHandle==current.handle)current.handle else 0L
-        val seconds=if(handle>0)ListeningPolicy.horizon(0.0,speed,config.lead) else 0.0
+        val seconds=if(handle>0)ListeningPolicy.horizon(0.0,speed,config.ahead) else 0.0
         if(cacheHandle>0&&cacheHandle!=handle)runCatching {MpvSourceNative.setListeningCache(cacheHandle,0.0)}
         if(handle>0&&(handle!=cacheHandle||seconds!=cacheSeconds)){
             // A rejected command is not an applied policy. Retry against the

@@ -10,8 +10,8 @@ FORBIDDEN_PARTS = {'.git', '.cache', '.venv', '.godot', '.gradle', '.cxx', '__py
 FORBIDDEN_SUFFIXES = {'.glb', '.data', '.model', '.npz', '.npy', '.gguf', '.tflite', '.ort', '.onnx', '.mnn', '.pt', '.pth', '.ckpt', '.safetensors', '.bin', '.param', '.apk', '.aar', '.so', '.keystore', '.jks', '.p12', '.pfx', '.hdr', '.log', '.zip', '.tgz', '.tar', '.gz', '.bz2', '.xz', '.7z', '.rar', '.key', '.pem'}
 # MIT-licensed glTF mesh buffers, not inference weights. Only these exact bytes qualify.
 HAND_BUFFER_PINS = {
-    'app/godot/models/hands/LeftHandHumanoid.bin': '05f96e5aae870c8f2fde8a1fea337b060c7fde3e659b124a5ed979f0ffa1222a',
-    'app/godot/models/hands/RightHandHumanoid.bin': '89468a6868afbd6a9d5e545e7fdd5dadd7d7abab6d4389d8acc14a7804901e41',
+    'app/godot/models/hands/LeftHandHumanoid.bin': '6f2886f24ec387c03a665d6a320cbe22b702050224ca745cb5eacdae89b8a2ac',
+    'app/godot/models/hands/RightHandHumanoid.bin': '8f884f1cbc940bcb792d663b6b9101ee7bf36e5f1f28fcd0528d631500ae6eb1',
 }
 FONT_PINS = {
     'app/godot/assets/fonts/cjk-brackets.otf': 'e63dc18bc1615fcdf509de72a18799271d5f66959296cd6bf9caa20d5d6dd7fa',
@@ -65,7 +65,7 @@ def check_files(files):
         if name.startswith(('cloud/subtitles/', 'tools/moonshine/publish_')) or name == 'tools/Test-SenseVoicePlayer.py':
             errors.append(f'{name}: private service or publication tooling')
         if name == 'app/godot/scripts/scene_import/scene_gallery.gd':
-            for region in (b'WORLD', b'MAINLAND'):
+            for region in (b'WORLD', b'MAINLAND', b'HUB', b'HUB_MAINLAND'):
                 if not re.search(rb'(?m)^const ' + region + rb': Array = \[\]\s*$', data):
                     errors.append(f'{name}: scene download list must be empty')
         if name == 'app/pcvr/godot/log_upload.gd':
@@ -132,7 +132,7 @@ def check_files(files):
             errors.append(f'{name}: source archive differs from reviewed upstream bytes')
         if approved_font and (len(data) != 6844 or hashlib.sha256(data).hexdigest() != FONT_PINS[name]):
             errors.append(f'{name}: font differs from reviewed OFL subset')
-        if approved_mesh and (len(data) != 38584 or hashlib.sha256(data).hexdigest() != HAND_BUFFER_PINS[name]):
+        if approved_mesh and (len(data) != 167320 or hashlib.sha256(data).hexdigest() != HAND_BUFFER_PINS[name]):
             errors.append(f'{name}: hand mesh differs from reviewed MIT asset')
         if FORBIDDEN_PARTS.intersection(part.lower() for part in path.parts) or (path.suffix.lower() in FORBIDDEN_SUFFIXES and not approved_mesh and not approved_source):
             errors.append(f'{name}: excluded directory or binary asset')
@@ -211,7 +211,7 @@ def check_files(files):
             if gltf in files:
                 try:
                     declared = json.loads(files[gltf])['buffers']
-                    if declared != [{'byteLength': 38584, 'uri': PurePosixPath(buffer).name}]:
+                    if declared != [{'byteLength': 167320, 'uri': PurePosixPath(buffer).name}]:
                         errors.append(f'{gltf}: unexpected hand buffer reference')
                 except (ValueError, KeyError, TypeError):
                     errors.append(f'{gltf}: invalid hand buffer contract')

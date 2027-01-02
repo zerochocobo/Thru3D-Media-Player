@@ -25,7 +25,7 @@ class StashXbvrPagesTest {
             return@Fixture MediaServerClientTest.Reply(422, body = """{"errors":[{"message":"Cannot query field"}]}""".toByteArray())
         val data = when {
             query.contains("findPerformer") -> JSONObject().put("findPerformer", JSONObject().put("image_path", "/performer/5/image?t=1"))
-            query.contains("findScenes") -> JSONObject().put("findScenes", JSONObject().put("count", 30).put("scenes", JSONArray((1..30).map { stashScene().put("id", "$it") })))
+            query.contains("findScenes") -> JSONObject().put("newest", JSONObject().put("count", 30).put("scenes", JSONArray((1..24).map { stashScene().put("id", "$it") })))
             else -> JSONObject().put("findScene", stashScene().put("performers", JSONArray()
                 .put(JSONObject().put("id", "5").put("name", "Ann").put("image_path", "/performer/5/image?t=1"))
                 .put(JSONObject().put("id", "6").put("name", "Bo").put("image_path", "/performer/6/image?t=1&default=true")))
@@ -81,8 +81,10 @@ class StashXbvrPagesTest {
         stash(true, seen).use { fixture ->
             val account = MediaServerAccount("id", "test", fixture.url, "")
             MediaServerHttp(account).use { http ->
+                StashClient.forgetVersions()
+                StashClient(account, http).detail("7"); val first = seen.size
                 val detail = StashClient(account, http).detail("7")
-                assertEquals(2, seen.size); assertEquals("7", detail.getString("id"))
+                assertEquals("What it refuses is not asked again", first + 1, seen.size); assertEquals("7", detail.getString("id"))
                 assertEquals(2, detail.getJSONArray("markers").length()); assertTrue(detail.getBoolean("has_cover"))
             }
         }

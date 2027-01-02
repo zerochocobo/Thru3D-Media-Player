@@ -51,6 +51,8 @@ internal class CloudCancellation(val kind: String = "background", val owner: Int
         return CloudHttp.request(url, cookie, form, this)
     }
 }
+/** Why a drive's own small picture did not come: expired, limited or failed. */
+internal class CloudThumbnailFailure(val result: String) : IOException("Cloud picture unavailable")
 internal class CloudFailure(val reason: String = "cloud_unavailable", detail: String = "", cause: Throwable? = null,
     val httpStatus: Int = 0, val apiCode: Int? = null) : IOException(when (reason) {
     "cloud_login_required" -> "Please sign in to your cloud account again"

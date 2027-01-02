@@ -2,8 +2,9 @@ extends RefCounted
 ## One request at a time per worker, and for films a second one that is already on its way. The render thread
 ## never waits for a model run.
 const VIDEO_SIZES := {"p512":512,"p640":640,"p768":768}
-const MODES := ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama","ja","zh","en","de","es","ar",
+const MODES := ["matte","rvm","depth","photo-fast","photo-quality","photo-matte","panorama",
 	"sense-en","sense-zh","sense-ja","sense-ko","sense-yue","thumbnail","picture","shown","clip","moss"]
+const LanguagePacks := preload("res://pcvr/language_packs.gd")
 var task: Thread
 var child := {}
 var mode := ""
@@ -38,6 +39,15 @@ static func data_dir() -> String:
 
 static func available() -> bool:
 	return FileAccess.file_exists(program())
+
+## One of MODES, or a language of the small recognizers.
+static func knows(wanted: String) -> bool:
+	return wanted in MODES or LanguagePacks.catalog.has(wanted)
+
+## What the program calls it. A small recognizer goes by its model and the model's own word for the language.
+static func _word(wanted: String, depth: String) -> String:
+	if wanted=="depth" and depth=="zipdepth": return "depth-zip"
+	return "tiny-"+LanguagePacks.model_of(wanted)+"."+str(LanguagePacks.catalog[wanted].code) if LanguagePacks.catalog.has(wanted) else wanted
 
 func invalidate() -> void:
 	epoch += 1
@@ -105,7 +115,7 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 	elif wanted in VIDEO_SIZES:
 		var side: int = VIDEO_SIZES[wanted]
 		if body.size()!=side*side*4*(2 if flags & 2 else 1): return false
-	elif wanted not in MODES or length>{"photo-quality":518*518*4,"matte":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4,"shown":512*1024*1024}.get(wanted,1048576): return false
+	elif not knows(wanted) or length>{"photo-quality":518*518*4,"matte":2*512*512*4,"rvm":2*512*512*4,"panorama":1036*518*4,"shown":512*1024*1024}.get(wanted,1048576): return false
 	var request_cpu := _policy()
 	if not keeps(wanted) or mode.is_empty():
 		stop()
@@ -117,7 +127,7 @@ func send(wanted: String, body: PackedByteArray, flags: int, pts: int, behind :=
 		if not available(): return false
 		var exe := program().get_base_dir().path_join("Thru3D-Film.exe") if film else program()
 		if wanted=="moss": exe = program().get_base_dir().path_join("Thru3D-Speech.exe")
-		child = preload("res://pcvr/children.gd").start(exe,PackedStringArray(["depth-zip" if mode=="depth" and _depth_model=="zipdepth" else mode,"cpu" if cpu else "auto"]))
+		child = preload("res://pcvr/children.gd").start(exe,PackedStringArray([_word(mode,_depth_model),"cpu" if cpu else "auto"]))
 		if child.is_empty(): return false
 		started = Time.get_ticks_msec()
 	var request := PackedByteArray()
@@ -151,10 +161,10 @@ static func _ask(pipe: FileAccess, request: PackedByteArray, verify: String, pic
 	if verify.begins_with("sense-"):
 		for item in preload("res://scripts/listening_model.gd").FILES:
 			if FileAccess.get_sha256(data_dir().path_join(item.file))!=item.sha256: return {}
-	elif verify in ["de","es","ar"]:
-		var files: Dictionary = preload("res://scripts/listening_packs.gd").catalog[verify].files
-		for name: String in files:
-			if FileAccess.get_sha256(data_dir().path_join("moon-"+verify+"-"+name))!=files[name].sha256: return {}
+	elif LanguagePacks.catalog.has(verify):
+		var files := LanguagePacks.downloads(data_dir(),verify)
+		for path: String in files:
+			if FileAccess.get_sha256(path)!=files[path]: return {}
 	if not pipe.store_buffer(request): return {}
 	if picture:
 		picture.clear_mipmaps()

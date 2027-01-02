@@ -32,6 +32,7 @@ internal class PanoramaRegions(private val context: () -> Context?) {
     private var stripPixels = IntArray(0)
     private var pairPixels: ByteBuffer? = null
     private var strength = 0f
+    private var eyes = 0
     private var orientation = 1
     private val toOriginal = Matrix()
     @Volatile private var closed = false
@@ -70,6 +71,7 @@ internal class PanoramaRegions(private val context: () -> Context?) {
                     require(depthFile.length() == bytes.toLong())
                     depth = ByteBuffer.allocateDirect(bytes).apply { put(depthFile.readBytes()); rewind() }
                     strength = stereo
+                    eyes = PhotoStereo.eyes
                     val turn = PanoramaDepth.orientationMatrix(orientation)
                     val bounds = RectF(0f, 0f, w.toFloat(), h.toFloat())
                     turn.mapRect(bounds)
@@ -143,7 +145,7 @@ internal class PanoramaRegions(private val context: () -> Context?) {
     }
 
     private fun writeStereo(file: File, rect: Rect, map: ByteBuffer, check: () -> Unit) {
-        val margin = DepthNative.panoTileMargin(width, height, rect.top, rect.height(), strength)
+        val margin = DepthNative.panoTileMargin(width, height, rect.top, rect.height(), strength, eyes)
         val stride = rect.width() + 2 * margin
         val count = stride * rect.height()
         if (stripPixels.size < count) stripPixels = IntArray(count)
@@ -159,7 +161,7 @@ internal class PanoramaRegions(private val context: () -> Context?) {
         val pair = pairPixels ?: ByteBuffer.allocateDirect((STEREO_TILE + 4) * (STEREO_TILE + 4) * 8).also { pairPixels = it }
         pair.clear()
         pair.limit(rect.width() * rect.height() * 8)
-        DepthNative.panoTile(stripPixels, width, height, rect.left, rect.top, rect.width(), rect.height(), margin, map, strength, pair)
+        DepthNative.panoTile(stripPixels, width, height, rect.left, rect.top, rect.width(), rect.height(), margin, map, strength, eyes, pair)
         RawPhoto.write(file, rect.width() * 2, rect.height(), check) { stream ->
             val channel = Channels.newChannel(stream)
             while (pair.hasRemaining()) { check(); channel.write(pair) }

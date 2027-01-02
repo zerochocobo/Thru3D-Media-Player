@@ -385,6 +385,14 @@ func _fail(result: Dictionary) -> void:
 
 func files_changed(removed: int) -> void:
 	if scope != _scope() or (mode == "paged" and not page_rows_active): return
+	if not batch.is_empty():
+		# Rows are still being made and the screen is behind them: copying it back lost the first ones.
+		if removed == 0: return
+		row_index_dirty = true
+		if mode != "paged": raw_count = maxi(0, raw_count - removed)
+		if rebuilding: visible_rows = []; build_index = 0
+		else: batch.base_entries -= removed; batch.base_rows -= removed
+		return
 	visible_rows.assign(menu.rows)
 	if mode != "paged":
 		accumulated = menu._cloud_entries; raw_count = maxi(0, raw_count - removed)

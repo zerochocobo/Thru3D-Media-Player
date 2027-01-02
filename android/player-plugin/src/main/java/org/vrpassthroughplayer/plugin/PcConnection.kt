@@ -41,6 +41,7 @@ internal class PcConnection(private val context: () -> Context?) {
     val keyboard = PcKeyboard()
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    val ps5Pad = Ps5Pad()
     private val generation = AtomicInteger()
     private val lock = Any()
     private val cards = linkedMapOf<String, JSONObject>()
@@ -77,6 +78,8 @@ internal class PcConnection(private val context: () -> Context?) {
             result.put("stats", JSONArray(stats.toList()))
             result.put("gamepad", gamepad.poll(android.os.SystemClock.uptimeMillis()))
             result.put("gamepad_motors", gamepad.motorCount())
+            result.put("gamepad_strengths", JSONArray(gamepad.strengths()))
+            if (ps5) Ps5Native.pad().let { result.put("gamepad_parts", ps5Pad.follow(gamepad.lent(),it)).put("console_vibration", it ushr 28) }
         }
         result.toString()
     }
@@ -186,6 +189,7 @@ internal class PcConnection(private val context: () -> Context?) {
                 Ps5Native.xr(0,0,0,0,0)
                 Ps5Native.triggers(0,0)
                 Ps5Native.motion(floatArrayOf())
+                ps5Pad.follow(null)
             }
             gamepad.reset()
             row.clear()
@@ -214,12 +218,14 @@ internal class PcConnection(private val context: () -> Context?) {
     /** What both VR controllers should play. A gamepad that is lent plays it itself, which leaves 0. */
     @Synchronized fun rumble(epoch: Int): Int {
         if (!playing || generation.get() != epoch) return 0
+        var asked = 0
         val value = when {
+            ps5 && gamepad.forwarding() -> Ps5Native.padRumble().let { asked = it ushr 16; it and 0xffff }
             ps5 -> Ps5Native.rumble()
             vrPad.active() || gamepad.forwarding() -> PcNative.rumble()
             else -> 0
         }
-        return if (gamepad.shake(value,android.os.SystemClock.uptimeMillis())) 0 else value
+        return if (gamepad.shake(value,android.os.SystemClock.uptimeMillis(),asked)) 0 else value
     }
 
     @Synchronized fun input(epoch: Int, type: Int, x: Int, y: Int, text: String) {
@@ -229,8 +235,11 @@ internal class PcConnection(private val context: () -> Context?) {
             if (type == 7) row.clear()
             if (type == 13 && (x in 4..7 || x in 12..15)) row.key(x,y != 0)
             if (type == 15) row.touch(x,y)
+            if (type == 16) ps5Pad.motion(x == 1)
             return
         }
+        // Lending the gamepad also says whether its sensors play.
+        if (ps5) ps5Pad.motion(x == 1 && y == 1)
         // Guard the transport too, including the interval before the next status poll.
         if ((type == 0 || type == 1 || type == 2 || type == 6) && (gamepad.forwarding() || vrPad.active())) return
         when (type) {
@@ -386,6 +395,7 @@ internal class PcConnection(private val context: () -> Context?) {
         if (operation == "scan" && playing) return -1
         keyboard.route(false)
         gamepad.request(false)
+        ps5Pad.follow(null)
         row.clear()
         vrPad.choose(false)
         release()

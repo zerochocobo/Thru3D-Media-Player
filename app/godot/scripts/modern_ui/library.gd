@@ -308,6 +308,9 @@ func _style_scrollbar(button: Dictionary) -> void:
 func _draw_empty() -> Label3D:
 	return Chrome.empty(self) if _normal_library() else super()
 
+func _draw_deletion_wait() -> Label3D:
+	return Chrome.empty(self, CLOUD_DELETION_WAIT, "hourglass", ACCENT) if _normal_library() else super()
+
 ## Folder tools share one tray; clearing the history stands apart from the views beside it.
 func _pack_tools(tools: Array[Dictionary], gap: float) -> void:
 	if not _modern_page() or tools.is_empty(): super(tools, gap); return

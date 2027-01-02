@@ -23,35 +23,15 @@
       "transformation": "HTML markup removed; all text retained in ordered UTF-8 parts"
     },
     {
-      "path": "moonshine/dependency-notices/Eigen.txt",
-      "source": "https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/core/third-party/Eigen/COPYING.MPL2",
-      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
-    },
-    {
-      "path": "moonshine/dependency-notices/cpp-annote.txt",
-      "source": "https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/core/cpp-annote/LICENSE",
-      "sha256": "13f73297830e0a900097bd86f88e7a89059de1298741aff3c5a1a9c22868e51a"
-    },
-    {
-      "path": "moonshine/dependency-notices/kaldi-native-fbank.txt",
+      "path": "speech-features/kaldi-native-fbank.txt",
       "source": "https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/core/third-party/kaldi-native-fbank/LICENSE",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     },
     {
-      "path": "moonshine/dependency-notices/kissfft.txt",
+      "path": "speech-features/kissfft.txt",
       "source": "https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/core/third-party/kissfft/COPYING",
       "sha256": "ebc691b0a7fe08c12a0009abb35bda2199165a0593170c5117bcf173b713bb27",
       "license_text_source": "https://raw.githubusercontent.com/mborgerding/kissfft/131.1.0/LICENSES/BSD-3-Clause"
-    },
-    {
-      "path": "moonshine/dependency-notices/utf-8.txt",
-      "source": "https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/core/third-party/utf-8/LICENSE.txt",
-      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
-    },
-    {
-      "path": "moonshine/dependency-notices/utf8proc.txt",
-      "source": "https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/core/third-party/utf8proc/LICENSE.md",
-      "sha256": "3b510150d34f248a221bb88e1d811238d6c6c18b51231822c42974c39bb07256"
     },
     {
       "path": "mpv/dependency-notices/curl.txt",

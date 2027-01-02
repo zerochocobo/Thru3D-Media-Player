@@ -7,7 +7,6 @@
 #undef small
 #define ORT_API_MANUAL_INIT
 #include "onnxruntime_cxx_api.h"
-#include "moonshine-c-api.h"
 #include "depth_stabilizer.h"
 #include "picture_bars.h"
 #include "photo_depth.h"
@@ -24,6 +23,7 @@
 #include <vector>
 
 #include "sense_voice.h"
+#include "transducer.h"
 
 namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
@@ -470,23 +470,24 @@ static Floats pcm(uint32_t flags, const Bytes& data) {
     return mono;
 }
 
-class Sense final : public Engine {
-    std::unique_ptr<SenseVoice> recognizer;
+// Speech is cut out of the sound first. A recognizer reads each piece of it.
+class Listener : public Engine {
     std::unique_ptr<SpeechSegmenter> vad;
+    const int64_t longest;
     double phase = 0;
     void restart() {
         vad = std::make_unique<SpeechSegmenter>((home / L"pcvr-vad.onnx").c_str());
-        vad->maxSpeech = 4 * 16000;
+        vad->maxSpeech = longest * 16000;
         phase = 0;
     }
+protected:
+    virtual std::string read(const float* samples, size_t count) = 0;
 public:
-    explicit Sense(const std::string& lang) {
+    explicit Listener(int64_t seconds) : longest(seconds) {
         auto ort = library(L"pcvr-ort.dll");
         auto api = symbol<decltype(&OrtGetApiBase)>(ort,"OrtGetApiBase")()->GetApi(ORT_API_VERSION);
         require(api != nullptr);
         Ort::InitApi(api);
-        recognizer = std::make_unique<SenseVoice>(data_dir() / L"sensevoice-c71f0ce00bec.onnx",
-                                                   data_dir() / L"sensevoice-f449eb28dc56.txt", lang);
     }
     Bytes run(uint32_t flags, const Bytes& data) override {
         if ((flags & 1) || !vad) restart();
@@ -503,76 +504,67 @@ public:
         std::string line;
         for (const auto& part : vad->accept(frames.empty() ? &zero : frames.data(), frames.size(), flags & 2)) {
             if (part.samples.size() < 1600) continue;
-            auto text = recognizer->decode(part.samples.data(),part.samples.size()).text;
+            auto text = read(part.samples.data(),part.samples.size());
             note(double(part.start)/16000.,double(part.start+part.samples.size())/16000.,text);
-            if (!line.empty()) line += " ";
+            if (!line.empty() && !text.empty()) line += " ";
             line += text;
         }
+        require(line.size() <= 8192);
         return Bytes(line.begin(), line.end());
     }
 };
 
-class Speech final : public Engine {
-    HMODULE dll = library(L"moonshine.dll");
-#define MOON(x) symbol<decltype(&moonshine_##x)>(dll, "moonshine_" #x)
-    std::vector<Bytes> weights;
-    int model = -1, stream = -1;
-    size_t emitted = 0;
-    void restart() {
-        if (stream >= 0) MOON(free_stream)(model, stream);
-        emitted = 0;
-        stream = MOON(create_stream)(model, 0);
-        require(stream >= 0 && MOON(start_stream)(model, stream) >= 0);
+class Sense final : public Listener {
+    SenseVoice recognizer;
+    std::string read(const float* samples, size_t count) override { return recognizer.decode(samples,count).text; }
+public:
+    explicit Sense(const std::string& lang) : Listener(4),
+        recognizer(data_dir() / L"sensevoice-c71f0ce00bec.onnx", data_dir() / L"sensevoice-f449eb28dc56.txt", lang) {}
+};
+
+// TinyASR, as tools/tinyasr/export_onnx.py converts it.
+class Speech final : public Listener {
+    Transducer recognizer;
+    std::string read(const float* samples, size_t count) override { return recognizer.hear(samples,count); }
+    // Three models come with the player, flat beside this program. The others are downloads in a folder each.
+    static fs::path files(const std::string& model) {
+        const auto own = home / ("asr-" + model + "-");
+        return fs::exists(own.wstring() + L"encoder.onnx") ? own : data_dir() / "listening_live" / model / "";
     }
 public:
-    explicit Speech(const std::string& lang) {
-        const char* names[] = {"adapter.ort","cross_kv.ort","decoder_kv.ort","encoder.ort","frontend.model.ort",
-                               "frontend.weights.ort","streaming_config.json","tokenizer.bin"};
-        std::vector<const uint8_t*> ptrs;
-        std::vector<uint64_t> sizes;
-        const auto models = (lang == "de" || lang == "es" || lang == "ar") ? data_dir() : home;
-        for (auto name : names) {
-            std::ifstream f(models / ("moon-" + lang + "-" + name), std::ios::binary | std::ios::ate);
-            auto bytes = f.tellg();
-            require(bytes > 0 && bytes < 100000000);
-            f.seekg(0);
-            auto& v = weights.emplace_back(size_t(bytes));
-            require(bool(f.read(reinterpret_cast<char*>(v.data()), v.size())));
-            ptrs.push_back(v.data());
-            sizes.push_back(v.size());
+#ifdef PCVR_FILM
+    static constexpr int64_t LONGEST = 8; // A film is read ahead of the picture.
+#else
+    static constexpr int64_t LONGEST = 5;
+#endif
+    Speech(const std::string& model, const std::string& code) : Listener(LONGEST), recognizer(files(model), code) {}
+};
+
+/** "sense-<language>", or "tiny-<model>.<what the model calls the language>". */
+struct Spoken {
+    std::string model, code;
+    explicit Spoken(const std::wstring& mode) {
+        const auto plain = [](const std::wstring& word) {
+            return !word.empty() && word.size() <= 40 && std::all_of(word.begin(), word.end(), [](wchar_t c) {
+                return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || c == L'-'; });
+        };
+        const auto narrow = [](const std::wstring& word) {
+            std::string out;
+            for (auto c : word) out += char(c);
+            return out;
+        };
+        if (mode.rfind(L"sense-", 0) == 0) {
+            for (auto lang : {L"ja",L"zh",L"en",L"ko",L"yue"}) if (mode.substr(6) == lang) code = narrow(lang);
+        } else if (const auto dot = mode.find(L'.'); mode.rfind(L"tiny-", 0) == 0 && dot != std::wstring::npos) {
+            const auto name = mode.substr(5, dot - 5), last = mode.substr(dot + 1);
+            if (plain(name) && plain(last)) { model = narrow(name); code = narrow(last); }
         }
-        moonshine_option_t opts[] = {{"ort_providers","CPUExecutionProvider"},{"identify_speakers","false"},
-            {"return_audio_data","false"},{"max_tokens_per_second",lang=="en"?"6.5":"13"},
-            {"vad_max_segment_duration","5.0"},{"decode_incomplete_lines","false"},{"vad_threshold","0.65"}};
-        model = MOON(load_transcriber_from_memory_files)(names, ptrs.data(), sizes.data(), sizes.size(),
-            MOONSHINE_MODEL_ARCH_TINY_STREAMING, opts, std::size(opts), MOONSHINE_HEADER_VERSION);
-        require(model >= 0);
-        restart();
     }
-    Bytes run(uint32_t flags, const Bytes& data) override {
-        if (flags & 1) restart();
-        auto rate = int(flags >> 8);
-        auto audio = pcm(flags, data);
-        if (!audio.empty()) require(MOON(transcribe_add_audio_to_stream)(model, stream, audio.data(), audio.size(), rate, 0) >= 0);
-        if (flags & 2) require(MOON(stop_stream)(model, stream) >= 0);
-        transcript_t* text = nullptr;
-        require(MOON(transcribe_stream)(model, stream, 0, &text) >= 0);
-        std::string latest;
-        while (text && emitted < text->line_count && text->lines[emitted].is_complete) {
-            const auto& line = text->lines[emitted++];
-            if (!line.text || !line.text[0]) continue;
-            note(line.start_time,line.start_time+line.duration,line.text);
-            if (!latest.empty()) latest += " ";
-            latest += line.text;
-        }
-        require(latest.size() <= 8192);
-        return Bytes(latest.begin(), latest.end());
+    explicit operator bool() const { return !code.empty(); }
+    std::unique_ptr<Engine> listen() const {
+        if (model.empty()) return std::make_unique<Sense>(code);
+        return std::make_unique<Speech>(model, code);
     }
-    ~Speech() {
-        if (stream >= 0) MOON(free_stream)(model, stream);
-        if (model >= 0) MOON(free_transcriber)(model);
-    }
-#undef MOON
 };
 
 #ifndef PCVR_FILM
@@ -616,15 +608,9 @@ int wmain(int argc, wchar_t** argv) {
                     int device = adapter ? _wtoi(adapter) : 0;
                     engine = std::make_unique<Vision>(mode==L"depth" || mode==L"depth-zip" || (photo && mode!=L"photo-matte"), mode==L"rvm" || mode==L"photo-matte", argc>2 && std::wstring(argv[2])==L"cpu", device,photo,video,mode==L"depth-zip");
                 } else {
-                    const bool sense = mode.rfind(L"sense-", 0) == 0;
-                    if (sense) mode.erase(0,6);
-                    std::string code;
-                    for (auto lang : {"ja","zh","en","de","es","ar","ko","yue"}) {
-                        if (mode == std::wstring(lang, lang + strlen(lang))) code = lang;
-                    }
-                    if (code.empty()) return 2;
-                    if (sense) engine = std::make_unique<Sense>(code);
-                    else engine = std::make_unique<Speech>(code);
+                    const Spoken spoken(mode);
+                    if (!spoken) return 2;
+                    engine = spoken.listen();
                 }
             }
             auto result = engine->run(header[1], payload);

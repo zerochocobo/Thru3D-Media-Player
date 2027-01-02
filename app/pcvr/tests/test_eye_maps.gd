@@ -101,6 +101,25 @@ func run() -> void:
 	upright.fill_rect(Rect2i(96,384,384,256),Color.WHITE)
 	flat.generate_mipmaps()
 	upright.generate_mipmaps()
+	# One eye moving alone goes twice as far, and the other one sees the picture as it is.
+	var texture_alone := ImageTexture.create_from_image(flat)
+	var wide := pair.options(texture_alone,0.035*2.0,PLANE,0,Vector4(0,112.0/512,1,288.0/512),false,4096)
+	wide.merge({"model":Vector2i(512,512),"texture":texture_alone},true)
+	var alone := shader("res://shaders/photo.gdshader")
+	var given := {"source_size":Vector2(flat.get_size()),"photo_texture":texture_alone,"photo_depth":true,
+		"depth_texture":maps(Vector2i(512,512),Rect2i(192,160,128,192),wide),"depth_rect":wide.rect,"depth_strength":1.0,"depth_convergence":PLANE}
+	for key: String in given: alone.set_shader_parameter(key,given[key])
+	for mirrored in 2:
+		if mirrored: alone.set_shader_parameter("mirror_axes",Vector2(1,0))
+		for moving in 2:
+			alone.set_shader_parameter("depth_eyes",Vector2(2,0) if moving==0 else Vector2(0,2))
+			for eye in 2:
+				count += 1
+				var found: Array = await edges(alone,eye,false)
+				var moved := 0.035*W*(1.0-PLANE)*(1.0 if eye==0 else -1.0) if eye==moving else 0.0
+				if found.size()==2 and absf(found[0]-384-moved)<(9.0 if moved else 1.5) and absf(found[1]-640-moved)<(9.0 if moved else 1.5): continue
+				failed += 1
+				push_error("PCVR_EYES only eye %d moves, mirrored %d, eye %d: %s, expected a move of %.1f"%[moving,mirrored,eye,found,moved])
 	for strength: float in [1.0,2.0]:
 		for turns in 4:
 			var image := upright if turns%2 else flat

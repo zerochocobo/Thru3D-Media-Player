@@ -4,6 +4,11 @@ const START_METRES := 0.018
 const START_RADIANS := 0.035
 const MAX_TRACKING_STEP_METRES := 0.8
 const DEPTH_SPEED := 1.5
+## Up to here a push goes at its usual speed. Beyond, the speed follows the distance: at one pace a
+## screen 20 m away seemed to stand still, and 50 m took half a minute.
+const STEADY_REACH := 2.0
+## Resizing already goes by shares of the size, so it speeds up less with distance, up to this much.
+const FAR_SIZE_GAIN := 3.0
 const DEPTH_LIMITS := Vector2(0.6, 8.0)
 const MENU_DISTANCE_LIMITS := Vector2(0.6, 4.0)
 const MAX_MENU_PITCH := deg_to_rad(80.0)
@@ -14,6 +19,16 @@ var placements := {}
 static func ray_pose(origin: Vector3, direction: Vector3) -> Transform3D:
 	var up := Vector3.FORWARD if absf(direction.normalized().dot(Vector3.UP)) > 0.99 else Vector3.UP
 	return Transform3D(Basis.looking_at(direction.normalized(), up), origin)
+
+## Where a push of `metres` at the usual speed leaves something `distance` away. Pushing it back by
+## as much returns it to the same place.
+static func pushed(distance: float, metres: float) -> float:
+	var steady := distance + metres if distance <= STEADY_REACH else STEADY_REACH * (1.0 + log(distance / STEADY_REACH)) + metres
+	return steady if steady <= STEADY_REACH else STEADY_REACH * exp(steady / STEADY_REACH - 1.0)
+
+## How much faster the stick resizes something that far away.
+static func far_size_gain(distance: float) -> float:
+	return clampf(sqrt(maxf(distance, 0.0) / STEADY_REACH), 1.0, FAR_SIZE_GAIN)
 
 func begin(hand: String, input: String, pose: Transform3D, targets: Array, anchor: Variant = null, head: Variant = null, following: bool = false) -> bool:
 	if not capture.is_empty() or targets.is_empty() or not pose.is_finite(): return false
@@ -42,10 +57,12 @@ func begin(hand: String, input: String, pose: Transform3D, targets: Array, ancho
 				capture["aim_anchor"] = point
 				break
 		capture["depth_limits"] = _depth_bounds(targets, depth_point, head.origin)
+		capture["reach"] = depth_point.distance_to(head.origin)
 	for target in targets:
 		if target.get("cinema", false) and head is Transform3D:
 			var distance: float = (head.origin - target.pose.origin).dot(target.pose.basis.z)
 			var limits: Vector2 = target.distance_limits - Vector2.ONE * distance
+			capture.reach = distance
 			if targets.any(func(item): return item.kind == "menu"):
 				capture.depth_limits = Vector2(maxf(capture.depth_limits.x, limits.x), minf(capture.depth_limits.y, limits.y))
 			else:
@@ -93,18 +110,23 @@ func adjust_distance(stick: Vector2, delta: float) -> bool:
 	if stick.length() < 0.3: capture.depth_ready = true
 	if not capture.depth_ready or absf(stick.y) <= 0.2 or absf(stick.x) >= absf(stick.y): return false
 	if capture.targets.all(func(target): return target.kind == "immersive"): return false
-	var amount := signf(stick.y) * (absf(stick.y) - 0.2) / 0.8 * DEPTH_SPEED * minf(delta, 0.1)
-	var depth := clampf(capture.depth + amount, capture.depth_limits.x, capture.depth_limits.y)
-	if is_equal_approx(depth, capture.depth): return false
-	capture.depth = depth; capture.moved = true
-	return true
+	return _push_by(signf(stick.y) * (absf(stick.y) - 0.2) / 0.8 * DEPTH_SPEED * minf(delta, 0.1))
 
-## The same depth from a hand's own travel (pinch_reach.gd), in metres.
+## The same depth from a hand's own travel (pinch_reach.gd), in metres at the usual speed.
 func push(amount: float) -> bool:
 	if capture.is_empty() or not capture.head is Transform3D or not is_finite(amount) or is_zero_approx(amount): return false
 	if capture.targets.all(func(target): return target.kind == "immersive"): return false
-	var depth := clampf(capture.depth + amount, capture.depth_limits.x, capture.depth_limits.y)
+	return _push_by(amount)
+
+## How far away what is held stands now.
+func reach() -> float: return float(capture.get("reach", 0.0)) + float(capture.get("depth", 0.0))
+
+func _push_by(metres: float) -> bool:
+	var before := reach()
+	var depth := clampf(pushed(before, metres) - float(capture.reach), capture.depth_limits.x, capture.depth_limits.y)
 	if is_equal_approx(depth, capture.depth): return false
+	# Where the push began, until whoever sizes the screen by its distance has read it.
+	if not capture.has("pushed_from"): capture["pushed_from"] = before
 	capture.depth = depth; capture.moved = true
 	return true
 

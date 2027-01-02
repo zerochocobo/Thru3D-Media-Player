@@ -5,7 +5,7 @@ config/name="Thru3D Media Player"
 ; Preserve existing Windows settings and media history across the display-name change.
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/VR Passthrough Player"
-config/version="0.20.17"
+config/version="0.20.18"
 config/distribution_channel="standard"
 run/main_scene="res://scenes/launch.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
@@ -38,6 +38,22 @@ environment/defaults/default_clear_color=Color(0.035, 0.045, 0.06, 1)
 qiyu_menu_decode={
 "type": "int",
 "value": 0
+}
+menu_glass={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+menu_glass_panel={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 1)
+}
+menu_glass_view={
+"type": "mat4",
+"value": Projection(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+}
+menu_glass_room={
+"type": "sampler2D",
+"value": ""
 }
 
 [xr]

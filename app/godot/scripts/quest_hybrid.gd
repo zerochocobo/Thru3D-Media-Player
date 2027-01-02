@@ -88,6 +88,7 @@ func _process(delta: float) -> void:
 	book_away = false
 	if FileAccess.file_exists(PLACES): DirAccess.remove_absolute(PLACES)
 	if film is Dictionary:
+		if film.has("depth_eyes"): app._set_depth_eyes(app.video.DepthEyes.VALUES[clampi(int(film.depth_eyes), 0, 2)])
 		# Before a film that takes its place here, which would close it where it was.
 		receive_books(film, away)
 		if not str(film.get("uri", "")).is_empty(): receive(film)
@@ -377,6 +378,7 @@ func _depth_view() -> Dictionary:
 	return {"strength": video.depth_strength, "convergence": DepthPosition.convergence(video.depth_position),
 		"foreground": DepthForeground.scale(video.depth_foreground), "stretch": app._depth_render_mode() == "stretch",
 		"steady": DepthEdgeSteady.load_enabled(app.settings), "fade": DepthEdgeFade.load_enabled(app.settings),
+		"eyes": video.DepthEyes.mode(), # the window shows no film flipped
 		"motion": DepthMotion.mode(DepthMotion.load_value(app.settings)), "cpu": app._depth_backend() == DepthBackend.CPU,
 		"own": DepthModel.load_value(app.settings) == DepthModel.OWN}
 

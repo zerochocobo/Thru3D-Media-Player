@@ -531,7 +531,7 @@ int main() {
     {
         const auto a = texture(w, h, 52), b = texture(w, h, 53);
         const auto run = [&](float depth, float floor, bool ease, bool grow, bool black) {
-            DepthStabilizer s(w, h); s.set_dilation(0); s.set_detail_hold(true); s.set_grow(grow); s.set_floor(floor); s.set_far_ease(ease);
+            DepthStabilizer s(w, h); s.set_dilation(0); s.set_detail_hold(true); s.set_grow(grow); s.set_floor(floor); s.set_far_ease(ease, false);
             std::vector<std::vector<float>> all;
             for (int f = 0; f < 12; ++f) {
                 const auto& picture = f < 8 ? a : b;
@@ -557,6 +557,54 @@ int main() {
             check(kept, "set_far_ease: what is near keeps its place, to the bit");
             check(pressed && order, "set_far_ease: what is far is pressed together, in the same order, also in a repeated frame");
             check(gain, "set_far_ease: a shot half as deep keeps half of its parallax, and the same half all along");
+        }
+    }
+    // Wide shots: little of the picture is near, so what is far is pressed less. The first map decides for the whole shot.
+    {
+        const auto a = texture(w, h, 54), b = texture(w, h, 55);
+        // near: how much of the picture's width stands at the front; the rest rises to a third of the range. It changes at frame 4, the shot at 8.
+        const auto run = [&](int mode, float near, float later, float last, bool bars) {
+            DepthStabilizer s(w, h); s.set_dilation(0); s.set_floor(.8f); s.set_far_ease(mode > 0, mode > 1);
+            const int top = bars ? h / 4 : 0;
+            if (bars) s.set_content(0, top, w, h - 2 * top);
+            std::vector<std::vector<float>> all;
+            for (int f = 0; f < 12; ++f) {
+                const auto& picture = f < 8 ? a : b;
+                const float front = f < 4 ? near : f < 8 ? later : last;
+                for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                    const size_t p = y * w + x; const bool bar = y < top || y >= h - top;
+                    rgb[p] = rgb[n + p] = rgb[2 * n + p] = bar ? 0.f : picture[p];
+                    inv[p] = bar ? 2.f : x >= w * (1 - front) ? 3.2f : 2.f + .4f * x / (w - 1);
+                }
+                std::vector<float> out(n);
+                s.set_cut(f == 8); s.process(inv.data(), rgb.data(), 1, out.data());
+                all.push_back(out);
+            }
+            return all;
+        };
+        // the press every frame was given, from what it did to the far part; -1 where it was not one press, -2 where something near moved
+        const auto presses = [&](const std::vector<std::vector<float>>& plain, const std::vector<std::vector<float>>& eased) {
+            std::vector<float> all;
+            for (size_t f = 0; f < plain.size(); ++f) {
+                float low = 9, high = -9; bool kept = true;
+                for (size_t p = 0; p < n; ++p) {
+                    const float v = plain[f][p];
+                    if (v >= .6f) kept &= eased[f][p] == v;
+                    else if (v > .1f && v < .5f) { const float press = (1 - eased[f][p] / v) / (1 - v / .6f); low = std::min(low, press); high = std::max(high, press); }
+                }
+                all.push_back(!kept ? -2.f : high - low < .01f ? high : -1.f);
+            }
+            return all;
+        };
+        const auto all_near = [](const std::vector<float>& v, int from, int to, float value) { bool same = true; for (int f = from; f < to; ++f) same &= std::fabs(v[f] - value) < .01f; return same; };
+        for (bool bars : {false, true}) {
+            const auto wide = presses(run(0, .1f, .5f, .5f, bars), run(2, .1f, .5f, .5f, bars));
+            check(all_near(wide, 0, 4, .15f), "wide shot: a quarter of the press is left, and what is near keeps its place to the bit");
+            check(all_near(wide, 4, 8, .15f), "wide shot: somebody who walks up changes nothing until the cut");
+            check(all_near(wide, 8, 12, .6f), "wide shot: the next shot, a close one, has the whole press");
+            const auto close = presses(run(0, .5f, .1f, .1f, bars), run(2, .5f, .1f, .1f, bars));
+            check(all_near(close, 0, 8, .6f) && all_near(close, 8, 12, .15f), "close shot: the whole press until the cut, a wide one after it");
+            check(run(1, .1f, .5f, .5f, bars) != run(2, .1f, .5f, .5f, bars) && all_near(presses(run(0, .1f, .5f, .5f, bars), run(1, .1f, .5f, .5f, bars)), 0, 12, .6f), "wide shot: switched off, every shot has the whole press");
         }
     }
     // set_ruler (a model with a memory): one scale for the shot, and a cut only where the caller says so.

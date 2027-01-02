@@ -265,7 +265,7 @@ internal class ListeningTasks(private val context: ()->Context?,private val reso
                 if(actualDuration>0 && kotlin.math.abs(actualDuration-job.spec.duration)>2.0)error("source_changed")
                 if(cache.revoked)break
                 val rows=result.getJSONArray("cues")
-                for(i in 0 until rows.length())ListeningPolicy.Cue.parse(rows.getJSONObject(i))?.takeIf{it.end>coverFrom}?.let{ListeningPolicy.clean(it,job.spec.language)}?.let(cache::add)
+                for(i in 0 until rows.length())ListeningPolicy.Cue.parse(rows.getJSONObject(i))?.takeIf{it.end>coverFrom}?.let{ListeningPolicy.heard(it,job.spec.language)}?.let(cache::add)
                 cache.cover(coverFrom,minOf(job.spec.duration,result.getDouble("settled")))
                 if(result.getBoolean("eof")){cache.finish(through,job.spec.duration,result.optDouble("audio_end",0.0).takeIf{it>0});through=-100.0}
                 if(!cache.flush(result.getBoolean("eof")))error(cache.error)

@@ -1,4 +1,5 @@
 Godot OpenXR Hand Tracking Demo
 Source: https://github.com/godotengine/godot-demo-projects/tree/3e08537616661a5883831628decab4c526260289/xr/openxr_hand_tracking_demo/assets/gltf
 Revision: 3e08537616661a5883831628decab4c526260289
-Unmodified hand models and texture. License: MIT (see LICENSE.txt).
+Hand models modified by Thru3D: subdivided once for a rounder outline, with the distance from the wrist
+stored as vertex colour (tools/hands/smooth_hands.py). Texture unmodified. License: MIT (see LICENSE.txt).

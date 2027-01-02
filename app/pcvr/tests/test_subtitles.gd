@@ -101,6 +101,8 @@ func shown(text: String) -> Callable:
 func run() -> void:
 	var sample := OS.get_cmdline_user_args()[0]
 	DirAccess.make_dir_recursive_absolute(folder)
+	# The drive's film of an earlier run still has the first subtitle, which would then rightly stay.
+	for name in DirAccess.get_files_at(Store.folder()): DirAccess.remove_absolute(Store.folder().path_join(name))
 	for path in [film,other,third]: check(DirAccess.copy_absolute(sample,path)==OK,"Fixture film")
 	check(relay.start(),"Relay on this computer")
 	Store.relay = "http://127.0.0.1:%d" % relay.port

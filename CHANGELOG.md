@@ -4,6 +4,87 @@
 
 Newest first, following product release milestones. Some development/source snapshots contained features before their product release. Original APK identifiers `0.2` and `0.4` are retained; `0.4` was also called `0.4.0` in release notes. Availability depends on device, server and media capabilities.
 
+## 0.20.18 — 2027-01-02
+
+### Standalone headsets
+
+- The Modern layout adds Smoke gray and Mist gray. Choose the color and panel material separately. Pearl and Solid remain the defaults. Your saved color is preserved.
+- In Modern, choose Frosted glass under Panel material with any color. It blurs the scene behind the panels in 3D environments. In passthrough, large panels become translucent without blurring the room. Classic keeps solid panels.
+- Choose which eye’s image shifts during 2D-to-3D conversion. By default, both eyes share the shift equally. Choose left or right to keep the other eye’s image unchanged. The setting applies across the app.
+- Video 3D strength now defaults to 100%. Adjust it from 0% to 200%, or up to 300% with the extended range. Saved settings stay unchanged. Photos still go up to 200%.
+- PS5 streaming now supports six-axis motion from a connected DualSense controller, verified on Quest 3. In Settings → General, choose the external gamepad or right VR controller for motion input. Off by default.
+- Compatible external gamepads now follow the PS5 vibration intensity setting. Light effects are softer, and faint continuous vibration while walking is filtered out. VR controller vibration is unchanged.
+- Fixed incorrect button and trigger mappings for DualSense and DualSense Edge on some headsets during PS5 and PC streaming. Checked on PICO 4 with a virtual gamepad.
+- The PS button and touch pad in the PS5 streaming menu now use icons and stay highlighted while held. Tap either side of the on-screen pad and see where you touched.
+- Lightweight transcription now uses TinyASR and supports 74 languages. Download language packs as needed. High accuracy mode still uses SenseVoice.
+- If a model download stalls or fails, it resumes from another source automatically.
+- The Grand hall in the cinema has a more modern look and new lighting, and the railings in the Grand, Scope and Studio halls have been redone.
+- With cinema lights off, only the step and exit lights stay on, even before playback starts.
+- **PICO / OpenXR** · The built-in hands are now translucent, with light along the edges of the fingers and a gradual fade at the wrists. System hand models are unchanged.
+- A progress bar shows startup progress while the default scene loads. The media library opens when the scene is ready. A message explains why the first launch may take longer.
+- Nudge the stick to seek immediately during 2D-to-3D or HDR-to-SDR conversion, software decoding or picture-in-picture playback. With AI passthrough, subtitle narration or live translation, seeking still waits for release.
+- Distant screens are easier to grab and move or resize faster. Videos and single photos share an option to enlarge the image as you push it away. It’s off by default.
+- Set the current frame as the thumbnail during playback or pause. In Modern, use More or add the button to the playback bar. Both layouts support a grip + trigger shortcut. Unavailable for server posters, casting, web videos opened in the player and disc menus.
+- Clearing playback history removes progress but keeps thumbnails. Clear the cache to remove automatic thumbnails. To remove a custom thumbnail, restore the automatic one or clear the video's individual settings.
+- Video cards in the folder grid now show labels such as 4K and 8K. VR videos use the full frame width. Flat full side-by-side 3D videos use the width per eye.
+- For videos without covers, the player tries frames at 20%, 35% and 50% of the running time in turn to avoid opening logos and black thumbnails.
+- Direct switching keeps the current immersive photo in place until the next one is ready, with no placeholder or animation.
+- The next photo is prepared in advance to reduce delays and flicker. The previous immersive photo stays visible until the next one is ready.
+- Immersive photos preload in both directions. Originals viewed over SMB, cloud drives, media servers or DLNA can be cached on the headset. Adjust or disable the default 2 GB cache. Playback history privacy settings apply.
+- When viewing a single flat or immersive photo, hands, controllers and rays disappear with the menu. Press grip to show them again on flat photos.
+- On-screen comments keep playing without reloading when you change video quality or toggle 2D-to-3D. Recent searches appear in the comment source selector and are cleared with playback history.
+- Search for on-screen comments on web videos opened in the player. Automatic matching requires an episode number in the title. Private windows skip automatic searches and do not save searches.
+- Fixed stretched or squashed bitmap subtitles on Blu-ray 3D, full side-by-side and full top-and-bottom videos.
+- Apply tags, genres and other filters directly from the media server filter list. Going back now keeps your selections.
+- Choose among files for the same Stash video or play parts in sequence. Playing another file temporarily changes the primary file on the server. It is restored after normal playback, but a forced exit can leave it changed.
+- Stash adds collections, recent videos and favorite performers. Resume from the newer position saved locally or on the server. Animated covers and seek previews appear when generated by Stash.
+- Improved support for video links containing spaces or Chinese characters. You can disable opening videos from other apps in settings.
+- Sort PikPak folders by modification time. Folders with over 1,000 items keep the order returned by PikPak.
+- When deleting files on cloud drives such as 115, other folders on the same account show a waiting message while loading instead of looking empty.
+- Software decoding is less likely to mistake a long still shot for stalled playback.
+- The player retries requests for video links when a media server rate-limits them. SMB messages distinguish an unresponsive computer, a missing share and denied file access.
+- The system keyboard handles long text more smoothly and keeps the last characters when you press Enter.
+- Reduced dropped frames during hardware decoding of some 8K H.264 videos. Verified on PICO 4.
+- Sliders, reset buttons and segmented controls are easier to see when targeted, especially with gaze. Fixed content overflowing the photo 3D effects panel.
+- **PICO** · Improved window recovery when the system hides a window just after switching to window mode. Tested on PICO 4. PICO 4 Ultra remains unverified.
+- **PICO** · Fixed the room showing through the entire screen on PICO Space Pro when rounded corners and picture enhancement were both enabled in passthrough.
+
+### Windows PCVR beta
+
+- The Modern layout adds Smoke gray and Mist gray. Choose the color and panel material separately. Pearl and Solid remain the defaults. Your saved color is preserved.
+- In Modern, choose Frosted glass under Panel material with any color. It blurs the scene behind the panels in 3D environments. Panels stay solid in passthrough over a stream and in Classic.
+- Play videos on your PC or an SMB share backwards: turn on Reverse playback on the playback bar or under More. Hold grip + trigger and push the stick down to reverse only while held. Sound, subtitles and on-screen comments are off in reverse.
+- Play 5.1 and 7.1 films through the speakers connected to your PC, each channel from its own speaker. Choose 5.1 or 7.1 in the Windows sound settings, then turn on “Play through 5.1/7.1 speakers”.
+- “Enhanced” is now available when turning a photo into a 3D model, with finer faces and folds of clothing. It downloads a 115 MB model the first time.
+- MP4 files on cloud drives and servers that store picture and sound apart now play more smoothly, with less buffering.
+- Fixed channels coming from the wrong side when Surround sound was set to “Match the scene”: voices leaned to one ear and left and right did not fit the picture.
+- Choose which eye’s image shifts during 2D-to-3D conversion. By default, both eyes share the shift equally. Choose left or right to keep the other eye’s image unchanged. The setting applies across the app.
+- Video 3D strength now defaults to 100%. Adjust it from 0% to 200%, or up to 300% with the extended range. Saved settings stay unchanged. Photos still go up to 200%.
+- Lightweight transcription now uses TinyASR and supports 74 languages. Download language packs as needed. High accuracy mode still uses SenseVoice.
+- If a model download stalls or fails, it resumes from another source automatically.
+- The Grand hall in the cinema has a more modern look and new lighting, and the railings in the Grand, Scope and Studio halls have been redone.
+- With cinema lights off, only the step and exit lights stay on, even before playback starts.
+- The built-in hands are now translucent, with light along the edges of the fingers and a gradual fade at the wrists. System hand models are unchanged.
+- Nudge the stick to seek immediately during 2D-to-3D or HDR-to-SDR conversion, software decoding or picture-in-picture playback. With AI passthrough, subtitle narration or live translation, seeking still waits for release.
+- Distant screens are easier to grab and move or resize faster. Videos and single photos share an option to enlarge the image as you push it away. It’s off by default.
+- Set the current frame as the thumbnail during playback or pause. In Modern, use More or add the button to the playback bar. Both layouts support a grip + trigger shortcut. Unavailable for server posters, casting, web videos opened in the player and disc menus.
+- Clearing playback history removes progress but keeps thumbnails. Clear the cache to remove automatic thumbnails. To remove a custom thumbnail, restore the automatic one or clear the video's individual settings.
+- Video cards in the folder grid now show labels such as 4K and 8K. VR videos use the full frame width. Flat full side-by-side 3D videos use the width per eye.
+- For videos without covers, a black frame or an opening logo is no longer used as the preview picture. Frames at 35% and 50% of the running time are tried instead.
+- Direct switching keeps the current immersive photo in place until the next one is ready, with no placeholder or animation.
+- When viewing a single flat or immersive photo, hands, controllers and rays disappear with the menu. Press grip to show them again on flat photos.
+- Immersive photos preload in both directions. Originals viewed over SMB, cloud drives, media servers or DLNA can be cached on this PC. Adjust or disable the default 2 GB cache. Playback history privacy settings apply.
+- Fixed squashed bitmap subtitles on widescreen films with their black bars cropped off.
+- Apply tags, genres and other filters directly from the media server filter list. Going back now keeps your selections.
+- Choose among files for the same Stash video or play parts in sequence. Playing another file temporarily changes the primary file on the server. It is restored after normal playback, but a forced exit can leave it changed.
+- Stash adds collections, recent videos and favorite performers. Resume from the newer position saved locally or on the server. Animated covers and seek previews appear when generated by Stash.
+- Sliders, reset buttons and segmented controls are easier to see when pointed at. Fixed content overflowing the photo 3D effects panel.
+- On-screen comments keep playing without reloading when you change video quality or toggle 2D-to-3D. Recent searches appear in the comment source selector and are cleared with playback history.
+- Search for on-screen comments on web videos opened in the player. Automatic matching requires an episode number in the title. Private windows skip automatic searches and do not save searches.
+- Sort PikPak folders by modification time. Folders with over 1,000 items keep the order returned by PikPak.
+- When deleting files on cloud drives such as 115, other folders on the same account show a waiting message while loading instead of looking empty.
+- The player retries requests for video links when a media server rate-limits them. SMB messages distinguish an unresponsive computer, a missing share and denied file access.
+
 ## 0.20.17 — 2027-01-01
 
 ### Standalone headsets

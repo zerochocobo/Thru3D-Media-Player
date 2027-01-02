@@ -127,12 +127,16 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         val stream: MediaStreamLink, val videoUrl: String)
     private val playback = ConcurrentHashMap<String, Playback>()
     private val captureReaders = ConcurrentHashMap<String, Playback>()
+    /** By local address: a file that only plays while it is its Stash scene's primary one. */
+    private val lent = ConcurrentHashMap<String, Pair<MediaServerAccount, String>>()
     /** Films this run has opened: a server that now refuses one is refusing for the moment. */
     private val opened = object : LinkedHashMap<String, Unit>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?) = size > 32
     }
     /** Milliseconds before asking a refusing server again; tests shorten them. */
     internal var askAgainMs = longArrayOf(1000, 2000)
+    /** The same for a server that says the questions come too fast. */
+    internal var tooFastMs = longArrayOf(1000, 2000, 3000)
     @Volatile private var closed = false
     init { instances.add(this) }
     fun playbackState(raw: String) {
@@ -194,7 +198,7 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                                 else -> JSONObject().put("latest", JSONArray())
                             }
                             "favorite" -> client.favorite(req)
-                            "person" -> (client as? EmbyClient ?: throw MediaServerFailure("Server query unsupported")).person(req)
+                            "person" -> client.person(req)
                             "delete_file" -> client.deleteFile(req)
                             // A window continuing an immersive query knows only the server ID.
                             "browse" -> client.browse(req).put("provider", account.provider)
@@ -304,12 +308,29 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
     private fun original(account: MediaServerAccount, http: MediaServerHttp, uri: String, scene: String, sourceId: String): MediaStreamLink {
         reports.awaitStopped(account.id, 500)
         for ((attempt, wait) in askAgainMs.withIndex()) {
-            try { return mediaClient(account, http).stream(scene, sourceId) } catch (error: MediaServerFailure) {
+            try { return unhurried(account, http, scene, sourceId) } catch (error: MediaServerFailure) {
                 val played = synchronized(opened) { opened.containsKey(uri) }
                 if (error.code != NO_ORIGINAL || closed || !(played || tooManyStreams(error))) throw error
                 runCatching { android.util.Log.i("QuestPlayer", "media_server_original refused attempt=${attempt + 1} ${error.serverDetail.take(120)}") }
                 reports.yieldStream(account.id)
                 reports.awaitStopped(account.id, 2000)
+                Thread.sleep(wait)
+                mediaRequire(!closed, "Request cancelled")
+            }
+        }
+        return unhurried(account, http, scene, sourceId)
+    }
+    /**
+     * 6ZZBB7T2: a film that had just opened was opened again for its HDR picture, and the server answered the
+     * second question with 429, too many requests. Wait as long as it asks, or a little longer each time; one
+     * that asks for more than [PATIENCE_MS] is not waited for.
+     */
+    private fun unhurried(account: MediaServerAccount, http: MediaServerHttp, scene: String, sourceId: String): MediaStreamLink {
+        for ((attempt, usual) in tooFastMs.withIndex()) {
+            try { return mediaClient(account, http).stream(scene, sourceId) } catch (error: MediaServerFailure) {
+                if (error.httpStatus != 429 || closed || error.retryAfterMs > PATIENCE_MS) throw error
+                val wait = maxOf(usual, error.retryAfterMs)
+                runCatching { android.util.Log.i("QuestPlayer", "media_server_original too fast attempt=${attempt + 1} wait_ms=$wait asked_ms=${error.retryAfterMs}") }
                 Thread.sleep(wait)
                 mediaRequire(!closed, "Request cancelled")
             }
@@ -324,6 +345,8 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         var refusal = ""
         var remoteHost = ""
         var remoteFailure: MediaServerFailure? = null
+        val lends = account.provider == "stash" && sourceId.isNotEmpty()
+        if (lends) StashPrimary.hold(account, scene)
         val source = try {
             HttpRangeStreamSource(account, serverVideo = true, remoteFailed = {
                 remoteFailure = it; request = "server_original_range"
@@ -334,7 +357,9 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                     refusal = link.refusal
                 }
             }
-        } catch (error: MediaServerFailure) {
+        } catch (error: Exception) {
+            if (lends) StashPrimary.release(account, scene)
+            if (error !is MediaServerFailure) throw error
             val remote = request == "remote_original_range" || remoteFailure != null
             // The server's own redirect to a storage host that could not be reached.
             val redirected = error.redirectHost.isNotEmpty() && error.transportError.isNotEmpty()
@@ -383,12 +408,13 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
                 // Preserve the disc type through opaque server and capability URLs.
                 val url = local.publish(source, if (original.basename.endsWith(".iso", true)) "video.iso" else "video")
                 leases[url] = server to local
+                if (lends) lent[url] = account to scene
                 val reader = Playback(account, scene, original, url)
                 if (captureReader) captureReaders[url] = reader else playback[uri] = reader
                 synchronized(opened) { opened[uri] = Unit }
                 return url
             }
-        } catch (e: Exception) { source.close(); throw e }
+        } catch (e: Exception) { source.close(); if (lends) StashPrimary.release(account, scene); throw e }
     }
     private fun photo(uri: String): String {
         val (server, id) = MediaLibraryUri.photoIdentity(uri)
@@ -505,10 +531,13 @@ internal class MediaServerLibrary(private val context: () -> Context?, private v
         captureReaders.remove(uri)
         leases.remove(uri)?.second?.revoke(uri)
         playback.entries.filter { it.value.videoUrl == uri }.forEach { playback.remove(it.key, it.value) }
+        lent.remove(uri)?.let { (account, scene) -> StashPrimary.release(account, scene) }
     }
     fun close() { closed = true; reports.close(); jobs.keys.toList().forEach(::cancel); pool.shutdownNow(); instances.remove(this)
         leases.keys.toList().forEach(::release) }
     companion object {
+        /** The longest pause a server may ask for before its film is given up. */
+        private const val PATIENCE_MS = 10_000L
         private val instances = ConcurrentHashMap.newKeySet<MediaServerLibrary>()
         fun invalidate(server: String) {
             KomgaSessions.forget(server)

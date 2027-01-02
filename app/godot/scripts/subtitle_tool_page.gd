@@ -90,6 +90,12 @@ static func detail(job: Dictionary) -> String:
 		if not str(job.get("target", "")).is_empty(): text += " → " + choice_label(target_choices(), str(job.target), str(job.target))
 	return text
 
+## What the card has room for: of a finished film, both languages matter more than the word before them.
+func line_of(job: Dictionary) -> String:
+	var text := detail(job)
+	var wide: bool = job.get("state", "") == "complete" and menu.text_width(text, line_size(text)) > BAR_WIDTH
+	return text.get_slice(" · ", 1) if wide and " → " in text else text
+
 static func save_failed(job: Dictionary) -> bool:
 	return not str(job.get("save_error", "")).is_empty() and str(job.get("saved", "")).is_empty()
 
@@ -107,7 +113,7 @@ func _summary(state: Dictionary) -> Array:
 	var report: Dictionary = state.get("subtitle_tasks", {})
 	var policy: String = "Only while idle" if state.get("subtitle_task_policy", "playback") == "idle" else "Playback first"
 	return [report.get("paused", false), int(report.get("adding", 0)), str(report.get("add_error", "")),
-		Live.speech_label(state), target_of(state), policy, _translator_label(), supported()]
+		film_label(state), target_of(state), policy, _translator_label(), supported()]
 
 ## What the page is built from. Numbers that only move (percent, speed, lines done) are left out.
 func shape(state: Dictionary) -> String:
@@ -150,14 +156,18 @@ func _panel(size: Vector2, centre: Vector2) -> MeshInstance3D:
 	menu.add_child(node); menu._decorations.append(node)
 	return node
 
+## The language of whole films with the headset's version of it, whatever live captions use.
+static func film_label(state: Dictionary) -> String:
+	return Live.speech_label(state.merged({"listening_model": state.get("listening_film_model", state.get("listening_model", ""))}, true))
+
 ## True while the language listened to has no model here yet.
 static func lacks_model(state: Dictionary) -> bool:
 	var speech: Dictionary = state.get("listening_speech", {})
-	return speech.get("languages", []).any(func(row): return row.value == state.get("listening_source", "ja") and not row.ready)
+	return speech.get("languages", []).any(func(row): return row.value == state.get("listening_source", "ja") and not row.get("films", row.ready))
 
 func _draw_add(state: Dictionary, jobs: Array, adding: int) -> void:
 	menu._button(ADD, I18n.t("Add films"), Vector2(-0.405, 0.355), Vector2(0.27, 0.068), supported(), "", true)
-	menu._button(SOURCE, menu._fit_title(Live.speech_label(state) + (" ↓" if lacks_model(state) else ""), "", 0.38, menu.TEXT_BODY), Vector2(-0.045, 0.355), Vector2(0.41, 0.068))
+	menu._button(SOURCE, menu._fit_title(film_label(state) + (" ↓" if lacks_model(state) else ""), "", 0.38, menu.TEXT_BODY), Vector2(-0.045, 0.355), Vector2(0.41, 0.068))
 	menu._tips[SOURCE] = I18n.t("Speech language")
 	menu._icon("next", Vector3(0.18, 0.355, 0.004), 0.03, menu.MUTED)
 	menu._button(TARGET, menu._fit_title(choice_label(target_choices(), target_of(state), target_of(state)), "", 0.56, menu.TEXT_BODY), Vector2(0.50, 0.355), Vector2(0.60, 0.068))
@@ -192,7 +202,7 @@ func _draw_card(position: int, job: Dictionary, centre: Vector2) -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var line: Label3D = menu._label("", Vector3(left, centre.y - 0.03, 0.004), menu.TEXT_AUX)
 	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; line.modulate = _tone(job)
-	_write_line(line, detail(job))
+	_write_line(line, line_of(job))
 	var track: MeshInstance3D = menu._decoration(Vector2(BAR_WIDTH, 0.005), Vector2(centre.x, centre.y - 0.056), UiTheme.color("preview_track"))
 	track.position.z = 0.004
 	var fill: MeshInstance3D = menu._decoration(Vector2(BAR_WIDTH, 0.005), Vector2(centre.x, centre.y - 0.056), UiTheme.color("danger") if job.get("state", "") == "error" else menu.ACCENT)
@@ -258,7 +268,7 @@ func update() -> bool:
 	for job: Dictionary in state.get("subtitle_tasks", {}).get("jobs", []):
 		var card: Dictionary = _live.get(str(job.get("id", "")), {})
 		if card.is_empty() or not is_instance_valid(card.line): continue
-		if _write_line(card.line, detail(job)): changed.append(card.line)
+		if _write_line(card.line, line_of(job)): changed.append(card.line)
 		var before: float = card.fill.mesh.size.x
 		_set_fill(card.fill, card.left, progress(job))
 		if not is_equal_approx(before, card.fill.mesh.size.x): changed.append(card.fill)

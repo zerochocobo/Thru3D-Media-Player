@@ -1,17 +1,8 @@
-# The languages are downloads for the player; -Models restores the pinned files for publish_packs.py and the PC build.
-param([switch]$Models)
+# What film listening, casts and screen mirroring are built from. The recognizers themselves are downloads.
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$manifest = Get-Content (Join-Path $root 'third_party/moonshine/model.json') -Raw | ConvertFrom-Json
-& "$PSScriptRoot/Build-ListeningRuntime.ps1"
-& python -I -B "$PSScriptRoot/prepare_live_captions.py"
-if ($LASTEXITCODE -ne 0) { throw 'The live caption recognizer could not be built.' }
-if (-not $Models) { Write-Output 'Pinned Moonshine runtime verified.'; return }
-foreach ($language in @('en', 'ja')) {
-    $directory = Join-Path $root "models/listening/$language"
-    New-Item -ItemType Directory -Force $directory | Out-Null
-    foreach ($property in $manifest.models.$language.files.PSObject.Properties) {
-        & "$PSScriptRoot/Download-Artifact.ps1" -Uri $property.Value.url -Destination (Join-Path $directory $property.Name) -Sha256 $property.Value.sha256
-    }
-}
-Write-Output 'Pinned Moonshine runtime and two listening models verified.'
+& python -I -B (Join-Path $PSScriptRoot 'prepare_speech_features.py')
+if ($LASTEXITCODE -ne 0) { throw 'Speech feature source preparation failed.' }
+# The recognizer before this one was a library of its own; a checkout that built it still holds a copy.
+$earlier = Join-Path $root 'android/player-plugin/src/main/jniLibs/arm64-v8a/libmoonshine.so'
+if (Test-Path -LiteralPath $earlier) { Remove-Item -LiteralPath $earlier }

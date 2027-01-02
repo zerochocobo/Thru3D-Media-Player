@@ -27,14 +27,14 @@ if ($RenderPreview -or $AllThemes) {
     & python $capture --compare baseline-fixed default-fixed
     if ($LASTEXITCODE -ne 0) { throw 'Default UI pixels differ from the pre-theme Git revision.' }
     if ($AllThemes) {
-        foreach ($theme in @('pearl', 'sand', 'jade', 'ocean', 'dusk')) {
+        foreach ($theme in @('pearl', 'sand', 'jade', 'ocean', 'dusk', 'smoke', 'mist')) {
             & python $capture --godot $Godot --stage $theme --theme $theme --fixtures @common
             if ($LASTEXITCODE -ne 0) { throw "Theme preview failed: $theme" }
         }
     }
 }
 if ($Readability) {
-    foreach ($theme in @('default', 'pearl', 'sand', 'jade', 'ocean', 'dusk')) {
+    foreach ($theme in @('default', 'pearl', 'sand', 'jade', 'ocean', 'dusk', 'smoke', 'mist')) {
         & python (Join-Path $PSScriptRoot 'ui_theme_check.py') --godot $Godot --stage "readability-$theme" --theme $theme --fixtures readability browser-home
         if ($LASTEXITCODE -ne 0) { throw "UI readability render failed: $theme" }
     }

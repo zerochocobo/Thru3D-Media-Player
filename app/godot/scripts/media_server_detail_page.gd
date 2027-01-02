@@ -63,9 +63,12 @@ func draw() -> void:
 	top = browser.episodes.draw(self, top)
 	var rows: Array = []
 	if gallery.parts().size() > 1:
-		rows.append(["parts", I18n.t("Parts"), "wide", gallery.parts(), gallery.PART, {
-			"picture": func(part, _i): return gallery.part_picture(part),
-			"caption": func(part, i): return str(part.get("part_label", "#%d" % (i + 1))),
+		# The files of a Stash scene have no still of their own; their names tell them apart.
+		var named: bool = gallery.parts()[0].has("source_id")
+		rows.append(["parts", I18n.t("Parts"), "words" if named else "wide", gallery.parts(), gallery.PART, {
+			"picture": func(part, _i): return {} if named else gallery.part_picture(part),
+			"caption": func(part, i): return str(part.get("part_label", "#%d" % (i + 1))) + (_file_caption(part) if named else ""),
+			"tip": func(part, i): return str(part.get("basename", "")) if named else str(part.get("part_label", "#%d" % (i + 1))),
 			"selected": gallery.selected_part}])
 	if not gallery.chapters().is_empty():
 		# XBVR's cue points have no stills, and a row of empty frames only takes the room.
@@ -93,6 +96,14 @@ func draw() -> void:
 	scroll_target = clampf(scroll_target, 0.0, max_scroll()); scroll = scroll_target
 	_place_column(false)
 	for name in strips: _place_strip(name, false)
+
+## "…part2.mp4 · 10:00": what all the names begin with tells nothing about one of them, and would push out the rest.
+func _file_caption(part: Dictionary) -> String:
+	var names: Array = gallery.parts().map(func(other): return str(other.get("basename", "")))
+	var name := str(part.get("basename", "")); var same := 0
+	while same < name.length() and names.all(func(other): return other.length() > same and other[same] == name[same]): same += 1
+	while same > 0 and name[same - 1] not in " _-.([": same -= 1 # whole words
+	return "  " + ("…" + name.substr(same) if same > 6 else name) + (" · " + _duration(int(part.duration_ms)) if int(part.get("duration_ms", 0)) > 0 else "")
 
 func _line_height(size: int) -> float:
 	var menu: Node = browser.menu

@@ -46,6 +46,8 @@ inline void pano_near_map(const float* disparity, int width, int height, float* 
 
 // Each eye's angular shift at a near value of 1 (an object about 1.5 m away), at strength 1.
 constexpr float kPanoEyeDegrees = 1.2f;
+// What each eye takes of it, as quest::EyeShares (photo_depth.h): 0 both, 1 the left eye alone, 2 the right one.
+inline float pano_eye_share(int mode, int eye) { return mode == 0 ? 1.f : (mode == 1) == (eye == 0) ? 2.f : 0.f; }
 
 // Parallax fades from 50 degrees of latitude to none at 85: ODS stereo is only right for a level head,
 // and towards the poles the longitude shift would grow without bound.
@@ -128,7 +130,7 @@ inline void pano_eye_row(const uint32_t* colour, const float* row_near, int widt
 // rgba: the eye-sized colour (RGBA8, width x height, 2:1). near: the model's near map (nw x nh).
 // pair: 2 * width x height RGBA8, left eye in the left half. strength: 0..2 (the photo 3D slider).
 inline void pano_ods_pair(const uint32_t* rgba, int width, int height, const float* near, int nw, int nh, float strength,
-                          uint32_t* pair, int threads = 0) {
+                          uint32_t* pair, int threads = 0, int eyes = 0) {
     if (!rgba || !near || !pair || width < 2 || height < 2 || nw < 2 || nh < 2 || !std::isfinite(strength) || strength < 0.f || strength > 2.f)
         throw std::invalid_argument("Invalid panorama stereo input");
     const int count = std::clamp(threads > 0 ? threads : static_cast<int>(std::thread::hardware_concurrency()), 1, 8);
@@ -143,8 +145,11 @@ inline void pano_ods_pair(const uint32_t* rgba, int width, int height, const flo
             const uint32_t* colour = rgba + static_cast<size_t>(y) * width;
             uint32_t* row = pair + static_cast<size_t>(y) * width * 2;
             if (scale <= 0.f) { std::copy(colour, colour + width, row); std::copy(colour, colour + width, row + width); continue; }
-            pano_eye_row(colour, row_near.data(), width, 1.f, scale, row, depth.data(), source.data());
-            pano_eye_row(colour, row_near.data(), width, -1.f, scale, row + width, depth.data(), source.data());
+            for (int eye = 0; eye < 2; ++eye) {
+                const float own = scale * pano_eye_share(eyes, eye); uint32_t* out = row + static_cast<size_t>(eye) * width;
+                if (own > 0.f) pano_eye_row(colour, row_near.data(), width, eye == 0 ? 1.f : -1.f, own, out, depth.data(), source.data());
+                else std::copy(colour, colour + width, out);
+            }
         }
     };
     std::vector<std::thread> workers;
@@ -154,18 +159,18 @@ inline void pano_ods_pair(const uint32_t* rgba, int width, int height, const flo
 }
 
 // Reach of any contributing source pixel, including the two interpolation neighbours.
-inline int pano_tile_margin(int width, int height, int top, int rows, float strength) {
+inline int pano_tile_margin(int width, int height, int top, int rows, float strength, int eyes = 0) {
     float reach = 0.f;
     for (int y = top; y < top + rows; ++y)
         reach = std::max(reach, pano_row_shift(width, height, y, strength));
-    return static_cast<int>(std::ceil(reach)) + 2;
+    return static_cast<int>(std::ceil(reach * (eyes ? 2.f : 1.f))) + 2;
 }
 
 // Source strip starts at (left-margin, top), wrapped by the region decoder. Cropping away
 // that margin makes the existing full-row visibility and hole rules valid at tile boundaries.
 inline void pano_ods_tile(const uint32_t* strip, int full_width, int full_height, int left, int top,
                           int width, int height, int margin, const float* near, int nw, int nh,
-                          float strength, uint32_t* pair) {
+                          float strength, uint32_t* pair, int eyes = 0) {
     const int stride = width + 2 * margin;
     std::vector<float> row_near(stride), depth(stride), position(stride);
     for (int y = 0; y < height; ++y) {
@@ -175,7 +180,7 @@ inline void pano_ods_tile(const uint32_t* strip, int full_width, int full_height
         for (int x = 0; x < stride; ++x)
             row_near[x] = pano_sample(near, nw, nh, (left - margin + x + 0.5f) / full_width, v);
         for (int eye = 0; eye < 2; ++eye) {
-            pano_eye_positions(row_near.data(), stride, eye == 0 ? 1.f : -1.f, scale, position.data(), depth.data());
+            pano_eye_positions(row_near.data(), stride, eye == 0 ? 1.f : -1.f, scale * pano_eye_share(eyes, eye), position.data(), depth.data());
             uint32_t* dst = pair + (static_cast<size_t>(y) * 2 + eye) * width;
             for (int x = 0; x < width; ++x) dst[x] = pano_lerp(colour, stride, position[x + margin]);
         }

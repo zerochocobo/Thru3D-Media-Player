@@ -33,6 +33,7 @@ internal class PhotoBridge(
     private val resolveRequest: ((Int, String) -> String)? = null,
     private val backgroundAllowed: ((File) -> Boolean)? = null,
     private val postPortrait: ((Runnable) -> Unit)? = null,
+    private val originals: () -> PhotoOriginals? = { null },
     private val emit: (String, Int, String) -> Unit,
 ) : Closeable {
     private val current = AtomicInteger(0)
@@ -84,7 +85,7 @@ internal class PhotoBridge(
         if(animationId==id)animation?.pixels(token)?:ByteArray(0) else ByteArray(0)
     }
     private class DepthJob(val id: Int, val source: PhotoSource, @Volatile var strength: Float, @Volatile var convergence: Float, val stereo: Boolean, val sceneToken: Int, val rotation: Int,
-                           @Volatile var owner: PhotoBridge, @Volatile var background: Boolean, val model: PhotoDepthModel, val refine: Boolean,
+                           @Volatile var eyes: Int, @Volatile var owner: PhotoBridge, @Volatile var background: Boolean, val model: PhotoDepthModel, val refine: Boolean,
                            val panorama: Boolean = false) {
         @Volatile var cancelled = false
         val event get() = if (sceneToken > 0) "photo_scene_depth" else if (refine) "photo_depth_refined" else if (background) "photo_preload_depth" else "photo_depth"
@@ -93,7 +94,7 @@ internal class PhotoBridge(
     // Requests whose depth map may be kept between openings (history policy, decided by the caller).
     private val keptDepth: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     fun keepDepth(id: Int, allowed: Boolean) { if (allowed && !closed) keptDepth.add(id) else keptDepth.remove(id) }
-    private class PortraitJob(val id: Int, val token: Int, val source: PhotoSource, val strength: Float, val background: Boolean, val rotation: Int, val layout: Int) {
+    private class PortraitJob(val id: Int, val token: Int, val source: PhotoSource, val strength: Float, val background: Boolean, val rotation: Int, val layout: Int, val eyes: Int) {
         @Volatile var cancelled = false
     }
     private val portraitJobs = ConcurrentHashMap<Int, PortraitJob>()
@@ -131,6 +132,7 @@ internal class PhotoBridge(
             var stage = "prepare_cache"
             var httpStatus = -1
             var bytesRead = 0L
+            var expected = -1L
             try {
                 val app = context() ?: error("PHOTO_UNAVAILABLE")
                 PhotoMemory.attach(app)
@@ -141,6 +143,10 @@ internal class PhotoBridge(
                 directory = File(app.cacheDir, "$cacheName/$id").apply { mkdirs() }
                 val source = File(directory, "source")
                 checkCurrent(id)
+                val seen = originals()
+                // Seen before and unchanged: the server is not even asked.
+                var lent = !bounded && seen?.lend(uri, source) == true
+                if (!lent) {
                 stage = "resolve_source"
                 resolved = resolveRequest?.invoke(id, uri) ?: resolve(uri)
                 checkCurrent(id)
@@ -170,6 +176,9 @@ internal class PhotoBridge(
                         connection = http; http.connectTimeout = 15000; http.readTimeout = 20000
                         httpStatus = http.responseCode
                         require(httpStatus in 200..299) { "PHOTO_UNAVAILABLE" }
+                        expected = http.contentLengthLong
+                        // The list it was opened from knew neither size nor date; its server does.
+                        lent = !bounded && seen?.lend(uri, source, expected) == true
                         stage = "check_space"
                         require(http.contentLengthLong <= directory.usableSpace-64L*1024*1024) { "PHOTO_TOO_LARGE" }
                         stage = "open_body"
@@ -178,7 +187,8 @@ internal class PhotoBridge(
                     else -> error("PHOTO_UNAVAILABLE")
                 }
                 stage = "write_cache"
-                stream.use { input -> source.outputStream().use { output ->
+                if (lent) stream.close()
+                else stream.use { input -> source.outputStream().use { output ->
                     state.phase = "reading"
                     val bytes = ByteArray(65536)
                     val header = ByteArrayOutputStream()
@@ -197,18 +207,24 @@ internal class PhotoBridge(
                         if (!metadataSent && header.size() < PhotoHeader.MAX_BYTES) {
                             stage = "read_header"
                             header.write(bytes, 0, minOf(count, PhotoHeader.MAX_BYTES - header.size()))
-                            PhotoHeader.read(header.toByteArray())?.let { dimensions ->
-                                checkCurrent(id)
-                                emit("photo_ready", id, JSONObject().put("state", "metadata")
-                                    .put("width", dimensions.width).put("height", dimensions.height)
-                                    .put("orientation", dimensions.orientation).put("native_stereo", dimensions.nativeStereo).toString())
-                                metadataSent = true
-                                header.reset()
-                            }
+                            if (announce(id, header.toByteArray())) { metadataSent = true; header.reset() }
                         }
                     }
                     stage = "finish_transfer"
                 } }
+                }
+                if (!linked && !lent && !bounded && (expected < 0 || expected == source.length())) seen?.keep(uri, source)
+                }
+                if (lent) {
+                    // Its shape first, as while downloading: the frame stands right before the decoder is done.
+                    val head = ByteArray(PhotoHeader.MAX_BYTES)
+                    val count = source.inputStream().use { input ->
+                        var at = 0
+                        while (at < head.size) { val read = input.read(head, at, head.size - at); if (read < 0) break; at += read }
+                        at
+                    }
+                    announce(id, head.copyOf(count))
+                    state.remote = false; CrashTrail.mark("photo.kept", "req=$id bytes=${source.length()} preload=$preload")
                 }
                 stage = "decode"
                 state.phase = "preparing"
@@ -366,6 +382,9 @@ internal class PhotoBridge(
                 emit("photo_ready", id, metadata.toString())
             } catch (_: InterruptedException) { }
             catch (error: Throwable) {
+                // A damaged copy must not fail for good. Too large, or short of memory, says nothing about the file.
+                if (stage == "decode" && current.get() == id && error !is OutOfMemoryError &&
+                    error.message !in setOf("PHOTO_OUT_OF_MEMORY", "PHOTO_MEMORY_UNAVAILABLE", "PHOTO_TOO_LARGE")) originals()?.forget(uri)
                 // Never log the original URI, resolved credentials, or provider exception text.
                 if (!closed && current.get() == id) {
                     var detail = "request=$id preload=$preload failure=${error.javaClass.simpleName}"
@@ -466,6 +485,15 @@ internal class PhotoBridge(
         files[id] = PhotoSource(file, nativeStereo)
         return activate(id)
     }
+    /** The picture's size from its first bytes. False: not enough of them yet, or a format without. */
+    private fun announce(id: Int, bytes: ByteArray): Boolean {
+        val dimensions = PhotoHeader.read(bytes) ?: return false
+        checkCurrent(id)
+        emit("photo_ready", id, JSONObject().put("state", "metadata")
+            .put("width", dimensions.width).put("height", dimensions.height)
+            .put("orientation", dimensions.orientation).put("native_stereo", dimensions.nativeStereo).toString())
+        return true
+    }
     private fun checkCurrent(id: Int) { if (closed || current.get() != id) throw InterruptedException() }
 
     fun cancelSceneDepth(id: Int, token: Int) = synchronized(PhotoCache.lock) {
@@ -492,13 +520,13 @@ internal class PhotoBridge(
             val existing = depthJobs[id]
             if (existing != null && !existing.cancelled && existing.stereo == stereo && existing.sceneToken == sceneToken && existing.rotation == rotation
                 && existing.model == model && existing.refine == refine && existing.panorama == panorama) {
-                existing.strength = strength
+                existing.strength = strength; existing.eyes = PhotoStereo.eyes
                 existing.convergence = convergence
                 existing.background = background
                 return true
             }
             depthJobs.remove(id)?.cancelled = true
-            DepthJob(id, source.retain(), strength, convergence, stereo, sceneToken, rotation, this, background, model, refine, panorama).also {
+            DepthJob(id, source.retain(), strength, convergence, stereo, sceneToken, rotation, PhotoStereo.eyes, this, background, model, refine, panorama).also {
                 depthJobs[id] = it
                 inFlightSources[it] = source
             }
@@ -521,7 +549,7 @@ internal class PhotoBridge(
                 if (job.panorama) {
                     // As photos' maps: kept by the picture's bytes when the privacy setting allows, never for a frame snapshot.
                     val store = if (snapshot == null && id in job.owner.keptDepth) PhotoDepthStore(app.cacheDir) else null
-                    val result = PanoramaDepth.prepare(app, source, job.strength, store, ::checkDepth) { stage(id, it) }
+                    val result = PanoramaDepth.prepare(app, source, job.strength, job.eyes, store, ::checkDepth) { stage(id, it) }
                     result.put("cache_bytes", source.parentFile?.listFiles()?.sumOf { it.length() } ?: 0L)
                     synchronized(PhotoCache.lock) {
                         checkDepth()
@@ -633,7 +661,7 @@ internal class PhotoBridge(
                     val stereoStarted = System.nanoTime()
                     val rect = result.getJSONArray("rect")
                     val pair = PhotoStereo.prepare(source,near,FloatArray(4) { rect.getDouble(it).toFloat() },job.strength,id,job.rotation,job.convergence,
-                        used == PhotoDepthModel.FAST, PhotoStereo.stretch, pages = pages, steady = PhotoStereo.steady)
+                        used == PhotoDepthModel.FAST, PhotoStereo.stretch, pages = pages, steady = PhotoStereo.steady, eyes = job.eyes)
                     pair.keys().forEach { key -> result.put(key,pair.get(key)) }
                     result.put("stereo_total_ms",(System.nanoTime()-stereoStarted)/1_000_000.0)
                 }
@@ -705,7 +733,7 @@ internal class PhotoBridge(
             if (background && (source.animation || !allowBackground(source.file))) return false
             if (background && portraitJobs.values.any { !it.background && !it.cancelled }) return false
             portraitJobs.entries.filter { !background || it.value.background }.forEach { it.value.cancelled = true; portraitJobs.remove(it.key) }
-            PortraitJob(id, token, source.retain(), strength, background, rotation, layout).also {
+            PortraitJob(id, token, source.retain(), strength, background, rotation, layout, PhotoStereo.eyes).also {
                 portraitJobs[token] = it; portraitSources[it] = source
             }
         }
@@ -730,11 +758,11 @@ internal class PhotoBridge(
                 val app = context() ?: error("PHOTO_UNAVAILABLE")
                 val file = snapshot?:job.source.file
                 val result = if (job.layout >= 0) PhotoPortrait.prepareNative(app, file, job.layout, token, ::checkJob, ::progress)
-                    else PhotoPortrait.prepare(app, file, job.strength, token, ::checkJob, job.rotation, ::progress)
+                    else PhotoPortrait.prepare(app, file, job.strength, token, ::checkJob, job.rotation, job.eyes, ::progress)
                 synchronized(PhotoCache.lock) {
                     checkJob()
                     emit(if (background) "photo_preload_portrait" else "photo_portrait", id, result.put("token",token).put("state","ready")
-                        .put("strength",job.strength.toDouble()).put("total_ms",(System.nanoTime()-started)/1_000_000.0).toString())
+                        .put("strength",job.strength.toDouble()).put("eyes",job.eyes).put("total_ms",(System.nanoTime()-started)/1_000_000.0).toString())
                 }
             } catch (_: InterruptedException) { }
             catch (error: Throwable) {

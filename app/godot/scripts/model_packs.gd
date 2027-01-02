@@ -11,16 +11,18 @@ const NOTICE := "LICENSE.txt"
 ## What a pack is doing, for ChoiceFields' download control.
 const MISSING := "missing"
 var specs := {}
+## Where these packs are on the hub.
+var repository := ""
 
-func _setup(folder: String, packs: Dictionary) -> void:
+func _setup(folder: String, packs: Dictionary, repo: String = "") -> void:
 	directory = folder
+	repository = repo
 	specs = packs
 	for code: String in packs: rows.append({"slug": code, "tiers": {"all": packs[code]}})
 
-## R2 first abroad, the mainland CDN (Aliyun OSS) first on the mainland and in the PICO China store build.
 func site_order() -> Array:
 	if not sites.is_empty(): return super.site_order()
-	return Portrait.model_mirrors(OS.get_locale(), Portrait.Channel.current(), WORLD.slice(0, 1), MAINLAND)
+	return Portrait.model_mirrors(OS.get_locale(), Portrait.Channel.current(), WORLD.slice(0, 1), MAINLAND, repository)
 
 func busy() -> bool:
 	return _thread != null or not _queue.is_empty()

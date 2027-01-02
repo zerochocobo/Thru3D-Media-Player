@@ -1,283 +1,2123 @@
 {
-  "zh": {
-    "file": "moonshine-zh-de9581414732.zip",
-    "bytes": 27848884,
-    "sha256": "de9581414732b03bf3dd69d9a9fdf4d110d377222449bece818657208ff49950",
+  "en": {
+    "file": "tinyasr-onnx-en-ru-uk-79d53b6f0e3f.zip",
+    "bytes": 34399367,
+    "sha256": "79d53b6f0e3fb81f894f352619b70ae1cc438c4bd0545c5b7c9e6ef28ec9e5e6",
+    "directory": "en-ru-uk",
+    "code": "en",
     "files": {
-      "adapter.ort": {
-        "bytes": 1318472,
-        "sha256": "84d1bed88310f5b6dd452203bcaffb765f017a7d06da8d84a898235ef5c90e12",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/adapter.ort"
+      "encoder.onnx": {
+        "bytes": 33278662,
+        "sha256": "019b098e34ba00c2b30071f0eae10d7e3fd4dab655183a2778251b506d811c4f"
       },
-      "cross_kv.ort": {
-        "bytes": 1288120,
-        "sha256": "22c2261f3120b766a91deceb4f32ca0bef0a8f2b181509ad0dc9fe6adbd0c23a",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/cross_kv.ort"
+      "decoder.onnx": {
+        "bytes": 4406793,
+        "sha256": "b60a95178d66aa26752d5230853979ea8e691179ad9f652a45b1f83e325d4676"
       },
-      "decoder_kv.ort": {
-        "bytes": 19717336,
-        "sha256": "5caf9e4e9eaa39b93122338bfbad2917630afc51293f6229b935ae7df28bed33",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/decoder_kv.ort"
+      "joiner.en.onnx": {
+        "bytes": 605989,
+        "sha256": "f006181dd88b1d325d2ebc42b5415d7f5ed49c635b13eae4c0a0ab2d31524b4a"
       },
-      "encoder.ort": {
-        "bytes": 7772792,
-        "sha256": "4270ca0e1ecd10e78d658b08b91d81c7f913511177e1ad461c8a9d9d0903503d",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/encoder.ort"
+      "joiner.ru.onnx": {
+        "bytes": 1193196,
+        "sha256": "fc56a8837bb6dd2763cd5580a664f138a2dea2cd99395b95613445005ee06452"
       },
-      "frontend.model.ort": {
-        "bytes": 27608,
-        "sha256": "d27a9c994b43fa6568121f502e8b99d511ffd0425d4090ffddcc82c9a5667971",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/frontend.model.ort"
+      "joiner.uk.onnx": {
+        "bytes": 1193028,
+        "sha256": "cb61aa93b5f59cf29b2c35d3079fa37a0470895790ea7bdf6bfbe979104cdce4"
+      }
+    }
+  },
+  "ru": {
+    "file": "tinyasr-onnx-en-ru-uk-79d53b6f0e3f.zip",
+    "bytes": 34399367,
+    "sha256": "79d53b6f0e3fb81f894f352619b70ae1cc438c4bd0545c5b7c9e6ef28ec9e5e6",
+    "directory": "en-ru-uk",
+    "code": "ru",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33278662,
+        "sha256": "019b098e34ba00c2b30071f0eae10d7e3fd4dab655183a2778251b506d811c4f"
       },
-      "frontend.weights.ort": {
-        "bytes": 2090728,
-        "sha256": "ac56e8ee7780e1f254ee26f2d9c9a3b3c6cfd2f6822cb3944924ae321f86dc50",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/frontend.weights.ort"
+      "decoder.onnx": {
+        "bytes": 4406793,
+        "sha256": "b60a95178d66aa26752d5230853979ea8e691179ad9f652a45b1f83e325d4676"
       },
-      "streaming_config.json": {
-        "bytes": 509,
-        "sha256": "d31afd7c2dd5ee9ae3fa232312c5b42cb3e4fe1c6e9c53d885f2bea63023790a",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/streaming_config.json"
+      "joiner.en.onnx": {
+        "bytes": 605989,
+        "sha256": "f006181dd88b1d325d2ebc42b5415d7f5ed49c635b13eae4c0a0ab2d31524b4a"
       },
-      "tokenizer.bin": {
-        "bytes": 74587,
-        "sha256": "f172da002a818b9968d5c7a995cc7c51acf2168331ab5f914b5b0860ceab8236",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/tokenizer.bin"
+      "joiner.ru.onnx": {
+        "bytes": 1193196,
+        "sha256": "fc56a8837bb6dd2763cd5580a664f138a2dea2cd99395b95613445005ee06452"
+      },
+      "joiner.uk.onnx": {
+        "bytes": 1193028,
+        "sha256": "cb61aa93b5f59cf29b2c35d3079fa37a0470895790ea7bdf6bfbe979104cdce4"
+      }
+    }
+  },
+  "uk": {
+    "file": "tinyasr-onnx-en-ru-uk-79d53b6f0e3f.zip",
+    "bytes": 34399367,
+    "sha256": "79d53b6f0e3fb81f894f352619b70ae1cc438c4bd0545c5b7c9e6ef28ec9e5e6",
+    "directory": "en-ru-uk",
+    "code": "uk",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33278662,
+        "sha256": "019b098e34ba00c2b30071f0eae10d7e3fd4dab655183a2778251b506d811c4f"
+      },
+      "decoder.onnx": {
+        "bytes": 4406793,
+        "sha256": "b60a95178d66aa26752d5230853979ea8e691179ad9f652a45b1f83e325d4676"
+      },
+      "joiner.en.onnx": {
+        "bytes": 605989,
+        "sha256": "f006181dd88b1d325d2ebc42b5415d7f5ed49c635b13eae4c0a0ab2d31524b4a"
+      },
+      "joiner.ru.onnx": {
+        "bytes": 1193196,
+        "sha256": "fc56a8837bb6dd2763cd5580a664f138a2dea2cd99395b95613445005ee06452"
+      },
+      "joiner.uk.onnx": {
+        "bytes": 1193028,
+        "sha256": "cb61aa93b5f59cf29b2c35d3079fa37a0470895790ea7bdf6bfbe979104cdce4"
+      }
+    }
+  },
+  "fr": {
+    "file": "tinyasr-onnx-fr-de-6ffeb2571106.zip",
+    "bytes": 32417332,
+    "sha256": "6ffeb257110658bc9dd76e035c66640f87339f1dfe86c45d69449b02b673e3d7",
+    "directory": "fr-de",
+    "code": "fr",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "fa2db6b3444ae37aed293ccadd5f9a40d37924ebf6d050bf0da4b36bff514e69"
+      },
+      "decoder.onnx": {
+        "bytes": 3878409,
+        "sha256": "1d8a2aa27b6573218c482001db0e64407f298c7d5d9fce6df546b3dab2b21fb4"
+      },
+      "joiner.fr.onnx": {
+        "bytes": 605971,
+        "sha256": "42b94f8f0336dacac0fa2112b11669e8831757146a07d834655285e7a3b32cbb"
+      },
+      "joiner.de.onnx": {
+        "bytes": 607071,
+        "sha256": "9ae1484fc9271278b95e6de3a69b7fda337cd667f81bc7e130aeca52d3a8693a"
       }
     }
   },
   "de": {
-    "file": "moonshine-de-0a346669bcd6.zip",
-    "bytes": 27490513,
-    "sha256": "0a346669bcd63c3906fb9de9bb6949e84b122979f2dddb67749b4bb8e0c20ee3",
+    "file": "tinyasr-onnx-fr-de-6ffeb2571106.zip",
+    "bytes": 32417332,
+    "sha256": "6ffeb257110658bc9dd76e035c66640f87339f1dfe86c45d69449b02b673e3d7",
+    "directory": "fr-de",
+    "code": "de",
     "files": {
-      "adapter.ort": {
-        "bytes": 1318472,
-        "sha256": "23b91142a35cfbc533a7f03ad8387d0b6d32856b465c6fe7a14ede44a254a345",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/adapter.ort"
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "fa2db6b3444ae37aed293ccadd5f9a40d37924ebf6d050bf0da4b36bff514e69"
       },
-      "cross_kv.ort": {
-        "bytes": 1288120,
-        "sha256": "25e6d9d4f16569c2ede7e23a381fe7c60cc4b0f141adc88580557d4530634f17",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/cross_kv.ort"
+      "decoder.onnx": {
+        "bytes": 3878409,
+        "sha256": "1d8a2aa27b6573218c482001db0e64407f298c7d5d9fce6df546b3dab2b21fb4"
       },
-      "decoder_kv.ort": {
-        "bytes": 19717336,
-        "sha256": "768b1464074fc4fb7327e8b863fc13dcd12cb7bbe8d8e9428fa7292f7fd9ca6e",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/decoder_kv.ort"
+      "joiner.fr.onnx": {
+        "bytes": 605971,
+        "sha256": "42b94f8f0336dacac0fa2112b11669e8831757146a07d834655285e7a3b32cbb"
       },
-      "encoder.ort": {
-        "bytes": 7772792,
-        "sha256": "74610b818058e396f4b9d9ffd730cf8e36772122464d989dd3011dfa76bd6baf",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/encoder.ort"
-      },
-      "frontend.model.ort": {
-        "bytes": 23176,
-        "sha256": "4445bb4c2f41b0dd993999e06dc9367a0dde0d42a2e777116e7d93be102dc43d",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/frontend.model.ort"
-      },
-      "frontend.weights.ort": {
-        "bytes": 2093280,
-        "sha256": "233fda61d583403bbf13ea71b6ba2335fdf57eac71be85a97dcbb90a6c2f4186",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/frontend.weights.ort"
-      },
-      "streaming_config.json": {
-        "bytes": 509,
-        "sha256": "d31afd7c2dd5ee9ae3fa232312c5b42cb3e4fe1c6e9c53d885f2bea63023790a",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/streaming_config.json"
-      },
-      "tokenizer.bin": {
-        "bytes": 103319,
-        "sha256": "5725ad3771a1339802f8cebeda0fa8f7723f5282b1ee726c2544774d7399b9a7",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-de/quantized_26_08_24/tokenizer.bin"
-      }
-    }
-  },
-  "es": {
-    "file": "moonshine-es-a97af4bc419e.zip",
-    "bytes": 27104614,
-    "sha256": "a97af4bc419e6fb130311db3b8f68ea42a724b094e6c3ca7ca5bc4e79188af67",
-    "files": {
-      "adapter.ort": {
-        "bytes": 1318472,
-        "sha256": "2efd97cd2ee7d89578dd1d429a849be9fe37ac81dd9c4e1d31c8a2e7f85d43e6",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/adapter.ort"
-      },
-      "cross_kv.ort": {
-        "bytes": 1288120,
-        "sha256": "9e268b1b3bb0f9ff79bca6e76055d41298de0a5ba52505ee04907a2642efa3ae",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/cross_kv.ort"
-      },
-      "decoder_kv.ort": {
-        "bytes": 19717336,
-        "sha256": "7adf56b982df98e385d71823b9a40cf9296ae3a746efcf03f3d7bb4604032db0",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/decoder_kv.ort"
-      },
-      "encoder.ort": {
-        "bytes": 7772792,
-        "sha256": "ec9eb43a01fbfe242a2c6a86050cffe4a31050e1c9f084e98560d6c100004505",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/encoder.ort"
-      },
-      "frontend.model.ort": {
-        "bytes": 23176,
-        "sha256": "9d19434b861de0c1d2aff52556911ae565cf3212ebe6d7f797c76c5c5066c2fc",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/frontend.model.ort"
-      },
-      "frontend.weights.ort": {
-        "bytes": 2093280,
-        "sha256": "5e4d5471cd5d984d4b94a603d861539ebf1dc72de11b0cf13f38316725d5ce48",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/frontend.weights.ort"
-      },
-      "streaming_config.json": {
-        "bytes": 509,
-        "sha256": "d31afd7c2dd5ee9ae3fa232312c5b42cb3e4fe1c6e9c53d885f2bea63023790a",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/streaming_config.json"
-      },
-      "tokenizer.bin": {
-        "bytes": 102888,
-        "sha256": "5fbb7d4314dcb18e03c5f975609e4a4cd572b22b01d2b2accb1b3e6830696f36",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-es/quantized_26_08_24/tokenizer.bin"
+      "joiner.de.onnx": {
+        "bytes": 607071,
+        "sha256": "9ae1484fc9271278b95e6de3a69b7fda337cd667f81bc7e130aeca52d3a8693a"
       }
     }
   },
   "ar": {
-    "file": "moonshine-ar-2b79a098490f.zip",
-    "bytes": 27727045,
-    "sha256": "2b79a098490fd9d601ae8d47188896d7c4e6461db82b3589dacdb589cdc6526d",
+    "file": "tinyasr-onnx-ar-5975ba2d3ae9.zip",
+    "bytes": 31396299,
+    "sha256": "5975ba2d3ae9a1750c36b0f53a5367759de3adb3033fb1204ee69f8f4fa08b33",
+    "directory": "ar",
+    "code": "ar",
     "files": {
-      "adapter.ort": {
-        "bytes": 1318472,
-        "sha256": "9c1278a338b4ff268fc5741be01446d56ca9cba9ff5f4a75c5e1b2c2e2739361",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/adapter.ort"
+      "encoder.onnx": {
+        "bytes": 33285574,
+        "sha256": "b05e5db631662e24ada0d64d3fe2d35b7d80e66dca4dc2888fb579f90ca01b3b"
       },
-      "cross_kv.ort": {
-        "bytes": 1288120,
-        "sha256": "e317af289233894f49da429d4561150c2f61ca86c1b9ca91c6edd3fb4fdeecb5",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/cross_kv.ort"
+      "decoder.onnx": {
+        "bytes": 9186942,
+        "sha256": "1599f7a2e49e30d93e04b34a04b24c2ab7449c835f7d9830697dac37a65d1363"
       },
-      "decoder_kv.ort": {
-        "bytes": 19717336,
-        "sha256": "5c9a2bf2d9fc543fd4596b3ab4ab8d09f791aac5682eb1379fd8d59e34237db0",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/decoder_kv.ort"
-      },
-      "encoder.ort": {
-        "bytes": 7772792,
-        "sha256": "6785ca9932d59265375249a8f3bc62f8333fb4dee6ab7db8dfd6f1daef66f59e",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/encoder.ort"
-      },
-      "frontend.model.ort": {
-        "bytes": 23176,
-        "sha256": "04c552e66efe3f7206d0a69779864f93bf3cfaf2fa595c9ce5101c8e3854a414",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/frontend.model.ort"
-      },
-      "frontend.weights.ort": {
-        "bytes": 2093280,
-        "sha256": "6cc4d70efffe757452996574d11065e7dac6a7ff0a9be3e2fec1d0266b062b0e",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/frontend.weights.ort"
-      },
-      "streaming_config.json": {
-        "bytes": 509,
-        "sha256": "d31afd7c2dd5ee9ae3fa232312c5b42cb3e4fe1c6e9c53d885f2bea63023790a",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/streaming_config.json"
-      },
-      "tokenizer.bin": {
-        "bytes": 135726,
-        "sha256": "3acea39a89cdf44fa11f10bfdd7d05d9015d901999f8c8fa18988f19dcc6b267",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24/tokenizer.bin"
+      "joiner.ar.onnx": {
+        "bytes": 606644,
+        "sha256": "9de2df60623c6bc7baa9df188bf377f0ffc7fffd1875c1fff98964539c110cc3"
       }
     }
   },
   "ja": {
-    "file": "moonshine-ja-448ad975528b.zip",
-    "bytes": 27575954,
-    "sha256": "448ad975528b0e61163a5eb975223e76b75f88090121d91f62efce963583f80b",
+    "file": "tinyasr-onnx-ja-1133017089a1.zip",
+    "bytes": 42455821,
+    "sha256": "1133017089a1060f56e6ec787a38e756dfff9ecf7ad893829359df8f9304de0f",
+    "directory": "ja",
+    "code": "ja",
     "files": {
-      "adapter.ort": {
-        "bytes": 1318472,
-        "sha256": "25f302e6203028e487d1b1f93db6fe5baf587373498062190160de70e0c4ae58",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/adapter.ort"
+      "encoder.onnx": {
+        "bytes": 42318466,
+        "sha256": "a0bcff299082ddb3a47e918afa9705bfeb94d144cfaab0d6233444bfb45b3592"
       },
-      "cross_kv.ort": {
-        "bytes": 1288120,
-        "sha256": "170ee70aeb3c82fd067193add0d1a8619cd16d4de80a5e0239dac12d956e8575",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/cross_kv.ort"
+      "decoder.onnx": {
+        "bytes": 2845725,
+        "sha256": "f8170e2f2796577fc1ac500cc0894d93585e6e39cdb0ffb258b99abca8d9413a"
       },
-      "decoder_kv.ort": {
-        "bytes": 19717336,
-        "sha256": "ccc047610727f9fe039212a0b2370a7f970e80776376a229181a76998ff5af20",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/decoder_kv.ort"
-      },
-      "encoder.ort": {
-        "bytes": 7772792,
-        "sha256": "6420c180be55732d10db7a85f8966237bbbeee3b47addab4790ed81c22dde2cf",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/encoder.ort"
-      },
-      "frontend.model.ort": {
-        "bytes": 27608,
-        "sha256": "c6fdee4c81d421617b9571e43cf952dc1e7e4f45d0cb1dbf13104ee8af4ffd45",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/frontend.model.ort"
-      },
-      "frontend.weights.ort": {
-        "bytes": 2093288,
-        "sha256": "673a7177f030da9ce948daa1af44ec5425b6f0825348aacb80f6a01c18e42a07",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/frontend.weights.ort"
-      },
-      "streaming_config.json": {
-        "bytes": 509,
-        "sha256": "d31afd7c2dd5ee9ae3fa232312c5b42cb3e4fe1c6e9c53d885f2bea63023790a",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/streaming_config.json"
-      },
-      "tokenizer.bin": {
-        "bytes": 101836,
-        "sha256": "9f2599f20c3a9b03d79dbe122e443647c6589ce8e5c73e65e5c5d6f73485d5de",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-ja/quantized_26_08_23/tokenizer.bin"
+      "joiner.ja.onnx": {
+        "bytes": 2299726,
+        "sha256": "c0f4ce34bed2647abf78f604e77f37485487782e1bb201aa7a73e2bd7f0b8929"
       }
     }
   },
-  "en": {
-    "file": "moonshine-en-29b96c677995.zip",
-    "bytes": 36639176,
-    "sha256": "29b96c677995055965efa77fad62f68d480a0ff28b56a470509c15ea1313d76c",
+  "zh": {
+    "file": "tinyasr-onnx-zh-2b24aad8238d.zip",
+    "bytes": 36518788,
+    "sha256": "2b24aad8238d4b62b6b1db5424c1f6dc6c646177a22cbc6e152f413556f4ed27",
+    "directory": "zh",
+    "code": "zh-Hans",
     "files": {
-      "adapter.ort": {
-        "bytes": 1319664,
-        "sha256": "22ecc949e146c49667fda28d102d4e30749a107dc88a396292aa8f277ef1347c",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/adapter.ort"
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "6b9662659060b35285729b99952dbf9b8f1abf11e395f8cf6b7b0247365d6754"
       },
-      "cross_kv.ort": {
-        "bytes": 1287544,
-        "sha256": "143a36667b8d05fd9d04e8c337b7ee121f37ef299aea6b3d82bdb3d3401950b4",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/cross_kv.ort"
+      "decoder.onnx": {
+        "bytes": 10223228,
+        "sha256": "9adcf8c7e0927fef29b1033ab3314fb7c17ad4ece5dc8662960e8beab900eb9e"
       },
-      "decoder_kv.ort": {
-        "bytes": 32583720,
-        "sha256": "8852553f312adb6c9aa4d17418015049b30f412209ee569d336548c0044627de",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/decoder_kv.ort"
+      "joiner.zh-Hans.onnx": {
+        "bytes": 3085612,
+        "sha256": "13e5e0b2b1afac4c597337f62f4d0fa9e106d8ada903879ebe71a904780e7ed1"
+      }
+    }
+  },
+  "es": {
+    "file": "tinyasr-onnx-en-es-it-pt-678d2c6e0995.zip",
+    "bytes": 33211227,
+    "sha256": "678d2c6e0995b3f3c02f43242fa0e656fef96fa1bd9f16933fdb8f517e9cb302",
+    "directory": "en-es-it-pt",
+    "code": "es",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33279430,
+        "sha256": "a94a9fed4a39a9a0c44400d0fed3ae72ef141a41f789904fde5b520301deab70"
       },
-      "encoder.ort": {
-        "bytes": 7675440,
-        "sha256": "a8414e1a5dedf9f2093d7680601dd8a9b0433e7020260eafe0e370ead91134ca",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/encoder.ort"
+      "decoder.onnx": {
+        "bytes": 2418670,
+        "sha256": "089aeab2e3570d29a886cb4bfef929fb70fe8fbf07c91a3d70ba6a964e7c1612"
       },
-      "frontend.model.ort": {
-        "bytes": 23344,
-        "sha256": "5121b561417b638afce0c6c31b760e37c93cf97f80d9b0031aad1fe7b6f25d61",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/frontend.model.ort"
+      "joiner.es.onnx": {
+        "bytes": 1187241,
+        "sha256": "ec8d8119d2c62b9a5a5352c208474d38662a31dafe109e86698d82b2a69aac86"
       },
-      "frontend.weights.ort": {
-        "bytes": 2093464,
-        "sha256": "217da24ac6f522ebf02da8ef288e77d1ac68d50d4a6821433182e4fbf4204bbd",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/frontend.weights.ort"
+      "joiner.it.onnx": {
+        "bytes": 1187446,
+        "sha256": "fea3f526d418fcbc4eb2a4d7681cc49d1f0dca36160c5ea8e6bcc9292c42c667"
       },
-      "streaming_config.json": {
-        "bytes": 509,
-        "sha256": "74fe5ddebd63b17caf59e8a3b18c17547ff7bce1642050edbb1c3962674f8950",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/streaming_config.json"
+      "joiner.pt.onnx": {
+        "bytes": 1187267,
+        "sha256": "0a2bbef93a2bde5c0f6d6a1fbaab5de4dfa02ae4dea060247ec08422c0cbdf14"
+      }
+    }
+  },
+  "it": {
+    "file": "tinyasr-onnx-en-es-it-pt-678d2c6e0995.zip",
+    "bytes": 33211227,
+    "sha256": "678d2c6e0995b3f3c02f43242fa0e656fef96fa1bd9f16933fdb8f517e9cb302",
+    "directory": "en-es-it-pt",
+    "code": "it",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33279430,
+        "sha256": "a94a9fed4a39a9a0c44400d0fed3ae72ef141a41f789904fde5b520301deab70"
       },
-      "tokenizer.bin": {
-        "bytes": 249974,
-        "sha256": "6884b35fd6377d4c4d32336a0bc152f36b64d1e45b6503683cdc238250a8472d",
-        "url": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/tokenizer.bin"
+      "decoder.onnx": {
+        "bytes": 2418670,
+        "sha256": "089aeab2e3570d29a886cb4bfef929fb70fe8fbf07c91a3d70ba6a964e7c1612"
+      },
+      "joiner.es.onnx": {
+        "bytes": 1187241,
+        "sha256": "ec8d8119d2c62b9a5a5352c208474d38662a31dafe109e86698d82b2a69aac86"
+      },
+      "joiner.it.onnx": {
+        "bytes": 1187446,
+        "sha256": "fea3f526d418fcbc4eb2a4d7681cc49d1f0dca36160c5ea8e6bcc9292c42c667"
+      },
+      "joiner.pt.onnx": {
+        "bytes": 1187267,
+        "sha256": "0a2bbef93a2bde5c0f6d6a1fbaab5de4dfa02ae4dea060247ec08422c0cbdf14"
+      }
+    }
+  },
+  "pt": {
+    "file": "tinyasr-onnx-en-es-it-pt-678d2c6e0995.zip",
+    "bytes": 33211227,
+    "sha256": "678d2c6e0995b3f3c02f43242fa0e656fef96fa1bd9f16933fdb8f517e9cb302",
+    "directory": "en-es-it-pt",
+    "code": "pt",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33279430,
+        "sha256": "a94a9fed4a39a9a0c44400d0fed3ae72ef141a41f789904fde5b520301deab70"
+      },
+      "decoder.onnx": {
+        "bytes": 2418670,
+        "sha256": "089aeab2e3570d29a886cb4bfef929fb70fe8fbf07c91a3d70ba6a964e7c1612"
+      },
+      "joiner.es.onnx": {
+        "bytes": 1187241,
+        "sha256": "ec8d8119d2c62b9a5a5352c208474d38662a31dafe109e86698d82b2a69aac86"
+      },
+      "joiner.it.onnx": {
+        "bytes": 1187446,
+        "sha256": "fea3f526d418fcbc4eb2a4d7681cc49d1f0dca36160c5ea8e6bcc9292c42c667"
+      },
+      "joiner.pt.onnx": {
+        "bytes": 1187267,
+        "sha256": "0a2bbef93a2bde5c0f6d6a1fbaab5de4dfa02ae4dea060247ec08422c0cbdf14"
+      }
+    }
+  },
+  "ko": {
+    "file": "tinyasr-onnx-ko-6be9985f1426.zip",
+    "bytes": 41440197,
+    "sha256": "6be9985f1426fa4cd2f0d69d7cf5c85f9ea606282a550fe1d4a79827c89adb7d",
+    "directory": "ko",
+    "code": "ko",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "4ddcff5d8e818d72c6c4094fa25d4b194ff72b020563708aec18bf243393b5e4"
+      },
+      "decoder.onnx": {
+        "bytes": 2315291,
+        "sha256": "e99a7e7afd3f5be5b1be07e74828c675885384edf252cc0f6ddafb9bc1e8783e"
+      },
+      "joiner.ko.onnx": {
+        "bytes": 1734587,
+        "sha256": "22fecb4c77ff933032161160b63958190a63cf0aebd93db178fbcd54b239bec2"
+      }
+    }
+  },
+  "yue": {
+    "file": "tinyasr-onnx-yue-0d15af0a55db.zip",
+    "bytes": 43420681,
+    "sha256": "0d15af0a55dba6aacc3326af4a875b96f69467ef960b7731579452f73dc2f0e0",
+    "directory": "yue",
+    "code": "yue",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "5afea22b55592e421635360f2658b46ff375a377496da10375a842b595d02837"
+      },
+      "decoder.onnx": {
+        "bytes": 3367965,
+        "sha256": "3d9211cdb4a2c2a2ab44280812b1a6acf1f399abe72a41b430247024bb101f79"
+      },
+      "joiner.yue.onnx": {
+        "bytes": 2861406,
+        "sha256": "37f31de8e3692675ff239edf9cfe30476b9f15bd622c2a709e450c75d70605f6"
+      }
+    }
+  },
+  "pl": {
+    "file": "tinyasr-onnx-pl-cs-sk-c4bb9ca2cf81.zip",
+    "bytes": 33172680,
+    "sha256": "c4bb9ca2cf818528ddf5fea18114016751778e9e9c6e31dfa9b15c0baeb5f703",
+    "directory": "pl-cs-sk",
+    "code": "pl",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33278662,
+        "sha256": "31a551df1a14b760d931e25713f32cb2868787629aebcb35b468ceba12e6ea9e"
+      },
+      "decoder.onnx": {
+        "bytes": 5205628,
+        "sha256": "c8ec1220bf52bbfa80af947dff25e46d3a0861e19937e8641e3671b530c943a9"
+      },
+      "joiner.pl.onnx": {
+        "bytes": 671968,
+        "sha256": "71c627435674826514956b4a91c2509ca5e929eb240860b8bd3440b8814cf796"
+      },
+      "joiner.cs.onnx": {
+        "bytes": 1711293,
+        "sha256": "fcc4079e1ad774c54a10daf87882503ec7ff738251b92174c07a2c959b6386c9"
+      },
+      "joiner.sk.onnx": {
+        "bytes": 1704427,
+        "sha256": "892ef5a819f4d468d4b3df91299a508e85ffb1b8628adbb61bdf4861d9a3bc30"
+      }
+    }
+  },
+  "cs": {
+    "file": "tinyasr-onnx-pl-cs-sk-c4bb9ca2cf81.zip",
+    "bytes": 33172680,
+    "sha256": "c4bb9ca2cf818528ddf5fea18114016751778e9e9c6e31dfa9b15c0baeb5f703",
+    "directory": "pl-cs-sk",
+    "code": "cs",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33278662,
+        "sha256": "31a551df1a14b760d931e25713f32cb2868787629aebcb35b468ceba12e6ea9e"
+      },
+      "decoder.onnx": {
+        "bytes": 5205628,
+        "sha256": "c8ec1220bf52bbfa80af947dff25e46d3a0861e19937e8641e3671b530c943a9"
+      },
+      "joiner.pl.onnx": {
+        "bytes": 671968,
+        "sha256": "71c627435674826514956b4a91c2509ca5e929eb240860b8bd3440b8814cf796"
+      },
+      "joiner.cs.onnx": {
+        "bytes": 1711293,
+        "sha256": "fcc4079e1ad774c54a10daf87882503ec7ff738251b92174c07a2c959b6386c9"
+      },
+      "joiner.sk.onnx": {
+        "bytes": 1704427,
+        "sha256": "892ef5a819f4d468d4b3df91299a508e85ffb1b8628adbb61bdf4861d9a3bc30"
+      }
+    }
+  },
+  "sk": {
+    "file": "tinyasr-onnx-pl-cs-sk-c4bb9ca2cf81.zip",
+    "bytes": 33172680,
+    "sha256": "c4bb9ca2cf818528ddf5fea18114016751778e9e9c6e31dfa9b15c0baeb5f703",
+    "directory": "pl-cs-sk",
+    "code": "sk",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33278662,
+        "sha256": "31a551df1a14b760d931e25713f32cb2868787629aebcb35b468ceba12e6ea9e"
+      },
+      "decoder.onnx": {
+        "bytes": 5205628,
+        "sha256": "c8ec1220bf52bbfa80af947dff25e46d3a0861e19937e8641e3671b530c943a9"
+      },
+      "joiner.pl.onnx": {
+        "bytes": 671968,
+        "sha256": "71c627435674826514956b4a91c2509ca5e929eb240860b8bd3440b8814cf796"
+      },
+      "joiner.cs.onnx": {
+        "bytes": 1711293,
+        "sha256": "fcc4079e1ad774c54a10daf87882503ec7ff738251b92174c07a2c959b6386c9"
+      },
+      "joiner.sk.onnx": {
+        "bytes": 1704427,
+        "sha256": "892ef5a819f4d468d4b3df91299a508e85ffb1b8628adbb61bdf4861d9a3bc30"
+      }
+    }
+  },
+  "nl": {
+    "file": "tinyasr-onnx-nl-sv-no-da-is-af-cb9822157a11.zip",
+    "bytes": 49983902,
+    "sha256": "cb9822157a11fcdf1048b399de733ba2ff874419771f91e881b6e97a2597b64a",
+    "directory": "nl-sv-no-da-is-af",
+    "code": "nl",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322562,
+        "sha256": "ff7b538e671313fb339d52637a0641e7b5d9aa1d2890d394e2d5addbbb0486c0"
+      },
+      "decoder.onnx": {
+        "bytes": 2590747,
+        "sha256": "83e755eb25bc0835ea4616c1f96f22d151ec029ee627c69b5f8186918bb0ec85"
+      },
+      "joiner.nl.onnx": {
+        "bytes": 1821098,
+        "sha256": "7e1e92460f3186e48b7595fcb15457f1db895008c3ffdec69f4646e7280ec32f"
+      },
+      "joiner.sv.onnx": {
+        "bytes": 1925710,
+        "sha256": "b563e8f4c672a2971740066a18ddd90651e24c690813e9ae4adcd51bc3bb26ef"
+      },
+      "joiner.no-Bokmal.onnx": {
+        "bytes": 1917368,
+        "sha256": "763acbef015f87b686c8dd9364b900fb0e2e116e19826ac041cd3a08acdad499"
+      },
+      "joiner.da.onnx": {
+        "bytes": 1917360,
+        "sha256": "7efb850f120917a96e2efd3e821649e27bafe8ba0786a5c6cae1e87ef0ae309c"
+      },
+      "joiner.is.onnx": {
+        "bytes": 1876119,
+        "sha256": "069cb5499e7fb43ee71590de79d076869776783ba7d306e530dd6901ee5ed449"
+      },
+      "joiner.af.onnx": {
+        "bytes": 1821098,
+        "sha256": "94d5d05e872ad46f29147e27492b825b653791d815b88c21c1d20f3e874490bf"
+      }
+    }
+  },
+  "sv": {
+    "file": "tinyasr-onnx-nl-sv-no-da-is-af-cb9822157a11.zip",
+    "bytes": 49983902,
+    "sha256": "cb9822157a11fcdf1048b399de733ba2ff874419771f91e881b6e97a2597b64a",
+    "directory": "nl-sv-no-da-is-af",
+    "code": "sv",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322562,
+        "sha256": "ff7b538e671313fb339d52637a0641e7b5d9aa1d2890d394e2d5addbbb0486c0"
+      },
+      "decoder.onnx": {
+        "bytes": 2590747,
+        "sha256": "83e755eb25bc0835ea4616c1f96f22d151ec029ee627c69b5f8186918bb0ec85"
+      },
+      "joiner.nl.onnx": {
+        "bytes": 1821098,
+        "sha256": "7e1e92460f3186e48b7595fcb15457f1db895008c3ffdec69f4646e7280ec32f"
+      },
+      "joiner.sv.onnx": {
+        "bytes": 1925710,
+        "sha256": "b563e8f4c672a2971740066a18ddd90651e24c690813e9ae4adcd51bc3bb26ef"
+      },
+      "joiner.no-Bokmal.onnx": {
+        "bytes": 1917368,
+        "sha256": "763acbef015f87b686c8dd9364b900fb0e2e116e19826ac041cd3a08acdad499"
+      },
+      "joiner.da.onnx": {
+        "bytes": 1917360,
+        "sha256": "7efb850f120917a96e2efd3e821649e27bafe8ba0786a5c6cae1e87ef0ae309c"
+      },
+      "joiner.is.onnx": {
+        "bytes": 1876119,
+        "sha256": "069cb5499e7fb43ee71590de79d076869776783ba7d306e530dd6901ee5ed449"
+      },
+      "joiner.af.onnx": {
+        "bytes": 1821098,
+        "sha256": "94d5d05e872ad46f29147e27492b825b653791d815b88c21c1d20f3e874490bf"
+      }
+    }
+  },
+  "nb": {
+    "file": "tinyasr-onnx-nl-sv-no-da-is-af-cb9822157a11.zip",
+    "bytes": 49983902,
+    "sha256": "cb9822157a11fcdf1048b399de733ba2ff874419771f91e881b6e97a2597b64a",
+    "directory": "nl-sv-no-da-is-af",
+    "code": "no-Bokmal",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322562,
+        "sha256": "ff7b538e671313fb339d52637a0641e7b5d9aa1d2890d394e2d5addbbb0486c0"
+      },
+      "decoder.onnx": {
+        "bytes": 2590747,
+        "sha256": "83e755eb25bc0835ea4616c1f96f22d151ec029ee627c69b5f8186918bb0ec85"
+      },
+      "joiner.nl.onnx": {
+        "bytes": 1821098,
+        "sha256": "7e1e92460f3186e48b7595fcb15457f1db895008c3ffdec69f4646e7280ec32f"
+      },
+      "joiner.sv.onnx": {
+        "bytes": 1925710,
+        "sha256": "b563e8f4c672a2971740066a18ddd90651e24c690813e9ae4adcd51bc3bb26ef"
+      },
+      "joiner.no-Bokmal.onnx": {
+        "bytes": 1917368,
+        "sha256": "763acbef015f87b686c8dd9364b900fb0e2e116e19826ac041cd3a08acdad499"
+      },
+      "joiner.da.onnx": {
+        "bytes": 1917360,
+        "sha256": "7efb850f120917a96e2efd3e821649e27bafe8ba0786a5c6cae1e87ef0ae309c"
+      },
+      "joiner.is.onnx": {
+        "bytes": 1876119,
+        "sha256": "069cb5499e7fb43ee71590de79d076869776783ba7d306e530dd6901ee5ed449"
+      },
+      "joiner.af.onnx": {
+        "bytes": 1821098,
+        "sha256": "94d5d05e872ad46f29147e27492b825b653791d815b88c21c1d20f3e874490bf"
+      }
+    }
+  },
+  "da": {
+    "file": "tinyasr-onnx-nl-sv-no-da-is-af-cb9822157a11.zip",
+    "bytes": 49983902,
+    "sha256": "cb9822157a11fcdf1048b399de733ba2ff874419771f91e881b6e97a2597b64a",
+    "directory": "nl-sv-no-da-is-af",
+    "code": "da",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322562,
+        "sha256": "ff7b538e671313fb339d52637a0641e7b5d9aa1d2890d394e2d5addbbb0486c0"
+      },
+      "decoder.onnx": {
+        "bytes": 2590747,
+        "sha256": "83e755eb25bc0835ea4616c1f96f22d151ec029ee627c69b5f8186918bb0ec85"
+      },
+      "joiner.nl.onnx": {
+        "bytes": 1821098,
+        "sha256": "7e1e92460f3186e48b7595fcb15457f1db895008c3ffdec69f4646e7280ec32f"
+      },
+      "joiner.sv.onnx": {
+        "bytes": 1925710,
+        "sha256": "b563e8f4c672a2971740066a18ddd90651e24c690813e9ae4adcd51bc3bb26ef"
+      },
+      "joiner.no-Bokmal.onnx": {
+        "bytes": 1917368,
+        "sha256": "763acbef015f87b686c8dd9364b900fb0e2e116e19826ac041cd3a08acdad499"
+      },
+      "joiner.da.onnx": {
+        "bytes": 1917360,
+        "sha256": "7efb850f120917a96e2efd3e821649e27bafe8ba0786a5c6cae1e87ef0ae309c"
+      },
+      "joiner.is.onnx": {
+        "bytes": 1876119,
+        "sha256": "069cb5499e7fb43ee71590de79d076869776783ba7d306e530dd6901ee5ed449"
+      },
+      "joiner.af.onnx": {
+        "bytes": 1821098,
+        "sha256": "94d5d05e872ad46f29147e27492b825b653791d815b88c21c1d20f3e874490bf"
+      }
+    }
+  },
+  "is": {
+    "file": "tinyasr-onnx-nl-sv-no-da-is-af-cb9822157a11.zip",
+    "bytes": 49983902,
+    "sha256": "cb9822157a11fcdf1048b399de733ba2ff874419771f91e881b6e97a2597b64a",
+    "directory": "nl-sv-no-da-is-af",
+    "code": "is",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322562,
+        "sha256": "ff7b538e671313fb339d52637a0641e7b5d9aa1d2890d394e2d5addbbb0486c0"
+      },
+      "decoder.onnx": {
+        "bytes": 2590747,
+        "sha256": "83e755eb25bc0835ea4616c1f96f22d151ec029ee627c69b5f8186918bb0ec85"
+      },
+      "joiner.nl.onnx": {
+        "bytes": 1821098,
+        "sha256": "7e1e92460f3186e48b7595fcb15457f1db895008c3ffdec69f4646e7280ec32f"
+      },
+      "joiner.sv.onnx": {
+        "bytes": 1925710,
+        "sha256": "b563e8f4c672a2971740066a18ddd90651e24c690813e9ae4adcd51bc3bb26ef"
+      },
+      "joiner.no-Bokmal.onnx": {
+        "bytes": 1917368,
+        "sha256": "763acbef015f87b686c8dd9364b900fb0e2e116e19826ac041cd3a08acdad499"
+      },
+      "joiner.da.onnx": {
+        "bytes": 1917360,
+        "sha256": "7efb850f120917a96e2efd3e821649e27bafe8ba0786a5c6cae1e87ef0ae309c"
+      },
+      "joiner.is.onnx": {
+        "bytes": 1876119,
+        "sha256": "069cb5499e7fb43ee71590de79d076869776783ba7d306e530dd6901ee5ed449"
+      },
+      "joiner.af.onnx": {
+        "bytes": 1821098,
+        "sha256": "94d5d05e872ad46f29147e27492b825b653791d815b88c21c1d20f3e874490bf"
+      }
+    }
+  },
+  "af": {
+    "file": "tinyasr-onnx-nl-sv-no-da-is-af-cb9822157a11.zip",
+    "bytes": 49983902,
+    "sha256": "cb9822157a11fcdf1048b399de733ba2ff874419771f91e881b6e97a2597b64a",
+    "directory": "nl-sv-no-da-is-af",
+    "code": "af",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322562,
+        "sha256": "ff7b538e671313fb339d52637a0641e7b5d9aa1d2890d394e2d5addbbb0486c0"
+      },
+      "decoder.onnx": {
+        "bytes": 2590747,
+        "sha256": "83e755eb25bc0835ea4616c1f96f22d151ec029ee627c69b5f8186918bb0ec85"
+      },
+      "joiner.nl.onnx": {
+        "bytes": 1821098,
+        "sha256": "7e1e92460f3186e48b7595fcb15457f1db895008c3ffdec69f4646e7280ec32f"
+      },
+      "joiner.sv.onnx": {
+        "bytes": 1925710,
+        "sha256": "b563e8f4c672a2971740066a18ddd90651e24c690813e9ae4adcd51bc3bb26ef"
+      },
+      "joiner.no-Bokmal.onnx": {
+        "bytes": 1917368,
+        "sha256": "763acbef015f87b686c8dd9364b900fb0e2e116e19826ac041cd3a08acdad499"
+      },
+      "joiner.da.onnx": {
+        "bytes": 1917360,
+        "sha256": "7efb850f120917a96e2efd3e821649e27bafe8ba0786a5c6cae1e87ef0ae309c"
+      },
+      "joiner.is.onnx": {
+        "bytes": 1876119,
+        "sha256": "069cb5499e7fb43ee71590de79d076869776783ba7d306e530dd6901ee5ed449"
+      },
+      "joiner.af.onnx": {
+        "bytes": 1821098,
+        "sha256": "94d5d05e872ad46f29147e27492b825b653791d815b88c21c1d20f3e874490bf"
+      }
+    }
+  },
+  "hu": {
+    "file": "tinyasr-onnx-hu-fi-et-dab678cfbbf4.zip",
+    "bytes": 41470648,
+    "sha256": "dab678cfbbf4c6095f6c13fd8903b35529652635ecf066570cc96961f80687fc",
+    "directory": "hu-fi-et",
+    "code": "hu",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42318466,
+        "sha256": "6eef1dee71bcb84007729a33796907086ebfde9e5ae68fd1c4683d9322375fb1"
+      },
+      "decoder.onnx": {
+        "bytes": 2319387,
+        "sha256": "56c6c0ea34f9d297c6efa72af29fa0d6cbcd37f74e7c0547097dbb76aee780f6"
+      },
+      "joiner.hu.onnx": {
+        "bytes": 596551,
+        "sha256": "115f2fa68f108cc13cd1bb7ac74c0f637bcc8f5c6bcd7e194b4e3b541a51ff08"
+      },
+      "joiner.fi.onnx": {
+        "bytes": 597512,
+        "sha256": "a0a31a418c015023580174495b1e1ca38f20cfa596ca0731dd210d9ec504abec"
+      },
+      "joiner.et.onnx": {
+        "bytes": 597760,
+        "sha256": "389f3c8b8a8b0e23c1eeb69ebb8110ded16a5e1a1859f717b82b9e2802821066"
+      }
+    }
+  },
+  "fi": {
+    "file": "tinyasr-onnx-hu-fi-et-dab678cfbbf4.zip",
+    "bytes": 41470648,
+    "sha256": "dab678cfbbf4c6095f6c13fd8903b35529652635ecf066570cc96961f80687fc",
+    "directory": "hu-fi-et",
+    "code": "fi",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42318466,
+        "sha256": "6eef1dee71bcb84007729a33796907086ebfde9e5ae68fd1c4683d9322375fb1"
+      },
+      "decoder.onnx": {
+        "bytes": 2319387,
+        "sha256": "56c6c0ea34f9d297c6efa72af29fa0d6cbcd37f74e7c0547097dbb76aee780f6"
+      },
+      "joiner.hu.onnx": {
+        "bytes": 596551,
+        "sha256": "115f2fa68f108cc13cd1bb7ac74c0f637bcc8f5c6bcd7e194b4e3b541a51ff08"
+      },
+      "joiner.fi.onnx": {
+        "bytes": 597512,
+        "sha256": "a0a31a418c015023580174495b1e1ca38f20cfa596ca0731dd210d9ec504abec"
+      },
+      "joiner.et.onnx": {
+        "bytes": 597760,
+        "sha256": "389f3c8b8a8b0e23c1eeb69ebb8110ded16a5e1a1859f717b82b9e2802821066"
+      }
+    }
+  },
+  "et": {
+    "file": "tinyasr-onnx-hu-fi-et-dab678cfbbf4.zip",
+    "bytes": 41470648,
+    "sha256": "dab678cfbbf4c6095f6c13fd8903b35529652635ecf066570cc96961f80687fc",
+    "directory": "hu-fi-et",
+    "code": "et",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42318466,
+        "sha256": "6eef1dee71bcb84007729a33796907086ebfde9e5ae68fd1c4683d9322375fb1"
+      },
+      "decoder.onnx": {
+        "bytes": 2319387,
+        "sha256": "56c6c0ea34f9d297c6efa72af29fa0d6cbcd37f74e7c0547097dbb76aee780f6"
+      },
+      "joiner.hu.onnx": {
+        "bytes": 596551,
+        "sha256": "115f2fa68f108cc13cd1bb7ac74c0f637bcc8f5c6bcd7e194b4e3b541a51ff08"
+      },
+      "joiner.fi.onnx": {
+        "bytes": 597512,
+        "sha256": "a0a31a418c015023580174495b1e1ca38f20cfa596ca0731dd210d9ec504abec"
+      },
+      "joiner.et.onnx": {
+        "bytes": 597760,
+        "sha256": "389f3c8b8a8b0e23c1eeb69ebb8110ded16a5e1a1859f717b82b9e2802821066"
+      }
+    }
+  },
+  "ro": {
+    "file": "tinyasr-onnx-ro-sq-4bcfbb318e21.zip",
+    "bytes": 40468523,
+    "sha256": "4bcfbb318e21c394bc582b5f29cd8fd056e2f5c31cb533a46b42058949367e62",
+    "directory": "ro-sq",
+    "code": "ro",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "de61d6f6d2afe60ce7c2eb20ef558f69a7d7e125ad4766fc00238a849d5e6050"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "8ab3d224f95122091e5e0c6469110725ad8bd132a48fbae5b8c0bfef1cb7b3cb"
+      },
+      "joiner.ro.onnx": {
+        "bytes": 596471,
+        "sha256": "1b15f2e86843c6463b41c71fa85ec363a8b6345a675807d5527963ebbd1ff81c"
+      },
+      "joiner.sq.onnx": {
+        "bytes": 597401,
+        "sha256": "3ef8976aa2dde2ae7d693b6aa38bfb2e7cbd83cdf6c8cacf689b21066a591644"
+      }
+    }
+  },
+  "sq": {
+    "file": "tinyasr-onnx-ro-sq-4bcfbb318e21.zip",
+    "bytes": 40468523,
+    "sha256": "4bcfbb318e21c394bc582b5f29cd8fd056e2f5c31cb533a46b42058949367e62",
+    "directory": "ro-sq",
+    "code": "sq",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "de61d6f6d2afe60ce7c2eb20ef558f69a7d7e125ad4766fc00238a849d5e6050"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "8ab3d224f95122091e5e0c6469110725ad8bd132a48fbae5b8c0bfef1cb7b3cb"
+      },
+      "joiner.ro.onnx": {
+        "bytes": 596471,
+        "sha256": "1b15f2e86843c6463b41c71fa85ec363a8b6345a675807d5527963ebbd1ff81c"
+      },
+      "joiner.sq.onnx": {
+        "bytes": 597401,
+        "sha256": "3ef8976aa2dde2ae7d693b6aa38bfb2e7cbd83cdf6c8cacf689b21066a591644"
+      }
+    }
+  },
+  "el": {
+    "file": "tinyasr-onnx-el-58449e884983.zip",
+    "bytes": 39480387,
+    "sha256": "58449e8849830109a9cefd9c2a52a9c5588368b05293df42468efa808ee1f2e6",
+    "directory": "el",
+    "code": "el",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "8aa9f6f0dfc98f50b270b9de01690f0908dfa0b93c6f9442746e91073501eced"
+      },
+      "decoder.onnx": {
+        "bytes": 1262618,
+        "sha256": "a841af3bf204923527176c2e33f54aa471a7f986f1902c1323b211f7f922cf97"
+      },
+      "joiner.el.onnx": {
+        "bytes": 598120,
+        "sha256": "f3e677078d6bab6d6890425457392e4a31cfca798de5b8764e14c0aeded75f59"
+      }
+    }
+  },
+  "bg": {
+    "file": "tinyasr-onnx-bg-sr-hr-bs-sl-mk-d8fb86892c66.zip",
+    "bytes": 43962152,
+    "sha256": "d8fb86892c669eb989d9518e73ef634f56a20b78e1ba755ed098933bb84b86d1",
+    "directory": "bg-sr-hr-bs-sl-mk",
+    "code": "bg",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322529,
+        "sha256": "948c2ff8ec4a192dbb5bba271bb4d8273d633d4e12938488a4be6aca41a35dbd"
+      },
+      "decoder.onnx": {
+        "bytes": 1801242,
+        "sha256": "f135be74eea45626e24e9cc9986d115eab20f89311191bc14262f34a7fc5250a"
+      },
+      "joiner.bg.onnx": {
+        "bytes": 1057435,
+        "sha256": "f9609fba7f2310728fc2a49a7901de42c71965c6a1de8dc53afa02374788d764"
+      },
+      "joiner.sr.onnx": {
+        "bytes": 1057411,
+        "sha256": "1807c68ed68ae2947e575782c135a2cd59ea8ff10371bdc435e1aaf1c28ffb37"
+      },
+      "joiner.hr.onnx": {
+        "bytes": 695823,
+        "sha256": "1bbe24ee8085348bc5ae88896bcbb301f3de5e584ef36a4e354b6af56385fd78"
+      },
+      "joiner.bs.onnx": {
+        "bytes": 695823,
+        "sha256": "292486937aaa5be2b2823f0e2dddf919b8b3360503dd83bceefad9d21d2e3c6b"
+      },
+      "joiner.sl.onnx": {
+        "bytes": 682515,
+        "sha256": "bd87487f3093420fd67231b75d9ca9b6136a79ac7eb4cd891f0a35a59ae77db0"
+      },
+      "joiner.mk.onnx": {
+        "bytes": 1054625,
+        "sha256": "8c09078ad7281fea0a4f589516fa47127af943b60f2bebe0107d71702256c5fb"
+      }
+    }
+  },
+  "sr-Cyrl": {
+    "file": "tinyasr-onnx-bg-sr-hr-bs-sl-mk-d8fb86892c66.zip",
+    "bytes": 43962152,
+    "sha256": "d8fb86892c669eb989d9518e73ef634f56a20b78e1ba755ed098933bb84b86d1",
+    "directory": "bg-sr-hr-bs-sl-mk",
+    "code": "sr",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322529,
+        "sha256": "948c2ff8ec4a192dbb5bba271bb4d8273d633d4e12938488a4be6aca41a35dbd"
+      },
+      "decoder.onnx": {
+        "bytes": 1801242,
+        "sha256": "f135be74eea45626e24e9cc9986d115eab20f89311191bc14262f34a7fc5250a"
+      },
+      "joiner.bg.onnx": {
+        "bytes": 1057435,
+        "sha256": "f9609fba7f2310728fc2a49a7901de42c71965c6a1de8dc53afa02374788d764"
+      },
+      "joiner.sr.onnx": {
+        "bytes": 1057411,
+        "sha256": "1807c68ed68ae2947e575782c135a2cd59ea8ff10371bdc435e1aaf1c28ffb37"
+      },
+      "joiner.hr.onnx": {
+        "bytes": 695823,
+        "sha256": "1bbe24ee8085348bc5ae88896bcbb301f3de5e584ef36a4e354b6af56385fd78"
+      },
+      "joiner.bs.onnx": {
+        "bytes": 695823,
+        "sha256": "292486937aaa5be2b2823f0e2dddf919b8b3360503dd83bceefad9d21d2e3c6b"
+      },
+      "joiner.sl.onnx": {
+        "bytes": 682515,
+        "sha256": "bd87487f3093420fd67231b75d9ca9b6136a79ac7eb4cd891f0a35a59ae77db0"
+      },
+      "joiner.mk.onnx": {
+        "bytes": 1054625,
+        "sha256": "8c09078ad7281fea0a4f589516fa47127af943b60f2bebe0107d71702256c5fb"
+      }
+    }
+  },
+  "hr": {
+    "file": "tinyasr-onnx-bg-sr-hr-bs-sl-mk-d8fb86892c66.zip",
+    "bytes": 43962152,
+    "sha256": "d8fb86892c669eb989d9518e73ef634f56a20b78e1ba755ed098933bb84b86d1",
+    "directory": "bg-sr-hr-bs-sl-mk",
+    "code": "hr",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322529,
+        "sha256": "948c2ff8ec4a192dbb5bba271bb4d8273d633d4e12938488a4be6aca41a35dbd"
+      },
+      "decoder.onnx": {
+        "bytes": 1801242,
+        "sha256": "f135be74eea45626e24e9cc9986d115eab20f89311191bc14262f34a7fc5250a"
+      },
+      "joiner.bg.onnx": {
+        "bytes": 1057435,
+        "sha256": "f9609fba7f2310728fc2a49a7901de42c71965c6a1de8dc53afa02374788d764"
+      },
+      "joiner.sr.onnx": {
+        "bytes": 1057411,
+        "sha256": "1807c68ed68ae2947e575782c135a2cd59ea8ff10371bdc435e1aaf1c28ffb37"
+      },
+      "joiner.hr.onnx": {
+        "bytes": 695823,
+        "sha256": "1bbe24ee8085348bc5ae88896bcbb301f3de5e584ef36a4e354b6af56385fd78"
+      },
+      "joiner.bs.onnx": {
+        "bytes": 695823,
+        "sha256": "292486937aaa5be2b2823f0e2dddf919b8b3360503dd83bceefad9d21d2e3c6b"
+      },
+      "joiner.sl.onnx": {
+        "bytes": 682515,
+        "sha256": "bd87487f3093420fd67231b75d9ca9b6136a79ac7eb4cd891f0a35a59ae77db0"
+      },
+      "joiner.mk.onnx": {
+        "bytes": 1054625,
+        "sha256": "8c09078ad7281fea0a4f589516fa47127af943b60f2bebe0107d71702256c5fb"
+      }
+    }
+  },
+  "bs": {
+    "file": "tinyasr-onnx-bg-sr-hr-bs-sl-mk-d8fb86892c66.zip",
+    "bytes": 43962152,
+    "sha256": "d8fb86892c669eb989d9518e73ef634f56a20b78e1ba755ed098933bb84b86d1",
+    "directory": "bg-sr-hr-bs-sl-mk",
+    "code": "bs",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322529,
+        "sha256": "948c2ff8ec4a192dbb5bba271bb4d8273d633d4e12938488a4be6aca41a35dbd"
+      },
+      "decoder.onnx": {
+        "bytes": 1801242,
+        "sha256": "f135be74eea45626e24e9cc9986d115eab20f89311191bc14262f34a7fc5250a"
+      },
+      "joiner.bg.onnx": {
+        "bytes": 1057435,
+        "sha256": "f9609fba7f2310728fc2a49a7901de42c71965c6a1de8dc53afa02374788d764"
+      },
+      "joiner.sr.onnx": {
+        "bytes": 1057411,
+        "sha256": "1807c68ed68ae2947e575782c135a2cd59ea8ff10371bdc435e1aaf1c28ffb37"
+      },
+      "joiner.hr.onnx": {
+        "bytes": 695823,
+        "sha256": "1bbe24ee8085348bc5ae88896bcbb301f3de5e584ef36a4e354b6af56385fd78"
+      },
+      "joiner.bs.onnx": {
+        "bytes": 695823,
+        "sha256": "292486937aaa5be2b2823f0e2dddf919b8b3360503dd83bceefad9d21d2e3c6b"
+      },
+      "joiner.sl.onnx": {
+        "bytes": 682515,
+        "sha256": "bd87487f3093420fd67231b75d9ca9b6136a79ac7eb4cd891f0a35a59ae77db0"
+      },
+      "joiner.mk.onnx": {
+        "bytes": 1054625,
+        "sha256": "8c09078ad7281fea0a4f589516fa47127af943b60f2bebe0107d71702256c5fb"
+      }
+    }
+  },
+  "sl": {
+    "file": "tinyasr-onnx-bg-sr-hr-bs-sl-mk-d8fb86892c66.zip",
+    "bytes": 43962152,
+    "sha256": "d8fb86892c669eb989d9518e73ef634f56a20b78e1ba755ed098933bb84b86d1",
+    "directory": "bg-sr-hr-bs-sl-mk",
+    "code": "sl",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322529,
+        "sha256": "948c2ff8ec4a192dbb5bba271bb4d8273d633d4e12938488a4be6aca41a35dbd"
+      },
+      "decoder.onnx": {
+        "bytes": 1801242,
+        "sha256": "f135be74eea45626e24e9cc9986d115eab20f89311191bc14262f34a7fc5250a"
+      },
+      "joiner.bg.onnx": {
+        "bytes": 1057435,
+        "sha256": "f9609fba7f2310728fc2a49a7901de42c71965c6a1de8dc53afa02374788d764"
+      },
+      "joiner.sr.onnx": {
+        "bytes": 1057411,
+        "sha256": "1807c68ed68ae2947e575782c135a2cd59ea8ff10371bdc435e1aaf1c28ffb37"
+      },
+      "joiner.hr.onnx": {
+        "bytes": 695823,
+        "sha256": "1bbe24ee8085348bc5ae88896bcbb301f3de5e584ef36a4e354b6af56385fd78"
+      },
+      "joiner.bs.onnx": {
+        "bytes": 695823,
+        "sha256": "292486937aaa5be2b2823f0e2dddf919b8b3360503dd83bceefad9d21d2e3c6b"
+      },
+      "joiner.sl.onnx": {
+        "bytes": 682515,
+        "sha256": "bd87487f3093420fd67231b75d9ca9b6136a79ac7eb4cd891f0a35a59ae77db0"
+      },
+      "joiner.mk.onnx": {
+        "bytes": 1054625,
+        "sha256": "8c09078ad7281fea0a4f589516fa47127af943b60f2bebe0107d71702256c5fb"
+      }
+    }
+  },
+  "mk": {
+    "file": "tinyasr-onnx-bg-sr-hr-bs-sl-mk-d8fb86892c66.zip",
+    "bytes": 43962152,
+    "sha256": "d8fb86892c669eb989d9518e73ef634f56a20b78e1ba755ed098933bb84b86d1",
+    "directory": "bg-sr-hr-bs-sl-mk",
+    "code": "mk",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42322529,
+        "sha256": "948c2ff8ec4a192dbb5bba271bb4d8273d633d4e12938488a4be6aca41a35dbd"
+      },
+      "decoder.onnx": {
+        "bytes": 1801242,
+        "sha256": "f135be74eea45626e24e9cc9986d115eab20f89311191bc14262f34a7fc5250a"
+      },
+      "joiner.bg.onnx": {
+        "bytes": 1057435,
+        "sha256": "f9609fba7f2310728fc2a49a7901de42c71965c6a1de8dc53afa02374788d764"
+      },
+      "joiner.sr.onnx": {
+        "bytes": 1057411,
+        "sha256": "1807c68ed68ae2947e575782c135a2cd59ea8ff10371bdc435e1aaf1c28ffb37"
+      },
+      "joiner.hr.onnx": {
+        "bytes": 695823,
+        "sha256": "1bbe24ee8085348bc5ae88896bcbb301f3de5e584ef36a4e354b6af56385fd78"
+      },
+      "joiner.bs.onnx": {
+        "bytes": 695823,
+        "sha256": "292486937aaa5be2b2823f0e2dddf919b8b3360503dd83bceefad9d21d2e3c6b"
+      },
+      "joiner.sl.onnx": {
+        "bytes": 682515,
+        "sha256": "bd87487f3093420fd67231b75d9ca9b6136a79ac7eb4cd891f0a35a59ae77db0"
+      },
+      "joiner.mk.onnx": {
+        "bytes": 1054625,
+        "sha256": "8c09078ad7281fea0a4f589516fa47127af943b60f2bebe0107d71702256c5fb"
+      }
+    }
+  },
+  "lt": {
+    "file": "tinyasr-onnx-lt-lv-9c05f66e2613.zip",
+    "bytes": 40472608,
+    "sha256": "9c05f66e2613b54bda09a03c7a0640c1f830f0365775f6a430a69b1cacae2d95",
+    "directory": "lt-lv",
+    "code": "lt",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "a5cb94b6b9794acadcd036c48661d9dd85478f86ab5581b9ad3e53825e27ff83"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "f2309defecff68aaab702bb3bc41d5c2e67db9d4490d86a22238b97c020dbbb4"
+      },
+      "joiner.lt.onnx": {
+        "bytes": 596380,
+        "sha256": "141350b8e45049e1803b2963229eff0ffcba53bd263c7cb04d1e1a73049f4004"
+      },
+      "joiner.lv.onnx": {
+        "bytes": 597490,
+        "sha256": "3a36dd6c07e7e21b8942d41945a5fa2f628ca16efb489516d769b913b155174f"
+      }
+    }
+  },
+  "lv": {
+    "file": "tinyasr-onnx-lt-lv-9c05f66e2613.zip",
+    "bytes": 40472608,
+    "sha256": "9c05f66e2613b54bda09a03c7a0640c1f830f0365775f6a430a69b1cacae2d95",
+    "directory": "lt-lv",
+    "code": "lv",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "a5cb94b6b9794acadcd036c48661d9dd85478f86ab5581b9ad3e53825e27ff83"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "f2309defecff68aaab702bb3bc41d5c2e67db9d4490d86a22238b97c020dbbb4"
+      },
+      "joiner.lt.onnx": {
+        "bytes": 596380,
+        "sha256": "141350b8e45049e1803b2963229eff0ffcba53bd263c7cb04d1e1a73049f4004"
+      },
+      "joiner.lv.onnx": {
+        "bytes": 597490,
+        "sha256": "3a36dd6c07e7e21b8942d41945a5fa2f628ca16efb489516d769b913b155174f"
+      }
+    }
+  },
+  "be": {
+    "file": "tinyasr-onnx-be-9e7953df7671.zip",
+    "bytes": 40432700,
+    "sha256": "9e7953df767178b6b770ab1a1c08703aabb67a373750e643d3766a45b40dedaf",
+    "directory": "be",
+    "code": "be",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "aa80f994eac8392799c64c6dedf34405be6496d5d9d6691df5a89e5ac7be67b4"
+      },
+      "decoder.onnx": {
+        "bytes": 1788954,
+        "sha256": "5d38d552ad71f995e1d75a5815ca66e23360a953fccbe4bef6ec79529cdeb006"
+      },
+      "joiner.be.onnx": {
+        "bytes": 1170996,
+        "sha256": "75cb59cecf33619f3f66fecdbf233bcc967910b34ecab5013679215bd399143e"
+      }
+    }
+  },
+  "tr": {
+    "file": "tinyasr-onnx-tr-az-47ff0ea7552d.zip",
+    "bytes": 31954133,
+    "sha256": "47ff0ea7552dc82a794a78dff46fa180bb8fa863bc4b4220a444f281735a6316",
+    "directory": "tr-az",
+    "code": "tr",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "87faf2f36123392f01e4b83eeb11f340e4d88999d8a8a64c78cefe4b9c56ef73"
+      },
+      "decoder.onnx": {
+        "bytes": 3882616,
+        "sha256": "4f92f73b1b619d71ac514d157551c80740c1b1d23608ad06e84ac02c7cabf78e"
+      },
+      "joiner.tr.onnx": {
+        "bytes": 605701,
+        "sha256": "9d29fb7623e60026533b3369b1e217b4da35d4e5c2da7db51180aabc809b7518"
+      },
+      "joiner.az.onnx": {
+        "bytes": 1193481,
+        "sha256": "0ee030566cfa909ff1a44541d146eda925db35f9ff63960d8fba1e6e96df7229"
+      }
+    }
+  },
+  "az": {
+    "file": "tinyasr-onnx-tr-az-47ff0ea7552d.zip",
+    "bytes": 31954133,
+    "sha256": "47ff0ea7552dc82a794a78dff46fa180bb8fa863bc4b4220a444f281735a6316",
+    "directory": "tr-az",
+    "code": "az",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "87faf2f36123392f01e4b83eeb11f340e4d88999d8a8a64c78cefe4b9c56ef73"
+      },
+      "decoder.onnx": {
+        "bytes": 3882616,
+        "sha256": "4f92f73b1b619d71ac514d157551c80740c1b1d23608ad06e84ac02c7cabf78e"
+      },
+      "joiner.tr.onnx": {
+        "bytes": 605701,
+        "sha256": "9d29fb7623e60026533b3369b1e217b4da35d4e5c2da7db51180aabc809b7518"
+      },
+      "joiner.az.onnx": {
+        "bytes": 1193481,
+        "sha256": "0ee030566cfa909ff1a44541d146eda925db35f9ff63960d8fba1e6e96df7229"
+      }
+    }
+  },
+  "he": {
+    "file": "tinyasr-onnx-he-4f61b1360907.zip",
+    "bytes": 41451026,
+    "sha256": "4f61b13609072c3610611a6dcf8182697557aec1e4ba0b6e4ceb9184a636863a",
+    "directory": "he",
+    "code": "he",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "2d9332d77197a07afea57fd2464ac49273f353e95d01d99497011cd3a651405b"
+      },
+      "decoder.onnx": {
+        "bytes": 2315291,
+        "sha256": "8c934445d9ab0ec2c5b710c3ab4b993df4eea847dd4c8495faa3d4f1f3ac6d52"
+      },
+      "joiner.he.onnx": {
+        "bytes": 1742923,
+        "sha256": "6a08ce8f6ebc1b4cadf069c5c8f76ef4a9654928969e1ca62f4f913e2d966393"
+      }
+    }
+  },
+  "fa": {
+    "file": "tinyasr-onnx-fa-8ee0813b6f72.zip",
+    "bytes": 39458953,
+    "sha256": "8ee0813b6f72b8d68c9172b8439d069d4da4556d872bb4cdf34d22dca4866ccc",
+    "directory": "fa",
+    "code": "fa",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "c7439c03c335fdec013b8bbf4b182de8d44f338929e0e52ae66d728e3048d1f8"
+      },
+      "decoder.onnx": {
+        "bytes": 1262618,
+        "sha256": "e1717aba7e73ac2c0eb6190ef1ad5f72450b37856006e17380087926022ed132"
+      },
+      "joiner.fa.onnx": {
+        "bytes": 598760,
+        "sha256": "b445829763a0d7e3dba5744a3853ae5d6224083b8180307261c75c06bf13862f"
+      }
+    }
+  },
+  "ku": {
+    "file": "tinyasr-onnx-ku-4d8786170034.zip",
+    "bytes": 40487807,
+    "sha256": "4d8786170034c49d713b60ea6f81673e00b00d66216b60bfc5ca451989097d8d",
+    "directory": "ku",
+    "code": "ku-Sorani",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317425,
+        "sha256": "70b1d831b8b600b95ecfed3d0e44d2f4041eb0a3b602e58b7003b2b539c2291a"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "8c89b5281504ec17ea5cad7a3b1192394c6885b3d6534b7a6346a7ae4377afd8"
+      },
+      "joiner.ku-Sorani.onnx": {
+        "bytes": 599650,
+        "sha256": "8df6368b4f17d3afe0236448d56ce93239c36a9cf08af8ea8cb8908b200db14c"
+      },
+      "joiner.ku-Kurmanji.onnx": {
+        "bytes": 596739,
+        "sha256": "e6a454b0cd5c86c28e2951a15a69db6ccbb388ce09d07f9ee85989517a094bb1"
+      }
+    }
+  },
+  "kmr": {
+    "file": "tinyasr-onnx-ku-4d8786170034.zip",
+    "bytes": 40487807,
+    "sha256": "4d8786170034c49d713b60ea6f81673e00b00d66216b60bfc5ca451989097d8d",
+    "directory": "ku",
+    "code": "ku-Kurmanji",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317425,
+        "sha256": "70b1d831b8b600b95ecfed3d0e44d2f4041eb0a3b602e58b7003b2b539c2291a"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "8c89b5281504ec17ea5cad7a3b1192394c6885b3d6534b7a6346a7ae4377afd8"
+      },
+      "joiner.ku-Sorani.onnx": {
+        "bytes": 599650,
+        "sha256": "8df6368b4f17d3afe0236448d56ce93239c36a9cf08af8ea8cb8908b200db14c"
+      },
+      "joiner.ku-Kurmanji.onnx": {
+        "bytes": 596739,
+        "sha256": "e6a454b0cd5c86c28e2951a15a69db6ccbb388ce09d07f9ee85989517a094bb1"
+      }
+    }
+  },
+  "hi": {
+    "file": "tinyasr-onnx-hi-mr-ur-7299f8e4b6c9.zip",
+    "bytes": 32664004,
+    "sha256": "7299f8e4b6c91221879e563e298308393e8b6eab34336dacb1cdc1020fd9be18",
+    "directory": "hi-mr-ur",
+    "code": "hi",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33280198,
+        "sha256": "faf35557fe45bdb388fc6bda4a8cc4bb95777ca29a13a14224a6f7f5837aceb4"
+      },
+      "decoder.onnx": {
+        "bytes": 6794876,
+        "sha256": "8afe5fb42151d06ad8345b01a477d2e5ab2816584c28b0e8a252de7af262cd4a"
+      },
+      "joiner.hi.onnx": {
+        "bytes": 646950,
+        "sha256": "204df5b46406ed8042a1b271fae6984f2d58b144b407079cbc32dd555afbf205"
+      },
+      "joiner.mr.onnx": {
+        "bytes": 1533201,
+        "sha256": "7d6fef30775c80e1bd84d55237ba1ac193818bb59e087ef72783cac625d4cba5"
+      },
+      "joiner.ur.onnx": {
+        "bytes": 1295827,
+        "sha256": "0f4e90ef5456df945811799fbcb7710f782a69b72dd804f1034daa1a98e96c0c"
+      }
+    }
+  },
+  "mr": {
+    "file": "tinyasr-onnx-hi-mr-ur-7299f8e4b6c9.zip",
+    "bytes": 32664004,
+    "sha256": "7299f8e4b6c91221879e563e298308393e8b6eab34336dacb1cdc1020fd9be18",
+    "directory": "hi-mr-ur",
+    "code": "mr",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33280198,
+        "sha256": "faf35557fe45bdb388fc6bda4a8cc4bb95777ca29a13a14224a6f7f5837aceb4"
+      },
+      "decoder.onnx": {
+        "bytes": 6794876,
+        "sha256": "8afe5fb42151d06ad8345b01a477d2e5ab2816584c28b0e8a252de7af262cd4a"
+      },
+      "joiner.hi.onnx": {
+        "bytes": 646950,
+        "sha256": "204df5b46406ed8042a1b271fae6984f2d58b144b407079cbc32dd555afbf205"
+      },
+      "joiner.mr.onnx": {
+        "bytes": 1533201,
+        "sha256": "7d6fef30775c80e1bd84d55237ba1ac193818bb59e087ef72783cac625d4cba5"
+      },
+      "joiner.ur.onnx": {
+        "bytes": 1295827,
+        "sha256": "0f4e90ef5456df945811799fbcb7710f782a69b72dd804f1034daa1a98e96c0c"
+      }
+    }
+  },
+  "ur": {
+    "file": "tinyasr-onnx-hi-mr-ur-7299f8e4b6c9.zip",
+    "bytes": 32664004,
+    "sha256": "7299f8e4b6c91221879e563e298308393e8b6eab34336dacb1cdc1020fd9be18",
+    "directory": "hi-mr-ur",
+    "code": "ur",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33280198,
+        "sha256": "faf35557fe45bdb388fc6bda4a8cc4bb95777ca29a13a14224a6f7f5837aceb4"
+      },
+      "decoder.onnx": {
+        "bytes": 6794876,
+        "sha256": "8afe5fb42151d06ad8345b01a477d2e5ab2816584c28b0e8a252de7af262cd4a"
+      },
+      "joiner.hi.onnx": {
+        "bytes": 646950,
+        "sha256": "204df5b46406ed8042a1b271fae6984f2d58b144b407079cbc32dd555afbf205"
+      },
+      "joiner.mr.onnx": {
+        "bytes": 1533201,
+        "sha256": "7d6fef30775c80e1bd84d55237ba1ac193818bb59e087ef72783cac625d4cba5"
+      },
+      "joiner.ur.onnx": {
+        "bytes": 1295827,
+        "sha256": "0f4e90ef5456df945811799fbcb7710f782a69b72dd804f1034daa1a98e96c0c"
+      }
+    }
+  },
+  "bn": {
+    "file": "tinyasr-onnx-bn-0445a6e66177.zip",
+    "bytes": 39472313,
+    "sha256": "0445a6e6617795c1e7824d3639264bafa5cc28917281f614980685c0745041b3",
+    "directory": "bn",
+    "code": "bn",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316402,
+        "sha256": "8a9066c63582a912db584118305953bb738e3997ca50a62ddc284b03d3a1cb32"
+      },
+      "decoder.onnx": {
+        "bytes": 1262618,
+        "sha256": "545801ac3bd43a718e960976cba4c3d7905f03dd2e5e158ac89983d6f033b5ee"
+      },
+      "joiner.bn.onnx": {
+        "bytes": 599917,
+        "sha256": "7880366ce1c2a4fc73eb56f66ec74b9892dbb08ace53be0e0fc8ee2610376517"
+      }
+    }
+  },
+  "gu": {
+    "file": "tinyasr-onnx-gu-bn-pa-si-or-as-2ad30ecbf467.zip",
+    "bytes": 42619027,
+    "sha256": "2ad30ecbf4673aaa325c199854088d3cbc1102353c0ac35bd66a3e60d8b78562",
+    "directory": "gu-bn-pa-si-or-as",
+    "code": "gu",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42321538,
+        "sha256": "67ed5628cd85d308312a319af1fb4ad6b3446ff849fa651b708d3ad2e531c760"
+      },
+      "decoder.onnx": {
+        "bytes": 2588699,
+        "sha256": "4c7cca50b001b64a5d94ff921d6bc92bfa0109c0515a5a63d4651aba8e9a943f"
+      },
+      "joiner.gu.onnx": {
+        "bytes": 548964,
+        "sha256": "a6f5096d717502716b170f37b407a75eabda7bfc2cc6ee6ab1158f199b79d883"
+      },
+      "joiner.pa.onnx": {
+        "bytes": 546893,
+        "sha256": "67e5f4cf88b90bb1095e7f2aead06b2d99b58381299a9a9af1d54457ad3cddff"
+      },
+      "joiner.si.onnx": {
+        "bytes": 473819,
+        "sha256": "c0cf430ba084b408cf04630d790a32fa68854fd3eafdc5ededd5074177cf7194"
+      },
+      "joiner.or.onnx": {
+        "bytes": 563876,
+        "sha256": "f684f9e95f5f8df86ba77fd25ed2b6f561b1d0d6650a993b361f8629aa9f123f"
+      },
+      "joiner.as.onnx": {
+        "bytes": 686454,
+        "sha256": "892ab8eef112fb2582a19b829fbaac532ffc291411bbadafa31b2bbb71125bc8"
+      }
+    }
+  },
+  "pa": {
+    "file": "tinyasr-onnx-gu-bn-pa-si-or-as-2ad30ecbf467.zip",
+    "bytes": 42619027,
+    "sha256": "2ad30ecbf4673aaa325c199854088d3cbc1102353c0ac35bd66a3e60d8b78562",
+    "directory": "gu-bn-pa-si-or-as",
+    "code": "pa",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42321538,
+        "sha256": "67ed5628cd85d308312a319af1fb4ad6b3446ff849fa651b708d3ad2e531c760"
+      },
+      "decoder.onnx": {
+        "bytes": 2588699,
+        "sha256": "4c7cca50b001b64a5d94ff921d6bc92bfa0109c0515a5a63d4651aba8e9a943f"
+      },
+      "joiner.gu.onnx": {
+        "bytes": 548964,
+        "sha256": "a6f5096d717502716b170f37b407a75eabda7bfc2cc6ee6ab1158f199b79d883"
+      },
+      "joiner.pa.onnx": {
+        "bytes": 546893,
+        "sha256": "67e5f4cf88b90bb1095e7f2aead06b2d99b58381299a9a9af1d54457ad3cddff"
+      },
+      "joiner.si.onnx": {
+        "bytes": 473819,
+        "sha256": "c0cf430ba084b408cf04630d790a32fa68854fd3eafdc5ededd5074177cf7194"
+      },
+      "joiner.or.onnx": {
+        "bytes": 563876,
+        "sha256": "f684f9e95f5f8df86ba77fd25ed2b6f561b1d0d6650a993b361f8629aa9f123f"
+      },
+      "joiner.as.onnx": {
+        "bytes": 686454,
+        "sha256": "892ab8eef112fb2582a19b829fbaac532ffc291411bbadafa31b2bbb71125bc8"
+      }
+    }
+  },
+  "si": {
+    "file": "tinyasr-onnx-gu-bn-pa-si-or-as-2ad30ecbf467.zip",
+    "bytes": 42619027,
+    "sha256": "2ad30ecbf4673aaa325c199854088d3cbc1102353c0ac35bd66a3e60d8b78562",
+    "directory": "gu-bn-pa-si-or-as",
+    "code": "si",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42321538,
+        "sha256": "67ed5628cd85d308312a319af1fb4ad6b3446ff849fa651b708d3ad2e531c760"
+      },
+      "decoder.onnx": {
+        "bytes": 2588699,
+        "sha256": "4c7cca50b001b64a5d94ff921d6bc92bfa0109c0515a5a63d4651aba8e9a943f"
+      },
+      "joiner.gu.onnx": {
+        "bytes": 548964,
+        "sha256": "a6f5096d717502716b170f37b407a75eabda7bfc2cc6ee6ab1158f199b79d883"
+      },
+      "joiner.pa.onnx": {
+        "bytes": 546893,
+        "sha256": "67e5f4cf88b90bb1095e7f2aead06b2d99b58381299a9a9af1d54457ad3cddff"
+      },
+      "joiner.si.onnx": {
+        "bytes": 473819,
+        "sha256": "c0cf430ba084b408cf04630d790a32fa68854fd3eafdc5ededd5074177cf7194"
+      },
+      "joiner.or.onnx": {
+        "bytes": 563876,
+        "sha256": "f684f9e95f5f8df86ba77fd25ed2b6f561b1d0d6650a993b361f8629aa9f123f"
+      },
+      "joiner.as.onnx": {
+        "bytes": 686454,
+        "sha256": "892ab8eef112fb2582a19b829fbaac532ffc291411bbadafa31b2bbb71125bc8"
+      }
+    }
+  },
+  "or": {
+    "file": "tinyasr-onnx-gu-bn-pa-si-or-as-2ad30ecbf467.zip",
+    "bytes": 42619027,
+    "sha256": "2ad30ecbf4673aaa325c199854088d3cbc1102353c0ac35bd66a3e60d8b78562",
+    "directory": "gu-bn-pa-si-or-as",
+    "code": "or",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42321538,
+        "sha256": "67ed5628cd85d308312a319af1fb4ad6b3446ff849fa651b708d3ad2e531c760"
+      },
+      "decoder.onnx": {
+        "bytes": 2588699,
+        "sha256": "4c7cca50b001b64a5d94ff921d6bc92bfa0109c0515a5a63d4651aba8e9a943f"
+      },
+      "joiner.gu.onnx": {
+        "bytes": 548964,
+        "sha256": "a6f5096d717502716b170f37b407a75eabda7bfc2cc6ee6ab1158f199b79d883"
+      },
+      "joiner.pa.onnx": {
+        "bytes": 546893,
+        "sha256": "67e5f4cf88b90bb1095e7f2aead06b2d99b58381299a9a9af1d54457ad3cddff"
+      },
+      "joiner.si.onnx": {
+        "bytes": 473819,
+        "sha256": "c0cf430ba084b408cf04630d790a32fa68854fd3eafdc5ededd5074177cf7194"
+      },
+      "joiner.or.onnx": {
+        "bytes": 563876,
+        "sha256": "f684f9e95f5f8df86ba77fd25ed2b6f561b1d0d6650a993b361f8629aa9f123f"
+      },
+      "joiner.as.onnx": {
+        "bytes": 686454,
+        "sha256": "892ab8eef112fb2582a19b829fbaac532ffc291411bbadafa31b2bbb71125bc8"
+      }
+    }
+  },
+  "as": {
+    "file": "tinyasr-onnx-gu-bn-pa-si-or-as-2ad30ecbf467.zip",
+    "bytes": 42619027,
+    "sha256": "2ad30ecbf4673aaa325c199854088d3cbc1102353c0ac35bd66a3e60d8b78562",
+    "directory": "gu-bn-pa-si-or-as",
+    "code": "as",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42321538,
+        "sha256": "67ed5628cd85d308312a319af1fb4ad6b3446ff849fa651b708d3ad2e531c760"
+      },
+      "decoder.onnx": {
+        "bytes": 2588699,
+        "sha256": "4c7cca50b001b64a5d94ff921d6bc92bfa0109c0515a5a63d4651aba8e9a943f"
+      },
+      "joiner.gu.onnx": {
+        "bytes": 548964,
+        "sha256": "a6f5096d717502716b170f37b407a75eabda7bfc2cc6ee6ab1158f199b79d883"
+      },
+      "joiner.pa.onnx": {
+        "bytes": 546893,
+        "sha256": "67e5f4cf88b90bb1095e7f2aead06b2d99b58381299a9a9af1d54457ad3cddff"
+      },
+      "joiner.si.onnx": {
+        "bytes": 473819,
+        "sha256": "c0cf430ba084b408cf04630d790a32fa68854fd3eafdc5ededd5074177cf7194"
+      },
+      "joiner.or.onnx": {
+        "bytes": 563876,
+        "sha256": "f684f9e95f5f8df86ba77fd25ed2b6f561b1d0d6650a993b361f8629aa9f123f"
+      },
+      "joiner.as.onnx": {
+        "bytes": 686454,
+        "sha256": "892ab8eef112fb2582a19b829fbaac532ffc291411bbadafa31b2bbb71125bc8"
+      }
+    }
+  },
+  "ta": {
+    "file": "tinyasr-onnx-ta-te-kn-ml-ff8d0e60aff1.zip",
+    "bytes": 42484962,
+    "sha256": "ff8d0e60aff1742a78598a90b9cb1b45b013f9ae830e10cab8c1ad2529ded701",
+    "directory": "ta-te-kn-ml",
+    "code": "ta",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42319457,
+        "sha256": "289346cb8bbe645aacac38f018e7b2241f6e22bf2d161fce8dce462b30546b1d"
+      },
+      "decoder.onnx": {
+        "bytes": 2847773,
+        "sha256": "e8ab991fe2d344c1cf5c70f6347aebc6eec65f230f9196abb24ddb536fc61c9f"
+      },
+      "joiner.ta.onnx": {
+        "bytes": 602174,
+        "sha256": "f1f744aa40f6179d38362952533acb397d047b4260a4db0a8e84e2f96e1a67ef"
+      },
+      "joiner.te.onnx": {
+        "bytes": 601958,
+        "sha256": "33a2561e20aa9ec9dc6f758d0449afee4f25f45480ddab9ac8e483c28825e0b0"
+      },
+      "joiner.kn.onnx": {
+        "bytes": 601747,
+        "sha256": "7f573599143079a269a12f9cde0b540f6ba71d26ad5bc1e2206721a1d5624881"
+      },
+      "joiner.ml.onnx": {
+        "bytes": 602845,
+        "sha256": "1509f38bec49ac6bc9536751732b04b113a6f6999693bca4631d2c92cbb2bd35"
+      }
+    }
+  },
+  "te": {
+    "file": "tinyasr-onnx-ta-te-kn-ml-ff8d0e60aff1.zip",
+    "bytes": 42484962,
+    "sha256": "ff8d0e60aff1742a78598a90b9cb1b45b013f9ae830e10cab8c1ad2529ded701",
+    "directory": "ta-te-kn-ml",
+    "code": "te",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42319457,
+        "sha256": "289346cb8bbe645aacac38f018e7b2241f6e22bf2d161fce8dce462b30546b1d"
+      },
+      "decoder.onnx": {
+        "bytes": 2847773,
+        "sha256": "e8ab991fe2d344c1cf5c70f6347aebc6eec65f230f9196abb24ddb536fc61c9f"
+      },
+      "joiner.ta.onnx": {
+        "bytes": 602174,
+        "sha256": "f1f744aa40f6179d38362952533acb397d047b4260a4db0a8e84e2f96e1a67ef"
+      },
+      "joiner.te.onnx": {
+        "bytes": 601958,
+        "sha256": "33a2561e20aa9ec9dc6f758d0449afee4f25f45480ddab9ac8e483c28825e0b0"
+      },
+      "joiner.kn.onnx": {
+        "bytes": 601747,
+        "sha256": "7f573599143079a269a12f9cde0b540f6ba71d26ad5bc1e2206721a1d5624881"
+      },
+      "joiner.ml.onnx": {
+        "bytes": 602845,
+        "sha256": "1509f38bec49ac6bc9536751732b04b113a6f6999693bca4631d2c92cbb2bd35"
+      }
+    }
+  },
+  "kn": {
+    "file": "tinyasr-onnx-ta-te-kn-ml-ff8d0e60aff1.zip",
+    "bytes": 42484962,
+    "sha256": "ff8d0e60aff1742a78598a90b9cb1b45b013f9ae830e10cab8c1ad2529ded701",
+    "directory": "ta-te-kn-ml",
+    "code": "kn",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42319457,
+        "sha256": "289346cb8bbe645aacac38f018e7b2241f6e22bf2d161fce8dce462b30546b1d"
+      },
+      "decoder.onnx": {
+        "bytes": 2847773,
+        "sha256": "e8ab991fe2d344c1cf5c70f6347aebc6eec65f230f9196abb24ddb536fc61c9f"
+      },
+      "joiner.ta.onnx": {
+        "bytes": 602174,
+        "sha256": "f1f744aa40f6179d38362952533acb397d047b4260a4db0a8e84e2f96e1a67ef"
+      },
+      "joiner.te.onnx": {
+        "bytes": 601958,
+        "sha256": "33a2561e20aa9ec9dc6f758d0449afee4f25f45480ddab9ac8e483c28825e0b0"
+      },
+      "joiner.kn.onnx": {
+        "bytes": 601747,
+        "sha256": "7f573599143079a269a12f9cde0b540f6ba71d26ad5bc1e2206721a1d5624881"
+      },
+      "joiner.ml.onnx": {
+        "bytes": 602845,
+        "sha256": "1509f38bec49ac6bc9536751732b04b113a6f6999693bca4631d2c92cbb2bd35"
+      }
+    }
+  },
+  "ml": {
+    "file": "tinyasr-onnx-ta-te-kn-ml-ff8d0e60aff1.zip",
+    "bytes": 42484962,
+    "sha256": "ff8d0e60aff1742a78598a90b9cb1b45b013f9ae830e10cab8c1ad2529ded701",
+    "directory": "ta-te-kn-ml",
+    "code": "ml",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42319457,
+        "sha256": "289346cb8bbe645aacac38f018e7b2241f6e22bf2d161fce8dce462b30546b1d"
+      },
+      "decoder.onnx": {
+        "bytes": 2847773,
+        "sha256": "e8ab991fe2d344c1cf5c70f6347aebc6eec65f230f9196abb24ddb536fc61c9f"
+      },
+      "joiner.ta.onnx": {
+        "bytes": 602174,
+        "sha256": "f1f744aa40f6179d38362952533acb397d047b4260a4db0a8e84e2f96e1a67ef"
+      },
+      "joiner.te.onnx": {
+        "bytes": 601958,
+        "sha256": "33a2561e20aa9ec9dc6f758d0449afee4f25f45480ddab9ac8e483c28825e0b0"
+      },
+      "joiner.kn.onnx": {
+        "bytes": 601747,
+        "sha256": "7f573599143079a269a12f9cde0b540f6ba71d26ad5bc1e2206721a1d5624881"
+      },
+      "joiner.ml.onnx": {
+        "bytes": 602845,
+        "sha256": "1509f38bec49ac6bc9536751732b04b113a6f6999693bca4631d2c92cbb2bd35"
+      }
+    }
+  },
+  "th": {
+    "file": "tinyasr-onnx-th-lo-1b1d91370f42.zip",
+    "bytes": 40699631,
+    "sha256": "1b1d91370f42f3379f8eb2a87b1b4b398a2e32d20f9c0753e4fca3d31c42dc68",
+    "directory": "th-lo",
+    "code": "th",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "2e1bb59caf710c20b3882bc7ded955fdf52fa5b5ee8dc06c74015b123c34e5f8"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "87d56f25a69b549bab06b804e2c44c379fd9b0feeaa1049bc36959688f87f651"
+      },
+      "joiner.th.onnx": {
+        "bytes": 674754,
+        "sha256": "96fae1facadcb81ba0975803aedce944f5dcc43b1f88405d190e8f21150ec936"
+      },
+      "joiner.lo.onnx": {
+        "bytes": 768323,
+        "sha256": "cf93a45b7e86469859084a9b66443cec038d79d6e80560feb5bf0b0ce3b474e2"
+      }
+    }
+  },
+  "lo": {
+    "file": "tinyasr-onnx-th-lo-1b1d91370f42.zip",
+    "bytes": 40699631,
+    "sha256": "1b1d91370f42f3379f8eb2a87b1b4b398a2e32d20f9c0753e4fca3d31c42dc68",
+    "directory": "th-lo",
+    "code": "lo",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "2e1bb59caf710c20b3882bc7ded955fdf52fa5b5ee8dc06c74015b123c34e5f8"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "87d56f25a69b549bab06b804e2c44c379fd9b0feeaa1049bc36959688f87f651"
+      },
+      "joiner.th.onnx": {
+        "bytes": 674754,
+        "sha256": "96fae1facadcb81ba0975803aedce944f5dcc43b1f88405d190e8f21150ec936"
+      },
+      "joiner.lo.onnx": {
+        "bytes": 768323,
+        "sha256": "cf93a45b7e86469859084a9b66443cec038d79d6e80560feb5bf0b0ce3b474e2"
+      }
+    }
+  },
+  "vi": {
+    "file": "tinyasr-onnx-vi-8a3108c6f679.zip",
+    "bytes": 40454244,
+    "sha256": "8a3108c6f6791bdac25d5da3de98180c0b3f988080943af61b381bbee29a7ac3",
+    "directory": "vi",
+    "code": "vi",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316401,
+        "sha256": "9791a3e65cf8c99600bdcce4f0dcd5141145c9f1a1fd39ec04576706410fc3d2"
+      },
+      "decoder.onnx": {
+        "bytes": 1788954,
+        "sha256": "838a64e99fba6359387098d036a940a1f4fdb0e4b5bdd9637cc32ff934c9cd64"
+      },
+      "joiner.vi.onnx": {
+        "bytes": 1167994,
+        "sha256": "2c6aad8cb478e3701dcba69c49022c3dadb2110c2a11001b5952d92967607b4f"
+      }
+    }
+  },
+  "id": {
+    "file": "tinyasr-onnx-id-ms-e09e91b554f2.zip",
+    "bytes": 31949025,
+    "sha256": "e09e91b554f24d3cc4ae8206c26944d58a8fd8c1cef57e5710531a64d13effa0",
+    "directory": "id-ms",
+    "code": "id",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "2fa2ee9d796470d9e6ec5a59bf3b56be971cf6a14fb81be437b8be87f5284241"
+      },
+      "decoder.onnx": {
+        "bytes": 3882616,
+        "sha256": "7d5b980caf3ee77ac4e63e36290082c9ed2ef6ff894c174e60eb2bb73e655ed4"
+      },
+      "joiner.id.onnx": {
+        "bytes": 606089,
+        "sha256": "29b481ca34ddb374c73b084c01ff7634c699645c542384e868354d3eb21c9e5b"
+      },
+      "joiner.ms.onnx": {
+        "bytes": 1193869,
+        "sha256": "b9467b46c87596a7ae198876ed6c47f531aa52afef84d889c9eb259c7913b021"
+      }
+    }
+  },
+  "ms": {
+    "file": "tinyasr-onnx-id-ms-e09e91b554f2.zip",
+    "bytes": 31949025,
+    "sha256": "e09e91b554f24d3cc4ae8206c26944d58a8fd8c1cef57e5710531a64d13effa0",
+    "directory": "id-ms",
+    "code": "ms",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "2fa2ee9d796470d9e6ec5a59bf3b56be971cf6a14fb81be437b8be87f5284241"
+      },
+      "decoder.onnx": {
+        "bytes": 3882616,
+        "sha256": "7d5b980caf3ee77ac4e63e36290082c9ed2ef6ff894c174e60eb2bb73e655ed4"
+      },
+      "joiner.id.onnx": {
+        "bytes": 606089,
+        "sha256": "29b481ca34ddb374c73b084c01ff7634c699645c542384e868354d3eb21c9e5b"
+      },
+      "joiner.ms.onnx": {
+        "bytes": 1193869,
+        "sha256": "b9467b46c87596a7ae198876ed6c47f531aa52afef84d889c9eb259c7913b021"
+      }
+    }
+  },
+  "km": {
+    "file": "tinyasr-onnx-en-km-1db0fdac7f07.zip",
+    "bytes": 30256415,
+    "sha256": "1db0fdac7f077626a811d02268e9378848f3840e828b74c2b3bb37787b3687d0",
+    "directory": "en-km",
+    "code": "km",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33277894,
+        "sha256": "854cd9bc57882f9a2f63e92f5f9502b9a0e2c76e59a3bd4e5fbd6907100859e5"
+      },
+      "decoder.onnx": {
+        "bytes": 1361897,
+        "sha256": "72d6050cd16c8a7d16b05c7be7e8725471593c5103276bec840054e607d15bda"
+      },
+      "joiner.km.onnx": {
+        "bytes": 1189377,
+        "sha256": "914e2d7872bbe636f4ab5a4daf8ad4decfdb41a532f2fbd9d55cadf4813b7679"
+      }
+    }
+  },
+  "my": {
+    "file": "tinyasr-onnx-my-134c9bac8c88.zip",
+    "bytes": 39490398,
+    "sha256": "134c9bac8c88dd4dc2a118993db3b249f77d528d4c6fbf0994a91498c52a71c3",
+    "directory": "my",
+    "code": "my",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "bd2614b90f3d7abf7db156f55063ccbe22a0e3a878e6952e3054ee85602f2b84"
+      },
+      "decoder.onnx": {
+        "bytes": 1262618,
+        "sha256": "876557762c08bd59d7da2f30f98a4f82330770054c02f0a5c9721ba98d6b0908"
+      },
+      "joiner.my.onnx": {
+        "bytes": 601374,
+        "sha256": "cc9c314c3c3e0ac2279e1d4c666e93fb97d3a99462a607bc20c2c5bdb33672de"
+      }
+    }
+  },
+  "mn-Cyrl": {
+    "file": "tinyasr-onnx-mn-e7246d7bc297.zip",
+    "bytes": 40370735,
+    "sha256": "e7246d7bc297b68fd44139fade0f6d42d38cdc0fa3fa2922a3129a74b6327600",
+    "directory": "mn",
+    "code": "mn",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "499777eebd2b0282effffdbf6bf367ad34c14d02fb7457fa8796dcd786b3812b"
+      },
+      "decoder.onnx": {
+        "bytes": 1788954,
+        "sha256": "c0b17ce787b901e97c6a7133cf1ef9cfadd0f4303ebd093cf1a88d56d2f97cce"
+      },
+      "joiner.mn.onnx": {
+        "bytes": 1172622,
+        "sha256": "5f5720d1317e0e45d90dd5e9076a84665ebf03c37f61b654f76c5072b22740a7"
+      }
+    }
+  },
+  "ka": {
+    "file": "tinyasr-onnx-ka-hy-9e5fae354c37.zip",
+    "bytes": 40473108,
+    "sha256": "9e5fae354c379ec628cfec5d2757635f647471e916108ecc353a96d58bcbbd12",
+    "directory": "ka-hy",
+    "code": "ka",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "a814545dcbbdb51d3794ddc05993d826a219c728078f88ea647bded2cb239efe"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "2047440ffb67f5c6c1db4ffe041c4ae5d1b3fb10697261d5f4407694190a7693"
+      },
+      "joiner.ka.onnx": {
+        "bytes": 601622,
+        "sha256": "d3f45fc0a5e9160bef390ce8ae6da38a75b11dbd495f983bdb81516b365af583"
+      },
+      "joiner.hy.onnx": {
+        "bytes": 599731,
+        "sha256": "5573b40ac4d05825f70563ac7e54ee3008c72efefe7032056c5930a1247ed030"
+      }
+    }
+  },
+  "hy": {
+    "file": "tinyasr-onnx-ka-hy-9e5fae354c37.zip",
+    "bytes": 40473108,
+    "sha256": "9e5fae354c379ec628cfec5d2757635f647471e916108ecc353a96d58bcbbd12",
+    "directory": "ka-hy",
+    "code": "hy",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "a814545dcbbdb51d3794ddc05993d826a219c728078f88ea647bded2cb239efe"
+      },
+      "decoder.onnx": {
+        "bytes": 1791002,
+        "sha256": "2047440ffb67f5c6c1db4ffe041c4ae5d1b3fb10697261d5f4407694190a7693"
+      },
+      "joiner.ka.onnx": {
+        "bytes": 601622,
+        "sha256": "d3f45fc0a5e9160bef390ce8ae6da38a75b11dbd495f983bdb81516b365af583"
+      },
+      "joiner.hy.onnx": {
+        "bytes": 599731,
+        "sha256": "5573b40ac4d05825f70563ac7e54ee3008c72efefe7032056c5930a1247ed030"
+      }
+    }
+  },
+  "kk": {
+    "file": "tinyasr-onnx-kk-ky-cde4a7e0b62e.zip",
+    "bytes": 42750477,
+    "sha256": "cde4a7e0b62ed4c643fe3162a5ad8359c7147d5f1200c822ca1594f9ba270d0f",
+    "directory": "kk-ky",
+    "code": "kk",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "1100f116b0fc597d8d095c00d65d3d621d5e9daa979dd8a4896f85fe5bb5006f"
+      },
+      "decoder.onnx": {
+        "bytes": 2317339,
+        "sha256": "1ab9ed650da96cf7a0ed41c42df078221e730f0519d99c897b8824ff512978a8"
+      },
+      "joiner.kk.onnx": {
+        "bytes": 1742424,
+        "sha256": "3936c0501d611b0376e22f08f821a8318d71b40a27a84924027ae1d3e7f0a4c1"
+      },
+      "joiner.ky.onnx": {
+        "bytes": 1527799,
+        "sha256": "35eca4c97f1ecfa01149720b298d3d7a2efdfcf99d6cbf90ebca0544694bae4c"
+      }
+    }
+  },
+  "ky": {
+    "file": "tinyasr-onnx-kk-ky-cde4a7e0b62e.zip",
+    "bytes": 42750477,
+    "sha256": "cde4a7e0b62ed4c643fe3162a5ad8359c7147d5f1200c822ca1594f9ba270d0f",
+    "directory": "kk-ky",
+    "code": "ky",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "1100f116b0fc597d8d095c00d65d3d621d5e9daa979dd8a4896f85fe5bb5006f"
+      },
+      "decoder.onnx": {
+        "bytes": 2317339,
+        "sha256": "1ab9ed650da96cf7a0ed41c42df078221e730f0519d99c897b8824ff512978a8"
+      },
+      "joiner.kk.onnx": {
+        "bytes": 1742424,
+        "sha256": "3936c0501d611b0376e22f08f821a8318d71b40a27a84924027ae1d3e7f0a4c1"
+      },
+      "joiner.ky.onnx": {
+        "bytes": 1527799,
+        "sha256": "35eca4c97f1ecfa01149720b298d3d7a2efdfcf99d6cbf90ebca0544694bae4c"
+      }
+    }
+  },
+  "uz": {
+    "file": "tinyasr-onnx-uz-d913fe52bf33.zip",
+    "bytes": 33343887,
+    "sha256": "d913fe52bf33f614d7e0e15dabb43b4901a3899db3f8147ef8e56fe4c7e653b8",
+    "directory": "uz",
+    "code": "uz-Latn",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 33279430,
+        "sha256": "a88f14399dfd0105353f9df2ca8d3351defe5af56c11f96d037fbe501ff0ec17"
+      },
+      "decoder.onnx": {
+        "bytes": 4935181,
+        "sha256": "21fe7eaf852cd46ad4bfdc5cfd3e29483d54f54a738b91705474c766703ff7be"
+      },
+      "joiner.uz-Latn.onnx": {
+        "bytes": 1190600,
+        "sha256": "7bc8462cf91191eee93f1849849f7fd575c21b100655a0c7154a3857ee06569b"
+      }
+    }
+  },
+  "tg": {
+    "file": "tinyasr-onnx-tg-90ed46389783.zip",
+    "bytes": 40401121,
+    "sha256": "90ed4638978301804dc62ab2a581d49fb6e21e85d21e29aeeb0baae31393b612",
+    "directory": "tg",
+    "code": "tg",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "fa6a124b9709705efd9d527f768eb0257f4ce27b84a017a5d9c4b164534edaa7"
+      },
+      "decoder.onnx": {
+        "bytes": 1788954,
+        "sha256": "fe0a600848aeaf41c0064c444efbf320c8e63003decf06d08d69416f97cbfca4"
+      },
+      "joiner.tg.onnx": {
+        "bytes": 1170976,
+        "sha256": "34ddd19993c83519d722988385946b807ca6615397f30cb28c8a839a58ae7afc"
+      }
+    }
+  },
+  "tk": {
+    "file": "tinyasr-onnx-tk-adc46775f560.zip",
+    "bytes": 40438417,
+    "sha256": "adc46775f560ea442115bcd3af4e22429583729084dede6ec06a34085aa1f998",
+    "directory": "tk",
+    "code": "tk",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "686c1b64e3d9cd60b58da074444544e4e3bc1f60ef9dc459589a83d30a5531e1"
+      },
+      "decoder.onnx": {
+        "bytes": 1788954,
+        "sha256": "78a2ae76fa49efd82e5a236058e6176dfbf0f69e2af4111abe7d091c0ca9ea92"
+      },
+      "joiner.tk.onnx": {
+        "bytes": 1167031,
+        "sha256": "a9a3520e24227e824c7cef70c9105639b120bd308bcbc08ce7da312abe99b806"
+      }
+    }
+  },
+  "tt": {
+    "file": "tinyasr-onnx-tt-ba-efdc526f2208.zip",
+    "bytes": 42856874,
+    "sha256": "efdc526f2208b3c469a2deb100926d777e52adae04ce983d16d35f798977c555",
+    "directory": "tt-ba",
+    "code": "tt",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "c978b24d356cbb0c0be45a2b8c092d721254ca834ffb343c4c8a4307483fa97f"
+      },
+      "decoder.onnx": {
+        "bytes": 2317339,
+        "sha256": "d66e2e175a70f79165fea3b303b86018491d7d2900d673828bd26d513866df0c"
+      },
+      "joiner.tt.onnx": {
+        "bytes": 1644733,
+        "sha256": "7cc6fd59dfe83f912d8530b40c1a63799d4e6523e8f967a31efcb1aa93780bcf"
+      },
+      "joiner.ba.onnx": {
+        "bytes": 1734642,
+        "sha256": "23f72e60c8f9ba5512b260f15c4f227186a93e0f3430bd92ab036bd601349767"
+      }
+    }
+  },
+  "ba": {
+    "file": "tinyasr-onnx-tt-ba-efdc526f2208.zip",
+    "bytes": 42856874,
+    "sha256": "efdc526f2208b3c469a2deb100926d777e52adae04ce983d16d35f798977c555",
+    "directory": "tt-ba",
+    "code": "ba",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42317442,
+        "sha256": "c978b24d356cbb0c0be45a2b8c092d721254ca834ffb343c4c8a4307483fa97f"
+      },
+      "decoder.onnx": {
+        "bytes": 2317339,
+        "sha256": "d66e2e175a70f79165fea3b303b86018491d7d2900d673828bd26d513866df0c"
+      },
+      "joiner.tt.onnx": {
+        "bytes": 1644733,
+        "sha256": "7cc6fd59dfe83f912d8530b40c1a63799d4e6523e8f967a31efcb1aa93780bcf"
+      },
+      "joiner.ba.onnx": {
+        "bytes": 1734642,
+        "sha256": "23f72e60c8f9ba5512b260f15c4f227186a93e0f3430bd92ab036bd601349767"
+      }
+    }
+  },
+  "am": {
+    "file": "tinyasr-onnx-am-bad997637908.zip",
+    "bytes": 40387827,
+    "sha256": "bad997637908c13f508dfaa286328239364126a86ed2ab9f84839fa17ba1a154",
+    "directory": "am",
+    "code": "am",
+    "files": {
+      "encoder.onnx": {
+        "bytes": 42316418,
+        "sha256": "3b335fb7f32d6cd7767f2eeac368780f72bcba60be85f1b0ee1632443f1b80aa"
+      },
+      "decoder.onnx": {
+        "bytes": 1788954,
+        "sha256": "25695b703e7383ac85301a6efd542fc0cf00668305eef513218ce23e70bdd9b6"
+      },
+      "joiner.am.onnx": {
+        "bytes": 1170404,
+        "sha256": "048afccaa7f3d629e675bf8c3bd9843f7fcf20bf0d7523e5baff9de8f5d96a9e"
       }
     }
   }

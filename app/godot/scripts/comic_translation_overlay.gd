@@ -134,7 +134,7 @@ func sync(show: bool) -> void:
 	if not viewport: return
 	# Cover both eyes' displaced original ink without stretching the translated letters.
 	# 0.0175 is the photo shader's maximum half-disparity; the native pair is capped lower.
-	var margin: float = ceili(Vector2(viewport.size).x * 0.0175 * photo.depth_strength) + 1 if photo.depth_requested else 0.0
+	var margin: float = ceili(Vector2(viewport.size).x * 0.0175 * photo.depth_strength * photo.DepthEyes.shares()[photo.DepthEyes.shares().max_axis_index()]) + 1 if photo.depth_requested else 0.0
 	var axes: Vector2i = photo.active_mirror()
 	if (margin != _depth_margin or axes != _mirror_axes) and canvas:
 		_mirror_axes = axes

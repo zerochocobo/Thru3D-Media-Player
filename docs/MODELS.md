@@ -96,7 +96,7 @@ Two external PP-OCRv6 Small files are pinned in `third_party/comic-ocr/model.jso
 
 ## Live subtitle recognition
 
-The Android player downloads Moonshine packs for English, Japanese, Mandarin, German, Spanish and Arabic as needed. SenseVoice is a separate download. AirPlay screen mirroring downloads TinyASR packs for English, Japanese and Mandarin. See [live subtitles](LIVE_SUBTITLES.md).
+The Android player downloads TinyASR packs for 74 languages as needed. SenseVoice is a separate download. See [live subtitles](LIVE_SUBTITLES.md).
 
 0.14.1 requires a third, pinned auxiliary manga detector alongside the original two OCR files; the runtime does not use the compared manga recognizer. See [comic preparation and reading dictionary](COMIC_READING.md). No new weight or private sample is published.
 
@@ -200,4 +200,4 @@ Supply `david-base-ae3fc2900b52.mnn` in `user://portrait_models/` or configure y
 
 ## Hosting optional model downloads
 
-The source distribution leaves the download lists empty. Configure your own authorized mirrors in `app/godot/scripts/scene_import/scene_gallery.gd` before testing network installation. The catalogs under `app/godot/i18n/` describe the required file sizes and checksums. Use `listening_packs.json` for Moonshine, `narration_packs.json` for narration and voice cloning, and `panorama_models.json` for 360° photo depth. The two panorama graphs in the reference inventory are downloaded at runtime on Android. Keep them out of the APK. Downloads can resume and reuse verified files.
+The source distribution leaves the download lists empty. Configure your own authorized mirrors in `app/godot/scripts/scene_import/scene_gallery.gd` before testing network installation. `WORLD` and `MAINLAND` are plain file servers. `HUB` and `HUB_MAINLAND` are optional model hubs that are asked first; one that redirects, is slow or lacks a file is skipped for the next server. The catalogs under `app/godot/i18n/` describe the required file sizes and checksums. Use `listening_packs.json` for TinyASR, `narration_packs.json` for narration and voice cloning, and `panorama_models.json` for 360° photo depth. The two panorama graphs in the reference inventory are downloaded at runtime on Android. Keep them out of the APK. Downloads can resume and reuse verified files.

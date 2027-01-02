@@ -11,13 +11,17 @@ const LENSES := {
 	SCOPE: Vector3(.86, 9.04, 22.03),
 	STUDIO: Vector3(.68, 5.57, 12.33)
 }
+## How much dimmer than it is lit a hall's map is stored (HOUSE_STORED in tools/cinema/build_full_lighting.py).
+## The loader puts it back on every finish with the lift, so a film watched with a little light stays dark.
+const HOUSE_STORED := {GRAND: .58}
 ## Extra light and a little colour for the walls, floor and ceiling while the house lights are up.
 ## Red, green and blue on top of the bake; nothing changes while a film plays (cinema_baked_surface).
 const HOUSE_LIFT := {
 	GRAND: {
-		"Fabric": Vector3(2.0, 1.6, 1.25), "FabricDeep": Vector3(2.0, 1.6, 1.25), "Velvet": Vector3(1.6, 1.2, 1.0),
-		"Cloud": Vector3(1.6, 1.45, 1.2), "Ceiling": Vector3(1.0, 1.1, 1.5), "Wood": Vector3(1.3, .95, .6), "Door": Vector3(1.6, 1.2, .8),
-		"Carpet": Vector3(.75, 1.15, 1.9), "Tread": Vector3(.75, 1.15, 1.9), "Riser": Vector3(.75, 1.15, 1.9), "Rail": Vector3(1.0, .8, .4),
+		"Fabric": Vector3(1.15, 1.2, 1.3), "FabricDeep": Vector3(1.15, 1.2, 1.3), "Velvet": Vector3(1.75, 1.2, 1.3),
+		"Cloud": Vector3(.64, .79, .73), "Ceiling": Vector3(1.15, .95, .95), "Wood": Vector3(.95, .85, .72), "Door": Vector3(.95, .85, .72),
+		"Carpet": Vector3(.2, .26, .26), "Tread": Vector3(.2, .26, .26), "Riser": Vector3(.2, .26, .26),
+		"Stage": Vector3(.1, .0, .0), "Reveal": Vector3(.22, .0, .02),
 	},
 	SCOPE: {
 		"Fabric": Vector3(1.0, 1.55, 2.2), "FabricDeep": Vector3(1.1, 1.6, 2.2), "Velvet": Vector3(1.0, 1.3, 1.8), "Reveal": Vector3(1.4, 1.3, 1.2),

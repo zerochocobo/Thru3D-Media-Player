@@ -106,6 +106,21 @@ internal object MediaSession {
         }
     }
 
+    /** A server that says the questions come too fast (429) is asked again after a pause, as MediaServerLibrary does.
+     *  The player gives an opening 25 s, so the pauses together may take ten. */
+    private fun <T> unhurried(ask: () -> T): T {
+        var waited = 0L
+        for (usual in longArrayOf(1000, 2000, 3000)) {
+            try { return ask() } catch (e: MediaServerFailure) {
+                val pause = maxOf(usual, e.retryAfterMs)
+                if (e.httpStatus != 429 || waited + pause > 10_000) throw e
+                Thread.sleep(pause)
+                waited += pause
+            }
+        }
+        return ask()
+    }
+
     private fun handle(input: JSONObject): JSONObject {
         val a = input.getJSONObject("account")
         val q = input.getJSONObject("query")
@@ -141,6 +156,7 @@ internal object MediaSession {
         if(emby || provider=="plex") require(account.key.length in 1..4096 && account.key.all { it.code in 33..126 && it.code !in setOf(34,92) })
         return MediaServerHttp(account).use { http ->
             val client = mediaClient(account, http)
+            if(client is StashClient) (a.optJSONArray("loans") ?: JSONArray()).objects().forEach { StashPrimary.adopt(account,it) }
             val item = q.optString("scene_id")
             when (action) {
                 "login" -> {
@@ -199,7 +215,7 @@ internal object MediaSession {
                     require(owner == id)
                     // Another original of the same folder, by its file name.
                     val beside = q.optString("beside")
-                    val link = (if (beside.isEmpty()) client.stream(scene, source) else client.beside(scene, beside))
+                    val link = (if (beside.isEmpty()) unhurried { client.stream(scene, source) } else client.beside(scene, beside))
                         ?: return@use JSONObject()
                     // A remote path may not inherit a server's credential headers.
                     val media = if (link.remote) requireNotNull(link.server) else link
@@ -219,6 +235,13 @@ internal object MediaSession {
                         .apply { if (beside.isEmpty()) put("captions", captions(client, scene, link, account)).put("sounds", sounds(client, scene, link, account)) }
                         .apply { if(c!=null && provider in setOf("emby","jellyfin")) put("report", JSONObject().put("source",c.mediaSourceId)
                             .put("session",c.playSessionId).put("item",c.itemId)) }
+                        .apply { if(c?.activity!=null) put("report", JSONObject().put("item",c.itemId).put("activity",c.activity)) }
+                        .apply { if(client is StashClient) put("loan", StashPrimary.loan(account,scene) ?: JSONObject().put("scene",scene)) }
+                }
+                "stash_primary" -> {
+                    mediaRequire(client is StashClient,"Video unavailable")
+                    (client as StashClient).makePrimary(q.getString("scene"),q.getString("own"),q.getString("shown"))
+                    JSONObject()
                 }
                 "komga_turn" -> {
                     mediaRequire(client is KomgaClient,"Book unavailable")
@@ -229,7 +252,7 @@ internal object MediaSession {
                 "report" -> {
                     val suffix = q.getString("suffix")
                     require(suffix in setOf("", "/Progress", "/Stopped"))
-                    http.bytes(account.endpoint("Sessions/Playing" + suffix), 65536, q.getJSONObject("body"))
+                    reportPlayback(account, http, "Sessions/Playing" + suffix, q.getJSONObject("body"))
                     JSONObject()
                 }
                 else -> error("Unknown media action")

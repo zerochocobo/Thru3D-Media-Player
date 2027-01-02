@@ -1,6 +1,7 @@
 // Changing the place of a film's sound must neither click nor leave a hole, however long its packets are.
 #include "pcvr_surround.h"
 #include <cstdio>
+#include <random>
 #include <thread>
 using namespace pcvr;
 
@@ -89,6 +90,32 @@ int main() {
     const bool stays = std::abs(ahead) < .5 && aside > 3;
     failed += !stays;
     std::printf("%s a voice ahead %.1f dB, with the head turned to the left %.1f dB louder on the right\n", stays ? "ok" : "FAILED", ahead, aside);
+    // In a hall every channel comes from its own side, whichever way the decoder names the layout.
+    for (const auto &[layout, names] : {std::pair<std::string, std::string>{"5.1", "LRC.LR"}, {"5.1(side)", "LRC.LR"}, {"7.1", "LRC.LRLR"}, {"stereo", "LR"}})
+        for (size_t track = 0; track < names.size(); ++track) {
+            if (names[track] == '.') continue;
+            FilmSound film;
+            PlacedMix mix(false);
+            film.ask(kHall);
+            head_turn(false)->set(0, 0, 0, 1);
+            std::mt19937 dice(7);
+            std::normal_distribution<float> hiss(0, .1f);
+            double level[2]{};
+            for (int packet = 0; packet < 120; ++packet) {
+                std::vector<float> voice(1024), none(1024), two(2048);
+                for (auto &value : voice) value = hiss(dice);
+                std::vector<const float *> channels(names.size(), none.data());
+                channels[track] = voice.data();
+                PlacedSound placed;
+                film.apply(layout, channels.data(), int(names.size()), 1024, placed);
+                if (!mix.passes(placed)) mix.play(placed, 1024, two.data());
+                if (packet > 50) for (int i = 0; i < 2048; ++i) level[i % 2] += double(two[i]) * two[i];
+            }
+            const double lean = 10 * std::log10(level[0] / level[1]);
+            const bool right = names[track] == 'C' ? std::abs(lean) < 1.5 : names[track] == 'L' ? lean > 1.5 : lean < -1.5;
+            failed += !right;
+            std::printf("%s channel %d of %s in the hall: %.1f dB louder on the left\n", right ? "ok" : "FAILED", int(track), layout.c_str(), lean);
+        }
     std::printf(failed ? "PCVR_PLACED_SOUND_FAILED\n" : "PCVR_PLACED_SOUND_OK\n");
     return failed;
 }

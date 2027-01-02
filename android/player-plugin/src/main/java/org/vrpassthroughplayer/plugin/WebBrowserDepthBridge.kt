@@ -108,7 +108,7 @@ object WebBrowserDepthBridge {
     /** Picture quality mode over the pair (WebBrowserPicture.look's values; empty for none). */
     @JvmStatic fun quality(id: Int, values: FloatArray) { windows[id]?.quality(values) }
     @JvmStatic fun screenEdge(id: Int, values: FloatArray) { windows[id]?.screenEdge(values) }
-    /** The player's steady or flat frame edges preference (MpvVideoBridge.depthSteady, depthFade) changed: redraw every window. */
+    /** The player's steady or flat frame edges or 3D shift preference (MpvVideoBridge.depthSteady, depthFade, depthEyes) changed: redraw every window. */
     internal fun steadyChanged() { windows.values.forEach { it.redraw() } }
     @JvmStatic fun status(id: Int): String = windows[id]?.status() ?: "{}"
     /** Gecko must acknowledge surfaceDestroyed before this call; stops output before XR destruction. */
@@ -189,7 +189,8 @@ object WebBrowserDepthBridge {
         private var latched = false
         private var shown = 0L
         private var maskUploaded = false
-        private data class Limit(val shift: Float, val steady: Boolean, val fade: Boolean, val plane: Float, val foreground: Float, val convergence: Float)
+        private data class Limit(val shift: Float, val steady: Boolean, val fade: Boolean, val plane: Float, val foreground: Float, val convergence: Float, val eyes: Int)
+        private var drawnEyes = 0
         private var limited: Limit? = null // the shown slot's near limit, steady edges and flat frame edges
         private var model = 0L // DepthWorker only
         private var modelRevision = -1L
@@ -239,7 +240,7 @@ object WebBrowserDepthBridge {
         private val content = IntArray(4)
         fun configure(value: Float, position: Float, key: String, filled: Boolean, depth: Boolean) {
             if (!value.isFinite() || !position.isFinite()) return
-            strength = value.coerceIn(0f, 2f); convergence = .35f - position.coerceIn(-100f, 100f) * .003f
+            strength = value.coerceIn(0f, 3f); convergence = .35f - position.coerceIn(-100f, 100f) * .003f
             fill = filled
             depthEnabled = depth
             if (identity != key) { identity = key; revision++; matteLease.move(revision); synchronized(mapLock) { latest = null } }
@@ -537,10 +538,12 @@ object WebBrowserDepthBridge {
                 // Steady edges (edge stretching only) and flat frame edges follow the player's preferences.
                 val fade = MpvVideoBridge.depthFade
                 // The screen plane is part of each eye's map (its lift stops at the picture's edges), faded or not.
-                val view = Limit(.0175f * strength, MpvVideoBridge.depthSteady && !fill, fade, convergence, foreground, convergence)
+                val view = Limit(.0175f * strength, MpvVideoBridge.depthSteady && !fill, fade, convergence, foreground, convergence, MpvVideoBridge.depthEyes)
+                drawnEyes = view.eyes
                 if (!maskUploaded) {
                     // The upload limits (and steadies, and fades) the map itself: set all three first.
                     RenderBridgeNative.steadyEdges(renderer, view.steady); RenderBridgeNative.edgeFade(renderer, view.fade, view.plane)
+                    RenderBridgeNative.eyes(renderer, view.eyes)
                     RenderBridgeNative.foreground(renderer, view.foreground, view.convergence)
                     RenderBridgeNative.limitNear(renderer, 0L, view.shift)
                     // Player slots accept a mask exactly once, with non-overlapping eye buffers.
@@ -550,6 +553,7 @@ object WebBrowserDepthBridge {
                 } else if (limited != view) {
                     // Only a changed strength or preference redoes the held map, not every redraw.
                     RenderBridgeNative.steadyEdges(renderer, view.steady); RenderBridgeNative.edgeFade(renderer, view.fade, view.plane)
+                    RenderBridgeNative.eyes(renderer, view.eyes)
                     RenderBridgeNative.foreground(renderer, view.foreground, view.convergence)
                     RenderBridgeNative.limitNear(renderer, shown, view.shift)
                     limited = view
@@ -575,6 +579,8 @@ object WebBrowserDepthBridge {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, if (depthReady) RenderBridgeNative.alphaTexture(renderer, shown) else 0)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "depth"), 1)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "shift"), if (depthReady && !packed) .0175f * strength else 0f)
+            GLES30.glUniform2f(GLES30.glGetUniformLocation(program, "eyes"), if (drawnEyes == 0) 1f else if (drawnEyes == 1) 2f else 0f,
+                if (drawnEyes == 0) 1f else if (drawnEyes == 1) 0f else 2f)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "convergence"), convergence)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "stereo_pair"), if (packed) 1 else 0)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE2); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D,matteTexture)
@@ -638,7 +644,7 @@ void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); uv=vec
     private const val FRAGMENT = """#version 300 es
 precision highp float;
 uniform sampler2D color; uniform sampler2D depth; uniform vec4 content;
-uniform float shift; uniform float convergence; uniform bool stereo_pair;
+uniform float shift; uniform vec2 eyes; uniform float convergence; uniform bool stereo_pair;
 uniform sampler2D matte_map; uniform bool matte_enabled; uniform vec4 matte_content;
 in vec2 uv; out vec4 result;
 """ + WebBrowserScreenEdge.GLSL + """
@@ -648,7 +654,7 @@ void main(){
  // The edge belongs to the displayed plane, before either eye's depth displacement.
  float coverage=screen_coverage(p);
  if(stereo_pair){result=texture(color,uv);result.a*=coverage;return;}
- if(shift>0.0){float side=1.0-2.0*eye,k=shift*0.5,origin=p.x-side*(1.0-convergence)*k,width=float(textureSize(depth,0).x)*0.5;
+ if(shift>0.0){float side=1.0-2.0*eye,k=shift*0.5*mix(eyes.x,eyes.y,eye),origin=p.x-side*(1.0-convergence)*k,width=float(textureSize(depth,0).x)*0.5;
  float columns=content.z*width,span=k*columns,first=(content.x+origin*content.z)*width-0.5,next=1.0-fract(side*first);
  float t0=0.0,t=0.0,g0=nearAt(vec2(origin,p.y),eye)-1.0;
  if(g0<0.0&&span>0.001){t=span; for(int i=0;i<48;i++){float t1=min(next+float(i),span),g1=nearAt(vec2(origin+side*t1/columns,p.y),eye)-(1.0-t1/span);

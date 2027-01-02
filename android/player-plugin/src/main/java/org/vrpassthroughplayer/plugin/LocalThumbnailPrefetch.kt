@@ -38,7 +38,8 @@ import java.util.concurrent.atomic.AtomicReference
  *  executors. A reader keeps its slot until it has really stopped, cancelled or not. */
 internal class LocalThumbnailPrefetch(
     private val context: () -> Context?,
-    private val deadlineMs: Long = 2400,
+    /** The native reader gives up after 2 s, the opening of the file not counted. */
+    private val deadlineMs: Long = 2900,
     private val smb: ((String) -> StreamSource.Reader)? = null,
     private val dlna: ((String, String) -> DlnaThumbnailReader?)? = null,
     private val dlnaChildren: ((String, String, Work) -> JSONArray)? = null,
@@ -50,7 +51,7 @@ internal class LocalThumbnailPrefetch(
     data class Request(val uri: String, val kind: String, val directoryLimit: Int,
         val visit: Int, val names: List<String>, val size: Long = -1,
         val resource: String = "", val sidecar: String = "", val sidecarSize: Long = -1, val whole: Boolean = false,
-        val cloudId: String = "", val modified: Long = -1)
+        val cloudId: String = "", val modified: Long = -1, val thumb: Boolean = false)
 
     data class Result(val jpg: ByteArray, val uri: String, val size: Long = -1, val modified: Long = -1,
         val entry: JSONObject? = null)
@@ -63,6 +64,8 @@ internal class LocalThumbnailPrefetch(
         @Volatile var started = false
         @Volatile var finished = false
         @Volatile var temporary = false
+        /** "busy": gave way, the same file may be asked for again. "skipped": nothing was learned about the file. */
+        @Volatile var outcome = ""
         @Volatile var sampled = 0
         @Volatile var stage = "open"
         @Volatile var timedOut = false
@@ -84,6 +87,15 @@ internal class LocalThumbnailPrefetch(
         fun miss(reason: String): Nothing? {
             this.reason = reason
             return null
+        }
+
+        fun skip(): Nothing? { outcome = "skipped"; return null }
+
+        /** Reads unless browsing or opening needs the drive, and stops as soon as it does. */
+        fun <T> givingWay(reads: CloudCoverReads, stop: CloudCancellation, read: (CloudCancellation) -> T): T? {
+            var began = false
+            return try { interruptible(stop::cancel) { reads.ifIdle(stop) { began = true; read(stop) } } }
+            finally { if (!cancelled.get() && (!began || stop.cancelled)) outcome = "busy" }
         }
 
         fun diagnostic(): JSONObject = JSONObject().put("stage", stage)
@@ -129,7 +141,7 @@ internal class LocalThumbnailPrefetch(
         val names = if (listed == null) emptyList() else (0 until minOf(listed.length(), STORE_NAMES)).map { listed.optString(it) }
         val request = Request(uri, kind, json.optInt("sample_limit").coerceIn(0, 32), json.optInt("visit"), names,
             json.optLong("size", -1), json.optString("resource"), json.optString("sidecar"), json.optLong("sidecar_size", -1), json.optBoolean("whole"),
-            json.optString("cloud_id"), json.optLong("modified", -1))
+            json.optString("cloud_id"), json.optLong("modified", -1), json.optBoolean("thumb"))
         val job = Work(ids.incrementAndGet(), request)
         synchronized(jobs) {
             if (jobs.size >= slots) return -1
@@ -155,7 +167,8 @@ internal class LocalThumbnailPrefetch(
             lastTrailNs = began
             CrashTrail.mark("thumbnail.begin", "job=${job.id} source=$source kind=${job.request.kind}")
         }
-        val deadline = runCatching { watchdog.schedule({ abort(job) }, deadlineMs, TimeUnit.MILLISECONDS) }.getOrNull()
+        val patience = if (job.request.thumb) CLOUD_THUMBNAIL_MS else deadlineMs
+        val deadline = runCatching { watchdog.schedule({ abort(job) }, patience, TimeUnit.MILLISECONDS) }.getOrNull()
         try {
             job.checkActive()
             job.started = true
@@ -163,6 +176,7 @@ internal class LocalThumbnailPrefetch(
         } catch (error: IOException) {
             job.reason = when {
                 error is SocketTimeoutException -> "io_timeout"
+                error is CloudThumbnailFailure -> "cloud_" + error.result
                 source == "smb" && SmbClientPolicy.needsCredentials(error) -> "smb_access_denied"
                 else -> "io_error"
             }
@@ -199,7 +213,7 @@ internal class LocalThumbnailPrefetch(
             val state = when {
                 job.cancelled.get() -> if (finished) "cancelled" else "cancelling"
                 result != null -> "ready"
-                finished -> if (job.temporary) "temporary" else "missing"
+                finished -> job.outcome.ifEmpty { if (job.temporary) "temporary" else "missing" }
                 job.started -> "reading"
                 else -> "queued"
             }
@@ -281,6 +295,14 @@ internal class LocalThumbnailPrefetch(
         val uri = Uri.parse(request.uri)
         if (uri.scheme == "cloud") {
             job.transport = "cloud"
+            if (request.thumb) {
+                job.stage = "cloud_thumbnail"
+                val small = CloudLibrary.thumbnail(job) ?: return job.miss("no_picture")
+                job.checkActive()
+                val jpg = decodeRemotePhoto(small, false, job)
+                job.facts = null // The small picture's size is not the film's.
+                return jpg?.let { Result(it, request.uri, request.size, request.modified) }
+            }
             job.temporary = true
             val bytes = CloudLibrary.coverBytes(job) ?: return job.miss("cover_unavailable")
             job.checkActive()
@@ -382,7 +404,7 @@ internal class LocalThumbnailPrefetch(
                 if (request.kind == "folder" || request.size <= 0) return job.miss("size_unavailable")
                 opener(request.uri).use { input ->
                     if (request.kind == "image") remotePhoto(input, request.size, job)
-                    else video(input, request.size, NETWORK_VIDEO_BYTES, job)
+                    else video(input, request.size, SMB_VIDEO_BYTES, job)
                 }
             }
             "dlna" -> {
@@ -727,7 +749,7 @@ internal class LocalThumbnailPrefetch(
             else 320 to (320L * height / width.coerceAtLeast(1)).toInt().coerceIn(1, 180)
         }
         private const val LOCAL_IMAGE_BYTES = 32L * 1024 * 1024
-        private const val LOCAL_VIDEO_BYTES = 8 * 1024 * 1024
+        private const val LOCAL_VIDEO_BYTES = 12 * 1024 * 1024
         const val NETWORK_IMAGE_BYTES = 4L * 1024 * 1024
 
         fun readPhotoBytes(input: StreamSource.Reader, target: Long, job: Work, unknownSize: Boolean = false): ByteArray {
@@ -748,8 +770,13 @@ internal class LocalThumbnailPrefetch(
             return if (count == payload.size) payload else payload.copyOf(count)
         }
         private const val NETWORK_VIDEO_BYTES = 4 * 1024 * 1024
+        /** The index of a long 60 fps film alone is over 4 MB, and a place past its opening is found through it.
+         *  A film of half an hour takes 1 to 2.5 MB (2027-01-02). */
+        private const val SMB_VIDEO_BYTES = 12 * 1024 * 1024
         /** A page of tiles and the next one. */
         private const val STORE_NAMES = 40
+        /** A first connection to PikPak took up to 2.5 s (2027-01-02). The core gives up after 6 s and says why. */
+        private const val CLOUD_THUMBNAIL_MS = 6500L
         private val STORE_PHOTOS = setOf("jpg", "jpeg", "png", "webp")
         /** Asked at 320x180, the system halves by the shorter side and an upright photo comes back too narrow. */
         private const val STORE_PHOTO_SIZE = 640

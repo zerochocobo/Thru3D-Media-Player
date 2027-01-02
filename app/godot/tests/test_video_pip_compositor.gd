@@ -76,6 +76,16 @@ func check(ok: bool, message: String) -> void:
 
 func _initialize() -> void: call_deferred("run")
 
+## The names in pip_common of the native compositor. A request of any other length is turned down
+## there, and the window or the cut-out picture silently goes back to the eye buffers.
+func native_names() -> Array:
+	var source := FileAccess.get_file_as_string("res://../../native/xr-layer/video_layer.cpp")
+	var from := source.find("pip_common[] = {")
+	var names: Array = []
+	for found in RegEx.create_from_string("\\{\"([a-z0-9_]+)(?:\\[\\d\\])?\",").search_all(source.substr(from, source.find("};", from) - from)):
+		if not names.has(found.get_string(1)): names.append(found.get_string(1))
+	return names
+
 func run() -> void:
 	var host := Host.new(); var video := Surface.new(); root.add_child(video)
 	video.platform = host; video.video_layer = Layer.new(host)
@@ -88,10 +98,11 @@ func run() -> void:
 	video.geometry = 3; video.stereo_sbs = true; video._apply_geometry()
 	var defaults := [3, true, false, false, false, 0, 0, 190.0, Vector2(4096, 2048), Vector2.ONE, Vector2.ZERO,
 		false, false, 0.035, 0.35, Vector2(0, 1), Vector2(32, 32), Vector4(0, 0, 1, 1), false,
-		Vector2(768, 432), false, false, Vector3.ONE, Vector3.ONE, Vector3.ZERO, 1.0, 1.0, 0.0, 0, PackedVector4Array([Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO]), Vector4.ONE, Vector4.ONE]
+		Vector2(768, 432), false, false, Vector3.ONE, Vector3.ONE, Vector3.ZERO, 1.0, 1.0, 0.0, 0, PackedVector4Array([Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO,Vector4.ZERO]), Vector4.ONE, Vector4.ONE, Vector2.ONE]
 	for i in Renderer.COMMON.size():
 		if Renderer.COMMON[i] != "color_uv_scale": video.material.set_shader_parameter(Renderer.COMMON[i], defaults[i])
-	check(Renderer.parameters(video.material, Renderer.COMMON).size() == 84, "Material request matches the native 84-float common ABI including text regions")
+	check(Renderer.parameters(video.material, Renderer.COMMON).size() == Renderer.COMMON_FLOATS, "Material request matches the native 86-float common ABI including text regions")
+	check(native_names() == Renderer.COMMON, "The native request lists the same values in the same order")
 	var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
 	var color := ImageTexture.create_from_image(image)
 	video._binding.color_rid = color.get_rid(); video._binding.alpha_rid = color.get_rid()

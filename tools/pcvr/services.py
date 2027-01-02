@@ -19,7 +19,7 @@ from isolation import ROOT, safe
 JNI = ROOT/"app/pcvr/airplay/jni.json"
 DIRECT = """PcTrail AirplayPackets MirrorAudioFormat CastMirrorLease ArchiveUnlocks ListeningPolicy ListeningCueCache ListeningTaskSpec ListeningTaskPolicy
 SubtitleEncoding SubtitleConversion MediaServerClient MediaLibraryPresentation MediaServerConnectTrace
-MediaServerPlayback PlaybackPrivacy EmbyClient PlexClient PlexAuth PlexConnectionSelector XbvrClient KomgaClient KomgaStars KomgaProgress KomgaWebPub MediaArtworkFile
+RemoteListening MediaServerPlayback PlaybackPrivacy EmbyClient StashClient PlexClient PlexAuth PlexConnectionSelector XbvrClient KomgaClient KomgaStars KomgaProgress KomgaWebPub MediaArtworkFile
 RemoteMediaHttp MediaServerDiscovery BilibiliDanmaku PhoneForm SidecarDanmaku DlnaRenderer CastTrail NetworkProxyTestConnection
 BookSource BookMarkup BookMobi BookSearch MediaFileMove CaptureFormat ClipExportName CaptureRule
 DvdFolderSource BlurayFolderImage BlurayFolderSource IsoMetadataMemory
@@ -104,8 +104,8 @@ def assemble(work):
         "DlnaReceiver": once(part("DlnaReceiver", PREFIX, None).replace("Android/1.0", "Windows/1.0").replace(
             'runCatching { if (warning) android.util.Log.w("DlnaReceiver", text) else android.util.Log.i("DlnaReceiver", text) }',
             'Unit'), "bind(InetSocketAddress(1900))", "bind(InetSocketAddress(selected, 1900))"),
-        "ListeningModels": PREFIX + "import java.security.MessageDigest\nimport java.io.File\n" +
-            part("ListeningModels", "internal object ListeningModels", "    private fun manifest(") + "}\n",
+        "ListeningModels": PREFIX + "import org.json.JSONObject\nimport java.security.MessageDigest\nimport java.io.File\n" +
+            part("ListeningModels", "internal object ListeningModels", "    private fun pack(app: Context") + "}\n",
         "SidecarAudio": PREFIX + part("SidecarAudio", "internal object SidecarAudio", "    /** An MPV location") +
             part("SidecarAudio", "    fun select(video:", "    fun forCloud(") + "}\n",
         "CloudSortedPages": PREFIX + "internal object CloudSortedPages {\n" +

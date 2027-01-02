@@ -193,6 +193,7 @@ func _quad(size: Vector2, location: Vector3, color: Color, priority: int) -> Mes
 	surface.shader = Menu.SURFACE
 	surface.render_priority = priority
 	surface.set_shader_parameter("surface_color", color)
+	surface.set_shader_parameter("glass", true)
 	surface.set_shader_parameter("surface_size", size)
 	if priority == 10:
 		surface.set_shader_parameter("rim", Menu.PANEL_RIM); surface.set_shader_parameter("sheen", Menu.PANEL_SHEEN)
@@ -217,7 +218,7 @@ func _refresh_brand() -> void:
 		material.shader = BRAND_SHADER; material.render_priority = 12
 		material.set_shader_parameter("gray_icon", GRAY_ICON)
 		# The brightest graphite face stays readable, including custom light colors.
-		var highlight := UiTheme.Custom.fit(Color("707070"), [Color(Menu.PANEL, 1)], Color.BLACK, 3.0)
+		var highlight := UiTheme.Custom.fit(Color("707070"), UiTheme.faces(Color(Menu.PANEL, 1)), Color.BLACK, 3.0)
 		material.set_shader_parameter("highlight_ink", highlight)
 		material.set_shader_parameter("shadow_ink", highlight.darkened(0.75))
 		_brand_icon.material_override = material

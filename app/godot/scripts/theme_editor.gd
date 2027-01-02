@@ -53,6 +53,7 @@ func _button(target: int, title: String, centre: Vector2, size: Vector2, action:
 
 func _sample(parent: Node3D, centre: Vector2, size: Vector2, color: Color, priority: int = 14) -> MeshInstance3D:
 	var node: MeshInstance3D = menu._quad(size, Vector3(centre.x, centre.y, 0.004), color, priority)
+	node.material_override.set_shader_parameter("glass", false) # A sample of its own colour.
 	parent.add_child(node)
 	if parent == menu: menu._decorations.append(node)
 	return node

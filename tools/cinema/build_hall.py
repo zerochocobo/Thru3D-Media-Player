@@ -7,7 +7,7 @@ blender --background --factory-startup --python tools/cinema/build_hall.py -- \
 The manifest (from cinema_blueprint.gd) owns every walkable and collidable
 dimension. This script only adds the visible architecture around those
 volumes, so navigation and the model cannot drift apart. Lighting is baked
-with Cycles: the screen is the dominant emitter, plus step, sconce and exit
+with Cycles: the screen is the dominant emitter, plus step, wall and exit
 lights. The export is unlit, so headsets pay no runtime lighting cost.
 """
 
@@ -20,6 +20,7 @@ import time
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -261,20 +262,24 @@ HALL_FINISH = {
 # Must match light_scale in app/godot/shaders/cinema_baked_surface.gdshader.
 LIGHT_SCALE = 2.0
 
-# Side wall detailing (metres): fabric-wrapped acoustic panels and wainscot boards.
-PANEL_COLUMNS = 2
+# Side walls of the giant hall: tall cloth panels folded like a screen, with light in the folds.
+FOLD_LOW = 0.08         # how far a panel stands out at its screen end
+FOLD_HIGH = 0.32        # and at its rear end
+FIRST_FOLD = 1          # the bay against the screen stays flat and black
+JOINT = 0.006           # half of the dark line between neighbouring panels
+COURSE = 5.2            # level joints between the wall panels
+# Chamfered cloth panels on the rear wall.
 PANEL_JOINT = 0.012     # half of the dark reveal between neighbouring panels
 PANEL_CHAMFER = 0.03
 PANEL_BACKING = 0.05    # reveal backing sits this far behind the panel faces
-PANEL_BACKING_STRIP = 0.05  # half width of the backing behind each joint
 WAINSCOT_JOINT = 0.006
 # Raked balustrades beside the aisles, measured from the line through the row edges.
 BALUSTRADE = 0.72
-CAPPING = 0.20          # the parapet's timber top; behind it a black light well
 WALL_BASE = 0.36
-RAIL_RADIUS = 0.021
+SLOT = 0.50             # from the wall to the edge of the shelf behind the balustrade
+RAIL = 0.0225           # a hand closes round 45 mm
+RAIL_HEIGHT = 0.865
 LAMP_INSET = 0.30
-COURSE = 2.6            # level joints between the wall panels
 # Surround speakers and door hardware.
 SPEAKER_STANDOFF = 0.08
 SPEAKER_DEPTH = 0.34
@@ -386,8 +391,50 @@ FIXED = {
 # --------------------------------------------------------------------------
 # Auditorium
 
+def fillet(points, radius, steps=7):
+    """The same path with its corners rounded."""
+    points = [Vector(p) for p in points]
+    out = [points[0]]
+    for a, b, c in zip(points, points[1:], points[2:]):
+        u, v = (a - b).normalized(), (c - b).normalized()
+        angle = u.angle(v)
+        if angle > math.radians(179):
+            out.append(b)
+            continue
+        d = min(radius / math.tan(angle / 2), .48 * (a - b).length, .48 * (c - b).length)
+        p, q = b + u * d, b + v * d
+        out += [p * (1 - t) ** 2 + b * 2 * t * (1 - t) + q * t * t for t in (k / steps for k in range(steps + 1))]
+    return out + [points[-1]]
+
+
+def rail_normals(obj):
+    """The handrail and its capping mirror the room (cinema_metal.gdshader), so those faces carry their
+    own normals in the vertex colour that everything else leaves white."""
+    mesh = obj.data
+    rail = next(i for i, m in enumerate(mesh.materials) if m.name.split(".")[0].removeprefix("Hall") == "Rail")
+    for face in mesh.polygons:
+        face.use_smooth = face.material_index == rail
+    mesh.set_sharp_from_angle(angle=math.radians(38))
+    normals = np.empty(len(mesh.loops) * 3, np.float32)
+    mesh.corner_normals.foreach_get("vector", normals)
+    normals = normals.reshape(-1, 3)
+    values = np.ones((len(mesh.loops), 4), np.float32)
+    for face in mesh.polygons:
+        if face.material_index == rail:
+            at = slice(face.loop_start, face.loop_start + face.loop_total)
+            n = normals[at]
+            values[at, :3] = np.stack([n[:, 0], n[:, 2], -n[:, 1]], 1) * .5 + .5
+    colours = mesh.color_attributes.new("DualLight", "FLOAT_COLOR", "CORNER")
+    mesh.color_attributes.active_color = colours
+    colours.data.foreach_set("color", values.ravel())
+
+
 class Hall:
-    trough = "Sconce"       # lamp family behind the balustrades
+    """The giant hall. The smaller ones (build_modern_halls.py) keep its seating, doors and rails."""
+    lip_lamp = "Sconce"     # lamp family under the capping of the balustrades
+    trough = ""             # and along the wall behind them, where a hall has lamps there
+    shelf = "Riser"         # cloth on the shelf behind the balustrades
+    step_line = True        # light all along the steps while the house lights are up
     speaker_scale = 1.0
 
     def __init__(self, manifest):
@@ -538,10 +585,6 @@ class Hall:
             self.slab(*end, landing - deep, landing, (0, 0), (level + kerb,) * 2, "FabricDeep", "Stage", "+y+z-z")
             x0, x1 = self.across(side, guard_x - deep, guard_x)
             self.slab(x0, x1, landing - deep, guard_z, (0, 0), (level + kerb,) * 2, "FabricDeep", "Stage", "+x-x+y-z")
-            rail = side * (A - 0.07)
-            points = [(rail, rise(foot) + 0.86, foot + 0.1), (rail, level + 0.90, landing), (rail, level + 0.90, self.stair_start)]
-            top = lambda z: rise(max(foot, min(z, landing))) + kerb - 0.1 if z < landing - 1e-3 else level + kerb
-            self.handrail(points, side, [0.28, 0.64], top)
         # Dark absorbent panels face the picture: timber here would throw it back onto the
         # screen and glow under the film. A padded back faces the front row.
         boards = 16
@@ -565,25 +608,43 @@ class Hall:
         for x in (xa + LAMP_INSET, xb - LAMP_INSET):
             f.quad_facing((x - 0.11, top - 0.042, z0 - 0.006), (x + 0.11, top - 0.042, z0 - 0.006),
                           (x + 0.11, top - 0.026, z0 - 0.009), (x - 0.11, top - 0.026, z0 - 0.009), "StepLed", (0, -0.3, -1))
+        if self.step_line:      # goes out with the house lights and leaves the two safety lamps
+            x0, x1 = xa + LAMP_INSET + .13, xb - LAMP_INSET - .13
+            f.quad_facing((x0, top - 0.038, z0 - 0.0065), (x1, top - 0.038, z0 - 0.0065),
+                          (x1, top - 0.027, z0 - 0.0088), (x0, top - 0.027, z0 - 0.0088), "Star", (0, -0.3, -1))
 
-    def handrail(self, points, side, brackets, foot=None):
-        """Round rail following `points`, turned down onto the balustrade at its ends. Where it
-        stands high above a low string, `foot(z)` is the top of that string and posts carry it."""
-        h = self.hall
-        over = side * (0.07 + self.d.get("guard_depth", 0.10) / 2 if foot else 0.10)
-        turn = lambda p: (p[0] + over, foot(p[2]) if foot else p[1] - 0.115, p[2])
-        elbow = lambda p: (p[0] + over, p[1], p[2])
-        run = [turn(points[0]), elbow(points[0])] + points + [elbow(points[-1]), turn(points[-1])]
-        for a, b in zip(run, run[1:]):
-            h.tube(a, b, RAIL_RADIUS, "Rail", segments=10)
-        for a, b in zip(points, points[1:]):
-            for t in brackets:
-                x, y, z = (a[i] + (b[i] - a[i]) * t for i in range(3))
-                if foot:
-                    h.tube((x + over, y - 0.06, z), (x + over, foot(z) - 0.01, z), 0.016, "Rail", segments=6)
-                    h.tube((x, y - 0.01, z), (x + over, y - 0.06, z), 0.010, "Rail", segments=5)
-                else:
-                    h.tube((x, y - 0.01, z), (x + side * 0.08, y - 0.07, z), 0.010, "Rail", segments=5)
+    # -- Metalwork ------------------------------------------------------------------
+    def sweep(self, points, radius, key="Rail", n=14, caps=True):
+        """A round bar along `points`."""
+        points = [Vector(p) for p in points]
+        rings, side = [], None
+        for i, p in enumerate(points):
+            ahead, behind = points[min(i + 1, len(points) - 1)] - p, p - points[max(i - 1, 0)]
+            axis = (ahead.normalized() + behind.normalized()).normalized()
+            if side is None:
+                side = axis.cross(Vector((0, 1, 0)) if abs(axis.y) < .9 else Vector((0, 0, 1)))
+            side = (side - axis * side.dot(axis)).normalized()
+            up = side.cross(axis)
+            turn = ahead.normalized().dot(axis) if ahead.length and behind.length else 1.0
+            rings.append([p + (side * math.cos(k * math.tau / n) + up * math.sin(k * math.tau / n)) * radius / max(turn, .7)
+                          for k in range(n)])
+        for a, b, p, q in zip(rings, rings[1:], points, points[1:]):
+            for k in range(n):
+                j = (k + 1) % n
+                self.hall.quad_facing(tuple(a[k]), tuple(a[j]), tuple(b[j]), tuple(b[k]), key,
+                                      (a[k] + a[j] + b[j] + b[k]) / 4 - (p + q) / 2)
+        if caps:
+            for ring, out in ((rings[0], points[0] - points[1]), (rings[-1], points[-1] - points[-2])):
+                flip = (ring[1] - ring[0]).cross(ring[2] - ring[1]).dot(out) < 0
+                self.hall.poly([tuple(v) for v in (ring[::-1] if flip else ring)], key)
+
+    def stem(self, foot, rail, along, normal, radius=.011):
+        """One support of the handrail: a flange, the upright, and the sleeve that grips the rail."""
+        foot, rail, along, normal = Vector(foot), Vector(rail), Vector(along).normalized(), Vector(normal).normalized()
+        self.sweep([foot, foot + normal * .007], .038, n=16)
+        self.sweep([foot + normal * .004, foot + normal * .016], radius * 1.5, n=12)
+        self.sweep([foot, rail], radius, n=10, caps=False)
+        self.sweep([rail - along * .034, rail + along * .034], RAIL + .0045, n=14)
 
     def build_stage_fascia(self, stage_front):
         """The wall below the picture disappears: black cloth with a dull edge."""
@@ -691,98 +752,184 @@ class Hall:
             h.poly([(x, edge, z0), (x, edge, z1), (x, top - ease, z1), (x, top, z1 - ease), (x, top, z0 + ease), (x, top - ease, z0)][::1 if side < 0 else -1], "Nosing")
 
     def build_rails(self):
-        """Solid raked balustrades between the aisles and the side walls. Their tops
-        hide a continuous wall-washing trough; a round rail runs along the aisle."""
+        """A panelled low wall beside either aisle, with a metal capping, light under its lip and one
+        unbroken handrail. Behind it a level shelf closes the pit down to a slot along the wall."""
         h, f = self.hall, self.fix
         A, W = self.aisle, self.W
+        a, b = self.stair_start, self.stair_end
         well = WALL_BASE - BALUSTRADE
         top = lambda z: self.nosing_line(z) + BALUSTRADE
+        line = lambda z: self.nosing_line(z) + RAIL_HEIGHT
+        slope = Vector((0, self.riser, self.pitch)).normalized()
+        square = Vector((0, slope.z, -slope.y))
+        # Folded metal with eased edges. Its lip towards the aisle hides the lamp.
+        profile = [(-.040, -.046), (-.040, -.010), (-.037, -.003), (-.030, 0.), (.150, 0.), (.157, -.003), (.160, -.010), (.160, -.040)]
         for side in (-1.0, 1.0):
             inward = (-side, 0, 0)
-            a, b = self.stair_start, self.stair_end
-            boards = self.rows * 2
-            length = (b - a) / boards
-            for i in range(boards):
-                z0, z1 = a + i * length + WAINSCOT_JOINT, a + (i + 1) * length - WAINSCOT_JOINT
-                x = side * A
-                h.quad_facing((x, top(z0) - 1.45, z0), (x, top(z1) - 1.45, z1), (x, top(z1) - 0.05, z1), (x, top(z0) - 0.05, z0), "Wood", inward)
-            for i in range(boards + 1):
-                z = a + i * length
-                # Wide enough that the lamps in the trough never show through a joint.
-                z0, z1 = max(a, z - 0.09), min(b, z + 0.09)
-                x = side * (A + 0.02)
-                h.quad_facing((x, top(z0) - 1.45, z0), (x, top(z1) - 1.45, z1), (x, top(z1), z1), (x, top(z0), z0), "Reveal", inward)
+
             def run(xa, ya, xb, yb, key, normal, builder=h, z0=a, z1=b):
                 builder.quad_facing((side * xa, top(z0) + ya, z0), (side * xb, top(z0) + yb, z0),
                                     (side * xb, top(z1) + yb, z1), (side * xa, top(z1) + ya, z1), key, normal)
-            # A capped parapet with a small overhang and rounded shoulders. Behind it
-            # the floor of a black well carries the lamps that wash the wall.
-            run(A - 0.015, -0.050, A - 0.015, -0.014, "Door", inward)
-            run(A - 0.015, -0.050, A + 0.02, -0.050, "Door", (0, -1, 0))
-            run(A - 0.015, -0.014, A + 0.010, 0.0, "Door", (-side * .6, 1, 0))
-            run(A + 0.010, 0.0, A + CAPPING - 0.01, 0.0, "Door", (0, 1, 0))
-            run(A + CAPPING - 0.01, 0.0, A + CAPPING, -0.02, "Door", (side * .6, 1, 0))
-            run(A + CAPPING, -0.02, A + CAPPING, well, "Stage", (side, 0, 0))
-            run(A + CAPPING, well, W, well, "Stage", (0, 1, 0))
-            run(W - 0.34, well + 0.015, W - 0.26, well + 0.015, self.trough, (0, 1, 0), f, a + 0.05, b - 0.05)
-            # End panels. The front one faces the exits, from the floor up.
+            # Cladding, one board a row, hanging clear of the capping.
+            for i in range(self.rows):
+                z0, z1 = a + i * self.pitch + JOINT, a + (i + 1) * self.pitch - JOINT
+                run(A, -1.45, A, -.070, "Wood", inward, z0=z0, z1=z1)
+                run(A, -.070, A + .02, -.070, "Wood", (0, 1, 0), z0=z0, z1=z1)
+                z = a + (i + 1) * self.pitch
+                run(A + .012, -1.45, A + .012, -.02, "Reveal", inward, z0=max(a, z - .09), z1=min(b, z + .09))
+            run(A + .02, -.12, A + .02, -.030, "Reveal", inward)
+            z0, z1 = a - .006, b + .006
+            for (xa, ya), (xb, yb) in zip(profile, profile[1:]):
+                run(A + xa, ya, A + xb, yb, "Rail", (-side * (yb - ya), xb - xa, 0), z0=z0, z1=z1)
+            run(A - .040, -.046, A - .034, -.046, "Rail", (0, -1, 0), z0=z0, z1=z1)
+            run(A - .034, -.046, A - .034, -.030, "Rail", (side, 0, 0), z0=z0, z1=z1)
+            run(A - .034, -.030, A + .02, -.030, "Reveal", (0, -1, 0), z0=z0, z1=z1)
+            run(A - .026, -.034, A - .012, -.034, self.lip_lamp, (0, -1, 0), f, a + .05, b - .05)
+            # The shelf, and the slot of shadow or light along the wall.
+            for i in range(self.rows):
+                z0, z1 = a + i * self.pitch + JOINT, a + (i + 1) * self.pitch - JOINT
+                run(A + .166, -.030, W - SLOT, -.030, self.shelf, (0, 1, 0), z0=z0, z1=z1)
+            run(A + .16, -.042, W - SLOT + .004, -.042, "Reveal", (0, 1, 0))
+            run(W - SLOT, -.030, W - SLOT, well, "Stage", (side, 0, 0))
+            run(W - SLOT, well, W, well, "Stage", (0, 1, 0))
+            if self.trough:
+                run(W - 0.34, well + 0.015, W - 0.26, well + 0.015, self.trough, (0, 1, 0), f, a + 0.05, b - 0.05)
+            # End panels, closed by the same metal. The front one faces the exits, from the floor up.
             x0, x1 = self.across(side, A, W)
-            y = top(a)
             sheets = max(2, round((W - A) / 0.8))
             for i in range(sheets):
                 xa, xb = x0 + (x1 - x0) * i / sheets + 0.004, x0 + (x1 - x0) * (i + 1) / sheets - 0.004
-                h.quad_facing((xa, 0.10, a), (xb, 0.10, a), (xb, y, a), (xa, y, a), "FabricDeep" if self.front_level else "Wood", (0, 0, -1))
-            h.quad_facing((x0, 0, a + 0.012), (x1, 0, a + 0.012), (x1, y, a + 0.012), (x0, y, a + 0.012), "Reveal", (0, 0, -1))
-            y = top(b)
-            h.quad_facing((x0, self.top, b), (x1, self.top, b), (x1, y, b), (x0, y, b), "Wood", (0, 0, 1))
-            rail = side * (A - 0.07)
-            brackets = [(i + 0.5) / (self.rows * 1) for i in range(self.rows)]
-            self.handrail([(rail, top(a + 0.1) + 0.10, a + 0.1), (rail, top(b - 0.1) + 0.10, b - 0.1)], side, brackets)
+                h.quad_facing((xa, 0.10, a), (xb, 0.10, a), (xb, top(a) - .02, a), (xa, top(a) - .02, a), "FabricDeep" if self.front_level else "Wood", (0, 0, -1))
+            h.quad_facing((x0, 0, a + 0.012), (x1, 0, a + 0.012), (x1, top(a) - .02, a + 0.012), (x0, top(a) - .02, a + 0.012), "Reveal", (0, 0, -1))
+            h.quad_facing((x0, self.top, b), (x1, self.top, b), (x1, top(b) - .02, b), (x0, top(b) - .02, b), "Wood", (0, 0, 1))
+            for z, way in ((a, -1), (b, 1)):
+                face = z + way * .006
+                end = [(side * (A + px), top(face) + py, face) for px, py in profile]
+                h.poly(end if side * way < 0 else end[::-1], "Rail")
+                e0, e1 = self.across(side, A + .155, W)
+                inner = z - way * .03
+                level = min(top(z), top(inner))
+                h.box((e0, level - .040, min(face, inner)), (e1, level, max(face, inner)), "Rail", faces="+y+z-z")
+            # The handrail turns down at either end and lands on a flange.
+            x = side * (A + .040)
+            last = b - .12
+            if self.front_level:
+                path = self.front_rail(side, x, line)
+            else:
+                first = a + .12
+                path = [(x, top(first), first), (x, line(first), first)]
+                self.sweep([Vector(path[0]), Vector(path[0]) + square * .007], .045, n=16)
+            self.sweep(fillet(path + [(x, line(last), last), (x, top(last), last)], .13), RAIL, caps=False)
+            self.sweep([Vector((x, top(last), last)), Vector((x, top(last), last)) + square * .007], .045, n=16)
+            for i in range(self.rows):
+                z = a + (i + .5) * self.pitch
+                if z < last - .5:
+                    self.stem((x, top(z), z), (x, line(z), z), slope, square)
 
-    # -- Side walls: wood wainscot, pleated acoustic bays, sconces, speakers -------
+    def front_rail(self, side, x, line):
+        """Giant hall only: the same handrail from the exits up the front flight and along its landing,
+        on posts that stand on the string. Returns its path up to the raked balustrade."""
+        h, d = self.hall, self.d
+        A, a = self.aisle, self.stair_start
+        foot, landing, level = d["flight_start"], d["landing"], self.front_level
+        rise = lambda z: (z - foot) / d["front_tread"] * self.step_rise + self.step_rise
+        low, high = rise(foot) + d["kerb_height"] - .1, level + d["kerb_height"]   # the strings' sloping tops
+        string = lambda z: low + (high - low) * (max(foot, min(z, landing)) - foot) / (landing - foot)
+        slant = lambda z: rise(z) + .76
+        flat, first = level + .93, foot + .06
+        bend = a + (flat - line(a)) / (self.riser / self.pitch)
+        self.sweep([(x, string(first), first), (x, string(first) + .007, first)], .038, n=16)
+        # Metal along the tops of the strings.
+        for near, far in ((self.platform - d["guard_depth"], self.platform), (A, A + d["guard_depth"])):
+            for z0, z1 in ((foot, landing), (landing, a)):
+                if near < A and z0 == landing:
+                    continue
+                y0, y1 = string(z0), string(z1)
+                h.quad_facing((side * (near - .006), y0 + .004, z0), (side * (far + .006), y0 + .004, z0),
+                              (side * (far + .006), y1 + .004, z1), (side * (near - .006), y1 + .004, z1), "Rail", (0, 1, 0))
+                for edge, way in ((near - .006, -side), (far + .006, side)):
+                    h.quad_facing((side * edge, y0 + .004, z0), (side * edge, y1 + .004, z1),
+                                  (side * edge, y1 - .020, z1), (side * edge, y0 - .020, z0), "Rail", (way, 0, 0))
+        flight = Vector((0, self.step_rise, d["front_tread"])).normalized()
+        upright = Vector((0, flight.z, -flight.y))
+        posts = [(z, min(slant(z), flat)) for z in (first + .95, first + 1.9, first + 2.85)]
+        for z, y in posts:
+            self.stem((x, string(z), z), (x, y, z), flight, upright, .019)
+        level_posts = (landing + .12, a - .18)
+        for z in level_posts:
+            self.stem((x, string(z), z), (x, flat, z), (0, 0, 1), (0, 1, 0), .019)
+        # A slimmer rail halfway down, where there is no wall behind it.
+        middle = [(x, (string(z) + y) / 2 + .02, z) for z, y in [(first, slant(first))] + posts]
+        self.sweep(middle + [(x, (string(z) + flat) / 2, z) for z in level_posts], .011, n=10)
+        return [(x, string(first), first), (x, slant(first), first),
+                (x, flat, landing - (slant(landing) - flat) / (self.step_rise / d["front_tread"])), (x, flat, bend)]
+
+    # -- Side walls: folded cloth panels above the low wall -------------------------
     def build_walls(self):
+        """Tall panels folded like a screen: each leans out towards the audience, and in every other
+        fold a line of light washes the next panel."""
         h, f = self.hall, self.fix
         W = self.W
         bays = self.wall_bays
         bay = (self.back - self.front) / bays
+        self.slots = []         # where the lit folds are, for the lamps of the bake
+        base = self.wall_base
+        roof = lambda z: self.ceiling(z) - .9
         for side in (-1.0, 1.0):
             inward = (-side, 0, 0)
             wall_x = side * W
             for a, b, floor in [(self.screen_z, self.stair_start, 0.0), (self.stair_end, self.back, self.top)]:
                 self.dado(side, a, b, floor)
-            for b in range(bays):
-                z0 = self.front + b * bay
+            for i in range(bays):
+                z0 = self.front + i * bay
                 z1 = z0 + bay
-                depth = 0.20 if b % 2 == 0 else 0.08
+                folded = i >= FIRST_FOLD
+                low, high = (FOLD_LOW, FOLD_HIGH) if folded else (.14, .14)
                 # Black at the picture, dark beside the front rows, then the wall cloth.
                 material = "Velvet" if z1 < self.screen_z + 6.0 else ("FabricDeep" if z1 < self.screen_z + 11.5 else "Fabric")
-                bottom0, bottom1 = self.wall_base(z0), self.wall_base(z1)
-                top0, top1 = self.ceiling(z0) - 0.9, self.ceiling(z1) - 0.9
-                x = wall_x - side * depth
-                za, zb = z0 + 0.06, z1 - 0.06
-                bza, bzb = self.wall_base(za), self.wall_base(zb)
-                tza, tzb = self.ceiling(za) - 0.9, self.ceiling(zb) - 0.9
-                # Fabric-wrapped acoustic panels in level courses.
-                self.panels(x, side, za, zb, material)
-                # Chamfered returns give each bay a lit edge and a shadowed edge.
-                h.quad_facing((wall_x, bza, z0), (x, bza, za), (x, tza, za), (wall_x, tza, z0), material, (0, 0, -1))
-                h.quad_facing((x, bzb, zb), (wall_x, bzb, z1), (wall_x, tzb, z1), (x, tzb, zb), material, (0, 0, 1))
-                # Recessed reveal behind the bay joints.
-                h.quad_facing((wall_x, bottom0, z0), (wall_x, bottom1, z1), (wall_x, top1, z1), (wall_x, top0, z0), "Reveal", inward)
+                za, zb = (z0, z1) if folded else (z0 + .06, z1 - .06)
+                out = lambda z: low + (high - low) * (z - za) / (zb - za)
+                at = lambda z, y, back=0.0: (wall_x - side * (out(z) - back), y, z)
+                x = lambda depth: wall_x - side * depth
+                joints = [k * COURSE for k in range(1, 6) if max(base(za), base(zb)) + .8 < k * COURSE < min(roof(za), roof(zb)) - .8]
+                edges = [base] + [lambda z, y=y: y for y in joints] + [roof]
+                ease = .014
+                for k, (lower, upper) in enumerate(zip(edges, edges[1:])):
+                    under, over = JOINT if k else 0.0, JOINT if k < len(edges) - 2 else 0.0
+                    outer = [(za, lower(za) + under), (zb, lower(zb) + under), (zb, upper(zb) - over), (za, upper(za) - over)]
+                    lift, drop = ease if under else 0.0, ease if over else 0.0
+                    inner = [(z, y + lift) for z, y in outer[:2]] + [(z, y - drop) for z, y in outer[2:]]
+                    h.quad_facing(*[at(z, y) for z, y in inner], material, inward)
+                    for m, eased in ((0, under), (2, over)):
+                        if eased:
+                            h.quad_facing(at(*outer[m], ease), at(*outer[m + 1], ease), at(*inner[m + 1]), at(*inner[m]), material, (-side, -1 if m == 0 else 1, 0))
+                for y in joints:
+                    h.quad_facing(at(za, y - .04, .03), at(zb, y - .04, .03), at(zb, y + .04, .03), at(za, y + .04, .03), "Reveal", inward)
+                # The fold at the rear end: a cloth lip, a dark channel, a line of light.
+                y0, y1 = base(zb), roof(zb)
+                if folded and i < bays - 1:
+                    h.quad_facing((x(high), y0, zb), (x(high - .05), y0, zb), (x(high - .05), y1, zb), (x(high), y1, zb), material, (0, 0, 1))
+                    h.quad_facing((x(high - .05), y0, zb), (x(high - .05), y0, zb - .045), (x(high - .05), y1, zb - .045), (x(high - .05), y1, zb), material, (side, 0, 0))
+                    h.quad_facing((x(high - .05), y0, zb - .045), (x(0), y0, zb - .045), (x(0), y1, zb - .045), (x(high - .05), y1, zb - .045), material, (0, 0, 1))
+                    if i % 2 == 0:
+                        s0, s1 = y0 + .55, y1 - .9
+                        f.quad_facing((x(.205), s0, zb - .012), (x(.165), s0, zb - .012), (x(.165), s1, zb - .012), (x(.205), s1, zb - .012), "Sconce", (0, 0, 1))
+                        self.slots.append((x(.19), zb + .01, s0, s1, side))
+                else:
+                    h.quad_facing((x(high), y0, zb), (x(0), y0, z1), (x(0), y1, z1), (x(high), y1, zb), material, (0, 0, 1))
+                if i <= FIRST_FOLD:
+                    h.quad_facing((x(0), base(z0), z0), (x(low), base(za), za), (x(low), roof(za), za), (x(0), roof(z0), z0), material, (0, 0, -1))
+                h.quad_facing((wall_x, base(z0), z0), (wall_x, base(z1), z1), (wall_x, roof(z1), z1), (wall_x, roof(z0), z0), "Reveal", inward)
                 # Cove band beneath the ceiling, closed underneath.
-                cove = wall_x - side * 0.3
-                h.quad_facing((cove, top0, z0), (cove, top1, z1), (cove, self.ceiling(z1), z1), (cove, self.ceiling(z0), z0), "Velvet", inward)
-                h.quad_facing((cove, top0, z0), (cove, top1, z1), (wall_x, top1, z1), (wall_x, top0, z0), "Velvet", (0, -1, 0))
+                cove = x(.42)
+                h.quad_facing((cove, roof(z0), z0), (cove, roof(z1), z1), (cove, self.ceiling(z1), z1), (cove, self.ceiling(z0), z0), "Velvet", inward)
+                h.quad_facing((cove, roof(z0), z0), (cove, roof(z1), z1), (wall_x, roof(z1), z1), (wall_x, roof(z0), z0), "Velvet", (0, -1, 0))
+                # Five bays beside the audience. Aim across the rake at seated ear height in the opposite outer column.
                 zc = (z0 + z1) * 0.5
-                # Five bays beside the audience. Aim across the rake at seated
-                # ear height in the opposite outer column, clear of the sconces.
-                if 4 <= b <= 12 and b % 2 == 0:
-                    far = min(self.m["seats"], key=lambda s: (
-                        abs(s["eye_position"][2] - zc), side * s["eye_position"][0]))
-                    self.surround_speaker((x, self.floor_line(zc) + 5.0, zc), inward, far["eye_position"],
-                                          "side_%s%d" % ("R" if side > 0 else "L", b // 2 - 1))
-            for z, y in self.sconces():
-                self.sconce(side, z, y)
+                if 4 <= i <= 12 and i % 2 == 0:
+                    far = min(self.m["seats"], key=lambda s: (abs(s["eye_position"][2] - zc), side * s["eye_position"][0]))
+                    self.surround_speaker((x(.20), self.floor_line(zc) + 5.0, zc), inward, far["eye_position"],
+                                          "side_%s%d" % ("R" if side > 0 else "L", i // 2 - 1))
             self.build_side_door(side)
 
     def dado(self, side, a, b, floor):
@@ -798,62 +945,6 @@ class Hall:
         ya, yb = self.wall_base(a), self.wall_base(b)
         h.quad_facing((x + side * 0.02, floor, a), (x + side * 0.02, floor, b), (x + side * 0.02, yb, b), (x + side * 0.02, ya, a), "Reveal", inward)
         h.quad_facing((x, ya, a), (x, yb, b), (wall_x, yb, b), (wall_x, ya, a), "Door", (0, 1, 0))
-
-    def sconces(self):
-        """(z, centre height) of the wall lamps, on every other panel bay."""
-        bay = (self.back - self.front) / self.wall_bays
-        for b in range(self.wall_bays):
-            z = self.front + (b + 0.5) * bay
-            if b % 2 and self.stair_start < z < self.stair_end - 0.5:
-                yield z, self.nosing_line(z) + 2.35
-
-    def sconce(self, side, z, y):
-        """A slim black column with a lit face and lamps throwing up and down the wall."""
-        h, f = self.hall, self.fix
-        wall = self.W - 0.08
-        x0, x1 = self.across(side, wall - 0.11, wall)
-        face = side * (wall - 0.113)
-        h.box((x0, y - 0.34, z - 0.055), (x1, y + 0.34, z + 0.055), "Stage", faces="+y-y+z-z" + ("-x" if side > 0 else "+x"))
-        f.quad_facing((face, y - 0.27, z - 0.014), (face, y - 0.27, z + 0.014), (face, y + 0.27, z + 0.014), (face, y + 0.27, z - 0.014), "Sconce", (-side, 0, 0))
-
-    def panels(self, x, side, za, zb, material):
-        """Chamfered panels in two columns. The joints are level; only the lowest
-        course is cut to the rake and the highest to the ceiling."""
-        inward = Vector((-side, 0, 0))
-        width = (zb - za) / PANEL_COLUMNS
-        roof = lambda z: self.ceiling(z) - 0.9
-
-        def point(z, y, depth):
-            return (x + side * depth, y, z)
-
-        for column in range(PANEL_COLUMNS):
-            z0, z1 = za + column * width, za + (column + 1) * width
-            g0, g1 = (PANEL_JOINT if column else 0.0), (PANEL_JOINT if column < PANEL_COLUMNS - 1 else 0.0)
-            low, high = max(self.wall_base(z0), self.wall_base(z1)), min(roof(z0), roof(z1))
-            joints = [k * COURSE for k in range(1, 12) if low + 0.55 < k * COURSE < high - 0.55]
-            for y in joints:
-                self.hall.quad_facing(point(z0, y - PANEL_BACKING_STRIP, PANEL_BACKING), point(z1, y - PANEL_BACKING_STRIP, PANEL_BACKING),
-                                      point(z1, y + PANEL_BACKING_STRIP, PANEL_BACKING), point(z0, y + PANEL_BACKING_STRIP, PANEL_BACKING), "Reveal", tuple(inward))
-            if column:
-                a, b = z0 - PANEL_BACKING_STRIP, z0 + PANEL_BACKING_STRIP
-                self.hall.quad_facing(point(a, self.wall_base(a), PANEL_BACKING), point(b, self.wall_base(b), PANEL_BACKING),
-                                      point(b, roof(b), PANEL_BACKING), point(a, roof(a), PANEL_BACKING), "Reveal", tuple(inward))
-            edges = [self.wall_base] + [lambda z, y=y: y for y in joints] + [roof]
-            for i, (lower, upper) in enumerate(zip(edges, edges[1:])):
-                j0, j1 = (PANEL_JOINT if i else 0.0), (PANEL_JOINT if i < len(edges) - 2 else 0.0)
-                zl, zr = z0 + g0, z1 - g1
-                outer = [point(zl, lower(zl) + j0, PANEL_CHAMFER), point(zr, lower(zr) + j0, PANEL_CHAMFER),
-                         point(zr, upper(zr) - j1, PANEL_CHAMFER), point(zl, upper(zl) - j1, PANEL_CHAMFER)]
-                c = PANEL_CHAMFER
-                inner = [point(zl + c, lower(zl + c) + j0 + c, 0), point(zr - c, lower(zr - c) + j0 + c, 0),
-                         point(zr - c, upper(zr - c) - j1 - c, 0), point(zl + c, upper(zl + c) - j1 - c, 0)]
-                self.hall.quad_facing(*inner, material, tuple(inward))
-                centre = sum((Vector(p) for p in inner), Vector()) / 4
-                for k in range(4):
-                    a, b = outer[k], outer[(k + 1) % 4]
-                    out = (Vector(a) + Vector(b)) * 0.5 - centre
-                    out.x = 0
-                    self.hall.quad_facing(a, b, inner[(k + 1) % 4], inner[k], material, tuple(inward + out.normalized()))
 
     def surround_speaker(self, mount, normal, target, key=""):
         """Aim one rigid cabinet at an actual seat, keeping its back clear of the panel."""
@@ -1024,7 +1115,7 @@ class Hall:
             j = (k + 1) % 4
             self.hall.quad_facing(outer[k], outer[j], inner[j], inner[k], "FabricDeep", n)
 
-    # -- Grand Cinema: three runs of clipped felt rafts on the sloping roof -----
+    # -- Grand Cinema: three runs of felt rafts on the sloping roof ---------------
     def ceiling_panels(self):
         """Centres, half widths and suspension depths shared with the house wash."""
         bay = (self.back - self.front) / self.wall_bays
@@ -1041,64 +1132,40 @@ class Hall:
                       (w, self.ceiling(b), b), (-w, self.ceiling(b), b), "Ceiling", (0, -1, 0))
         for panel in self.ceiling_panels():
             self._ceiling_panel(*panel)
-        self.wall_washers()
-
-    def wall_washers(self):
-        """One continuous lamp housing hung along either wall; the light on the panels is its."""
-        x, drop, a, b = self.washer
-        for side in (-1.0, 1.0):
-            y = lambda z: self.ceiling(z) - drop
-            x0, x1 = self.across(side, x - 0.045, x + 0.045)
-            corner = lambda px, py, z: (px, y(z) + py, z)
-            for (pa, qa), (pb, qb), normal in (((x0, .09), (x0, 0), (-1, 0, 0)), ((x1, 0), (x1, .09), (1, 0, 0)), ((x0, 0), (x1, 0), (0, -1, 0))):
-                self.hall.quad_facing(corner(pa, qa, a), corner(pb, qb, a), corner(pb, qb, b), corner(pa, qa, b), "Stage", normal)
-            l0, l1 = side * (x - 0.012), side * (x + 0.030)
-            self.fix.quad_facing(corner(l0, -.012, a + .05), corner(l1, -.012, a + .05), corner(l1, -.012, b - .05), corner(l0, -.012, b - .05), self.washer_lamp, (0, -1, 0))
-            for i in range(6):
-                z = a + (b - a) * (i + .5) / 6
-                self.hall.tube((side * x, y(z) + .09, z), (side * x, self.ceiling(z), z), .010, "Metal", segments=4)
-
-    washer_lamp = "Star"
 
     @property
     def washer(self):
         return self.W - 1.7, 1.6, self.first_edge + 1.0, self.back - 1.2
 
     def _ceiling_panel(self, x, z, w, drop):
-        # Design D (research/grand_ceiling). Each face, bevel and lamp follows
-        # the rake, including the narrow edges facing the rear seats.
+        """A thin dark raft with a fine line of light all round. Every face follows the rake."""
         def point(dx, dz, lift=0.0):
             return (x + dx, self.ceiling(z + dz) - drop + lift, z + dz)
 
-        corners = [(-w + 1.35, -2.28), (w - 1.35, -2.28), (w, -1.35), (w, 1.40),
-                   (w - 1.16, 2.28), (-w + 1.16, 2.28), (-w, 1.40), (-w, -1.35)]
-        face = [point(dx * .947, dz * .947) for dx, dz in corners]
-        bevel = [point(dx, dz, .09) for dx, dz in corners]
-        rim = [point(dx, dz, .36) for dx, dz in corners]
+        deep, cut = 2.28, .16
+        corners = [(-w + cut, -deep), (w - cut, -deep), (w, -deep + cut), (w, deep - cut),
+                   (w - cut, deep), (-w + cut, deep), (-w, deep - cut), (-w, -deep + cut)]
+        face = [point(dx - math.copysign(.05, dx), dz - math.copysign(.05, dz)) for dx, dz in corners]
+        bevel = [point(dx, dz, .05) for dx, dz in corners]
+        rim = [point(dx, dz, .30) for dx, dz in corners]
         self.hall.poly(face, "Cloud")
         for i, (dx, dz) in enumerate(corners):
             j = (i + 1) % len(corners)
             self.hall.quad_facing(face[i], face[j], bevel[j], bevel[i], "Cloud", (0, -1, 0))
             self.hall.quad_facing(bevel[i], bevel[j], rim[j], rim[i], "Velvet", (dx, 0, dz))
-
         for dx in (-w * .62, w * .62):
             for dz in (-1.25, 1.25):
                 foot = point(dx, dz, .10)
                 self.hall.tube(foot, (foot[0], self.ceiling(foot[2]), foot[2]), .014, "Metal", segments=4)
-        # Recessed downlights: a warm lens in a black ring, like the other halls.
+        # Recessed downlights: a lens in a black ring. Lamps keep a 30 mm gap to the raft for
+        # oblique views and mobile depth precision.
         for dx in (-w * .5, w * .5):
-            for r, lift, key, builder, n in ((.105, -.012, "Reveal", self.hall, 10), (.068, -.030, "Star", self.fix, 8)):
-                builder.poly([point(dx + r * math.cos(k * math.tau / n), -.2 + r * math.sin(k * math.tau / n), lift) for k in range(n)], key)
-        # Leave a clear central sightline. Reuse the dimmable fixture surface
-        # used for paired linear lights in build_modern_halls.py. Keep a 30 mm
-        # gap to the backing for oblique views and mobile depth precision.
-        if x:
-            for side in (-1, 1):
-                start = side * (w - 1.16) * .13
-                end = side * (w - 1.16) * .83
-                self.fix.quad_facing(point(start, 2.07, -.03), point(end, 2.07, -.03),
-                                     point(end, 2.14, -.03), point(start, 2.14, -.03),
-                                     "Star", (0, -1, 0))
+            for r, lift, key, builder, n in ((.085, -.012, "Reveal", self.hall, 12), (.050, -.030, "Star", self.fix, 10)):
+                builder.poly([point(dx + r * math.cos(k * math.tau / n), r * math.sin(k * math.tau / n), lift) for k in range(n)], key)
+        e, t = .34, .045
+        for xa, za, xb, zb in ((-w + e, -deep + e, w - e, -deep + e + t), (-w + e, deep - e - t, w - e, deep - e),
+                               (-w + e, -deep + e + t, -w + e + t, deep - e - t), (w - e - t, -deep + e + t, w - e, deep - e - t)):
+            self.fix.quad_facing(point(xa, za, -.03), point(xb, za, -.03), point(xb, zb, -.03), point(xa, zb, -.03), "Star", (0, -1, 0))
 
     def exit_mark(self, at, normal):
         """Running figure and doorway on the sign above each exit, clear of its centre.

@@ -78,7 +78,7 @@ public final class SharedOnnxProbe {
         report.put("initial_memory", memory());
         boolean baseline = args.length > 1 && args[1].equals("baseline");
         boolean asrFirst = args.length > 1 && args[1].equals("asr-first");
-        // Exercise the existing consumer before and after Moonshine in one process.
+        // Exercise the existing consumer before and after the speech recognizer in one process.
         System.load(root + "/libquest_narration.so");
         if (!asrFirst) {
             report.put("narration_before", narration(root));
@@ -89,7 +89,7 @@ public final class SharedOnnxProbe {
         JSONArray languages = new JSONArray();
         for (String language : baseline ? new String[]{} : new String[]{"zh", "en", "ja"}) {
             long begin = System.nanoTime();
-            long engine = ListeningNative.create(root + "/listening/" + language, language);
+            long engine = ListeningNative.create(root + "/listening/" + language, language.equals("zh") ? "zh-Hans" : language, root + "/vad/silero_vad.onnx");
             JSONObject loadedMemory = memory();
             if (engine <= 0) throw new IllegalStateException("Listening model failed: " + language);
             JSONArray events = new JSONArray();

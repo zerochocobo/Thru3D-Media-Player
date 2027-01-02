@@ -96,7 +96,7 @@ def _add_film_glow(screen, house, glow):
     return encode(np.clip(decode(screen) + (glow * reached)[..., None], 0, 1)).astype(np.float32)
 
 
-def install_light_maps(staging, destination):
+def install_light_maps(staging, destination, only=()):
     # High quality ASTC on the broad house washes. Trade unused resolution in
     # the mostly black off maps for endpoint precision without exceeding the
     # original 2048² + 2048² + 1024² ETC2 allocation, including mips.
@@ -105,6 +105,7 @@ def install_light_maps(staging, destination):
     for name, limit in [('cinema_light.jpg', 4096 if grand else 1920 if vhs else 1792),
                         ('cinema_light_off.jpg', 4096 if grand else 1280),
                         ('cinema_screen_light.jpg', 2048 if grand else 960 if vhs else 1024)]:
+        if only and name not in only: continue
         src, dst = staging / name, destination / name
         image = bpy.data.images.load(str(src), check_existing=False)
         try:
@@ -116,7 +117,13 @@ def install_light_maps(staging, destination):
             rgba = np.empty((height, width, 4), dtype=np.float32)
             image.pixels.foreach_get(rgba.ravel())
             rgba[:, :, :3] = _smooth(_without_specks(rgba[:, :, :3]), 4 if vhs or grand else 2)
-            if name == 'cinema_light.jpg': house = rgba[:, :, :3].copy()
+            if name == 'cinema_light.jpg':
+                house = rgba[:, :, :3].copy()
+                glow = staging / 'cinema_glow_light.jpg'   # lamps that must not brighten a film are left out of it
+                if grand and not only and glow.exists():
+                    lit = bpy.data.images.load(str(glow), check_existing=False); lit.colorspace_settings.name = 'Non-Color'
+                    values = np.empty((lit.size[1], lit.size[0], 4), dtype=np.float32); lit.pixels.foreach_get(values.ravel())
+                    house = _smooth(_without_specks(values[:, :, :3]), 4); bpy.data.images.remove(lit)
             if name == 'cinema_screen_light.jpg' and destination.name in FILM_GLOW:
                 rgba[:, :, :3] = _add_film_glow(rgba[:, :, :3], house, FILM_GLOW[destination.name])
             image.pixels.foreach_set(rgba.ravel())

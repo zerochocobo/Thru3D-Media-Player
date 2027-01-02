@@ -21,16 +21,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The immersive app's 2D to 3D settings. They come with every switch, also without a film. */
-internal data class WindowDepthView(val strength: Float = .5f, val convergence: Float = .35f, val foreground: Float = 0f,
+internal data class WindowDepthView(val strength: Float = 1f, val convergence: Float = .35f, val foreground: Float = 0f,
                                     val stretch: Boolean = true, val steady: Boolean = true, val fade: Boolean = true,
-                                    val motion: Int = 3, val cpu: Boolean = true, val own: Boolean = true) {
+                                    val motion: Int = 3, val cpu: Boolean = true, val own: Boolean = true, val eyes: Int = 0) {
     companion object {
         fun parse(text: String?): WindowDepthView? = runCatching {
             val view = JSONObject(text.orEmpty()).getJSONObject("depth_view")
             fun number(key: String, low: Double, high: Double) = view.getDouble(key).also { require(it.isFinite()) }.coerceIn(low, high).toFloat()
-            WindowDepthView(number("strength", 0.0, 2.5), number("convergence", 0.0, 1.0), number("foreground", -1.0, 1.0),
+            WindowDepthView(number("strength", 0.0, 3.0), number("convergence", 0.0, 1.0), number("foreground", -1.0, 1.0),
                 view.getBoolean("stretch"), view.getBoolean("steady"), view.getBoolean("fade"), view.getInt("motion").coerceIn(0, 3), view.getBoolean("cpu"),
-                view.optBoolean("own", true))
+                view.optBoolean("own", true), view.optInt("eyes", 0).coerceIn(0, 2))
         }.getOrNull()
 
         /** One eye of the converted picture: the film's shape, no larger than a window shows. */
@@ -121,8 +121,10 @@ internal class WindowDepth(private val context: Context, private val output: Sur
     }
 
     /** From the next picture on; a paused one is drawn again. */
-    fun strength(value: Float) {
-        view = view.copy(strength = value)
+    fun strength(value: Float) = restyle(view.copy(strength = value))
+    fun eyes(value: Int) = restyle(view.copy(eyes = value))
+    private fun restyle(next: WindowDepthView) {
+        view = next
         gl.post { restyled = true; tries = 0; pump() }
     }
 
@@ -246,6 +248,7 @@ internal class WindowDepth(private val context: Context, private val output: Sur
             check(RenderBridgeNative.limitNear(renderer, 0L, shift))
             check(RenderBridgeNative.steadyEdges(renderer, view.steady && view.stretch))
             check(RenderBridgeNative.edgeFade(renderer, view.fade, view.convergence))
+            check(RenderBridgeNative.eyes(renderer, view.eyes))
             check(RenderBridgeNative.uploadAlpha(renderer, frame.token, frame.left, frame.right))
             if (view.stretch) frame.texture = RenderBridgeNative.stretch(renderer, frame.token, shift, view.convergence,
                 VideoDepthProfiles.allowStretch650("quest", model.threads))

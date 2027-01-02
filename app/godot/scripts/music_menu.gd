@@ -249,7 +249,8 @@ func _draw() -> void:
 		_glyph(CLOSE, "close", Vector2(panel_size.x / 2 - 0.09, panel_size.y / 2 - 0.075) + panel_offset, 0.075, true, I18n.t("Close"))
 		_draw_modal(); _draw_status(-panel_size.y / 2 + 0.035 + panel_offset.y); choices.finish(); return
 	if compact:
-		_text_button(SOURCE, "", Vector2(-0.18, 0.205), Vector2(0.68, 0.075))
+		_button(SOURCE, "", Vector2(-0.18, 0.205), Vector2(0.68, 0.075))
+		_quiet_face(_buttons.back())
 		_caption(_source_caption(), Vector2(-0.49, 0.205), 0.62, 16)
 		_tips[SOURCE] = _source_caption()
 		_glyph(QUEUE, "list", Vector2(0.22, 0.205), 0.075, true, I18n.t("Queue"))
@@ -294,8 +295,8 @@ func _draw() -> void:
 func _draw_video_switch(y: float) -> void:
 	var width := 0.96
 	var title := _caption(I18n.t("Play music during video"), Vector2(-width / 2, y), width - 0.15, TEXT_BODY)
-	var switch_x := title.position.x + text_width(title.text, TEXT_BODY) + 0.03 + 0.045
-	choices.field(null, {"key": "audio_play_during_video", "value": _state.audio_play_during_video, "switch": true, "choices": [], "hint": "Play music during video"}, Vector2(switch_x, y), 0.09, 0.05)
+	var switch_x := title.position.x + text_width(title.text, TEXT_BODY) + 0.02 + 0.055
+	choices.field(null, {"key": "audio_play_during_video", "value": _state.audio_play_during_video, "switch": true, "choices": [], "hint": "Play music during video"}, Vector2(switch_x, y), 0.11, 0.07)
 
 func _surround_room() -> float: return 0.12 if _state.get(SoundField.MUSIC_KEY) != null else 0.0
 

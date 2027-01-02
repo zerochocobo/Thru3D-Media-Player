@@ -25,6 +25,31 @@ int main() {
     part = {padded,12,2,2,0,0,1,1}; frame = {2,2,1,1,1,&part};
     image = quest::compose_pgs(frame);
     check(image.rgba == std::vector<uint8_t>({32,32,64,128}));
+    // Every film but a full-size 3D one is laid out for its own frame, exactly as before.
+    struct Size { int first, second; };
+    for (const auto& size : {Size{1920,1080}, Size{3840,2160}, Size{1920,800}, Size{720,576}, Size{1080,1920}, Size{3840,1080}, Size{1,4096}, Size{8192,4320}})
+        for (const double none : {0.0, -1.0, double(NAN), double(INFINITY), 0.05, 20.0}) {
+            const double scale = std::min({1.0, 1920.0/size.first, 1920.0/size.second});
+            const auto canvas = quest::pgs_canvas(size.first, size.second, none);
+            check(canvas.width == std::max(1, static_cast<int>(std::lround(size.first*scale))) &&
+                  canvas.height == std::max(1, static_cast<int>(std::lround(size.second*scale))));
+        }
+    // mpv fits a Blu-ray caption's 1920x1080 by height and centres it (osd_rescale_bitmaps). What matters
+    // is the part of one eye's picture a 600x80 line then takes: the same as in the 2D film.
+    struct Shown { double width, height, left; };
+    const auto shown = [](quest::PgsCanvas canvas) {
+        const double scale = canvas.height/1080.0;
+        return Shown{600*scale/canvas.width, 80.0/1080, ((canvas.width-1920*scale)/2 + 660*scale)/canvas.width};
+    };
+    struct Film { int width, height, eye_width, eye_height; };
+    for (const auto& film : {Film{3840,1080,1920,1080}, {1920,2160,1920,1080}, {3840,800,1920,800}, {7680,2160,3840,2160}, {1920,1608,1920,804}}) {
+        const auto flat = shown(quest::pgs_canvas(film.eye_width, film.eye_height, 0));
+        const auto eye = shown(quest::pgs_canvas(film.width, film.height, static_cast<double>(film.eye_width)/film.eye_height));
+        check(std::abs(eye.width-flat.width) < 0.001 && std::abs(eye.left-flat.left) < 0.001);
+        // The report: laid out for both pictures at once, side by side came out half as wide.
+        const auto both = shown(quest::pgs_canvas(film.width, film.height, 0));
+        check(std::abs(both.width/flat.width - (film.width > film.eye_width ? 0.5 : 2.0)) < 0.01);
+    }
     frame.num_parts = 0;
     check(quest::compose_pgs(frame).rgba.empty());
     frame.num_parts = 1; part.x = 10; part.y = 10;

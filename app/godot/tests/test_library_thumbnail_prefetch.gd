@@ -9,6 +9,7 @@ const Video := preload("res://scripts/mpv_video_display.gd")
 const UiTheme := preload("res://scripts/ui_theme.gd")
 const FOLDER := "/storage/emulated/0/Library"
 var failures := 0
+var _better := 0
 
 class TestBudget extends Budget:
 	func tick(_owner: Node, _delta: float, _enabled: bool) -> void: pass
@@ -278,7 +279,10 @@ func _run() -> void:
 	_check_preview_admission()
 	menu.free()
 	await _check_cloud_cover()
+	for modern in [false, true]: await _check_small_cloud_pictures(modern)
 	await _check_whole_folder()
+	for modern in [false, true]: await _check_better_frames(modern)
+	_check(_better == 2, "Both looks were gone through to the end")
 	await _check_network_pace()
 	await _check_declared_covers()
 	await _check_silent_covers()
@@ -367,8 +371,157 @@ func _check_cloud_cover() -> void:
 		"Navigation cancels the cloud read and discards even a late successful result")
 	menu.free()
 
-func _folder_menu(fixture: Fixture, folder: String, count: int, section: int) -> Menu:
-	var menu := Menu.new()
+## The small pictures a cloud drive has of its own films: only marked rows, the page in view and the next one.
+func _check_small_cloud_pictures(modern: bool) -> void:
+	var menu: Menu = preload("res://scripts/modern_ui/library.gd").new()
+	root.add_child(menu)
+	menu.ui_prefs.layout = "modern" if modern else "classic"
+	_check(menu.ui_prefs.modern() == modern, "The look asked for")
+	var base := "/quark/Films" + ("Modern" if modern else "")
+	menu.set_process(false)
+	var fixture := Fixture.new()
+	menu.platform = fixture
+	menu.section = Menu.Section.CLOUD
+	menu.view_mode = "grid"
+	menu._cloud_stack = [{"id": "/quark", "title": "Quark", "provider": "quark_open"}, {"id": base, "title": "Films", "cloud_id": base}]
+	menu._cloud_location = menu._cloud_path()
+	menu._stick_ms = -1000
+	menu.show()
+	var work = menu.thumbnail_prefetch
+	work.budget = TestBudget.new()
+	var page: int = menu._lines() * menu._cols()
+	var entries := []
+	for i in page * 3:
+		entries.append({"id": "%s/%d.mp4" % [base, i], "cloud_id": "id-%d" % i, "title": "%d.mp4" % i, "kind": "video", "size": 12, "modified": 11, "uri": "cloud:/%s/%d.mp4" % [base, i]})
+		if i != 1: entries.back().thumb = true
+	entries[2].merge({"title": "2.jpg", "kind": "image", "uri": "cloud:/%s/2.jpg" % base}, true)
+	var list := func() -> void:
+		menu._cloud_entries = entries.duplicate(true)
+		menu.directory_artwork.accept(menu._artwork_location(), {"freshness": "fresh", "complete": false, "entries": menu._cloud_entries})
+		while menu.directory_artwork.busy(): menu.directory_artwork.tick(menu._artwork_scope())
+		menu.rows.assign(menu._cloud_entries.map(func(entry): return menu._entry_row(entry)))
+	while not Cache.ready() or not Cache.References.ready():
+		Cache.poll()
+		await process_frame
+	list.call()
+	var played := Image.create_empty(320, 180, false, Image.FORMAT_RGB8)
+	played.fill(Color.BLUE)
+	_check(Cache.store(entries[3].uri, played), "A played film has its own picture")
+	menu.directory_artwork.remember(menu._artwork_scope(), menu.rows[3].thumb_item)
+	fixture.payload = Cache.encode(played)
+	var settle := func() -> void:
+		work.tick(0.016)
+		work._view_at -= 1200
+		work._cloud_small_last -= 1000
+	var answer := func(state: String) -> void:
+		for id in fixture.active:
+			var call: Dictionary = fixture.calls[id - 1]
+			fixture.results[id] = {"state": state, "uri": call.uri, "size": 12, "modified": 11}
+		_due(work)
+	settle.call()
+	await _frames(work, 4)
+	_check(fixture.calls.size() == 1 and fixture.calls[0].uri == entries[0].uri and fixture.calls[0].thumb == true
+		and fixture.calls[0].cloud_id == "id-0" and int(fixture.calls[0].modified) == 11, "The first marked film is asked for by its ID, one at a time")
+	_check(not JSON.stringify(fixture.calls[0]).contains("http"), "No address passes through the list")
+
+	# Opening the next page stops it; afterwards it is asked for again.
+	menu._cloud_busy = true
+	work.tick(0.016)
+	_check(fixture.cancelled == 1, "Listing goes first")
+	answer.call("cancelled")
+	work.tick(0.016)
+	menu._cloud_busy = false
+	settle.call()
+	await _frames(work, 3)
+	_check(fixture.calls.size() == 2 and fixture.calls[1].uri == entries[0].uri, "A picture that gave way is asked for again")
+	answer.call("busy")
+	work.tick(0.016)
+	_check(work._jobs.is_empty() and not work._backoff_by_scope.has(work._visit), "Giving way is no failure")
+	settle.call()
+	await _frames(work, 3)
+	_check(fixture.calls.size() == 2, "A drive at work is left alone for a moment")
+	_rested(work)
+	settle.call()
+	await _frames(work, 3)
+	_check(fixture.calls.size() == 3 and fixture.calls[2].uri == entries[0].uri, "and asked again after it")
+
+	var deadline := Time.get_ticks_msec() + 20000
+	while Time.get_ticks_msec() < deadline and not (work._jobs.is_empty() and work._ahead_done.size() > 0):
+		answer.call("ready")
+		work._cloud_small_last -= 1000
+		Cache.poll()
+		work.tick(0.016)
+		_check(work._jobs.size() <= 1, "One picture at a time")
+		await process_frame
+	var read: Array = fixture.calls.slice(2).map(func(call): return str(call.uri))
+	_check(read.size() == page * 2 - 2 and not read.has(entries[1].uri) and not read.has(entries[3].uri),
+		"Two pages, without the unmarked and the played film: %d of %d" % [read.size(), page * 2])
+	_check(range(page - 2).all(func(n): return entries.slice(0, page).any(func(entry): return entry.uri == read[n])), "The page in view comes first")
+	_check(read.all(func(uri): return Cache.has(uri) and not Cache.has_played_picture(uri)) and Cache.has_played_picture(entries[3].uri), "They never pass for a played picture")
+	_check(entries.slice(0, page).all(func(entry): return entry == entries[1] or menu.directory_artwork.allowed_picture(menu._artwork_scope(), menu._entry_row(entry).thumb_item)), "and are shown in their rows")
+
+	# The drive signs every address anew with each listing. The pictures stay.
+	list.call()
+	settle.call()
+	await _frames(work, 6)
+	_check(fixture.calls.size() == read.size() + 2, "Another listing reads nothing again")
+
+	# A pace of their own: neither counts against the other.
+	menu.scroll = float(menu._lines() * 2)
+	var endpoint: String = work._endpoint()
+	var now := Time.get_ticks_msec()
+	_check(work._cloud_starts.is_empty(), "Small pictures are not counted as covers")
+	work._cloud_small_starts[endpoint] = range(work.CLOUD_SMALL_PER_MINUTE).map(func(_n): return now)
+	_check(work._cloud_wait(true, endpoint, now + 5000) == "network_limit" and work._cloud_wait(false, endpoint, now + 5000).is_empty(), "A full minute holds back only its own kind")
+	settle.call()
+	await _frames(work, 4)
+	_check(work._jobs.is_empty(), "Sixty a minute")
+	work._cloud_small_starts.clear()
+
+	# Refused three times in a row, the drive is left alone for minutes.
+	var before := fixture.calls.size()
+	for n in 3:
+		_rested(work)
+		settle.call()
+		await _frames(work, 3)
+		answer.call("temporary")
+		work.tick(0.016)
+	_rested(work)
+	settle.call()
+	await _frames(work, 4)
+	_check(fixture.calls.size() == before + 3 and work._jobs.is_empty(), "Three refusals end this visit: %d" % (fixture.calls.size() - before))
+	work._backoff_by_scope.clear()
+	_rested(work)
+
+	menu.scroll = float(menu._lines() * 2)
+	settle.call()
+	await _frames(work, 4)
+	_check(work._jobs.size() == 1, "Afterwards it goes on")
+	work._jobs[0].started -= 4000
+	_due(work)
+	work.tick(0.016)
+	_check(not work._jobs[0].cancelled, "A first connection may take seconds")
+	work.configure(true, 0, true, true, true, false)
+	_check(work._jobs[0].cancelled, "The switch stops what is under way")
+	answer.call("cancelled")
+	settle.call()
+	await _frames(work, 4)
+	_check(work._jobs.is_empty(), "and nothing starts while it is off")
+	work.configure(true, 0)
+
+	# Behind an open film the small pictures go on and the folder's cover, a whole file, waits.
+	entries.clear()
+	entries.append({"id": base + "/cover.jpg", "cloud_id": "cover-id", "title": "cover.jpg", "kind": "image", "size": 12, "modified": 11, "uri": "cloud:/%s/cover.jpg" % base})
+	menu.scroll = 0.0
+	list.call()
+	work.covers_may_run = func() -> bool: return false
+	_check(work._visible_choices().is_empty(), "The cover waits for the film")
+	work.covers_may_run = func() -> bool: return true
+	_check(work._visible_choices().size() == 1 and not work._visible_choices()[0].has("thumb"), "and is read as before without one")
+	menu.free()
+
+func _folder_menu(fixture: Fixture, folder: String, count: int, section: int, script: GDScript = Menu) -> Menu:
+	var menu: Menu = script.new()
 	root.add_child(menu)
 	menu.set_process(false)
 	menu.platform = fixture
@@ -386,6 +539,64 @@ func _folder_menu(fixture: Fixture, folder: String, count: int, section: int) ->
 			"size": 2000000, "modified": 1, "thumb_item": {"identity": uri, "uri": uri, "version": "v1", "quality": 20}})
 	menu.thumbnail_prefetch.budget = TestBudget.new()
 	return menu
+
+## Pictures taken at a film's very opening are taken again once; the card then learns what the film is.
+func _check_better_frames(modern: bool) -> void:
+	var fixture := Fixture.new()
+	var fresh := Image.create_empty(320, 180, false, Image.FORMAT_RGB8)
+	fresh.fill(Color.GREEN)
+	fixture.payload = Cache.encode(fresh)
+	var menu := _folder_menu(fixture, FOLDER + "/Better%d" % int(modern), 6, Menu.Section.SMB, preload("res://scripts/modern_ui/library.gd"))
+	menu.ui_prefs.layout = "modern" if modern else "classic"
+	_check(menu.ui_prefs.modern() == modern, "The look asked for")
+	var work = menu.thumbnail_prefetch
+	var black := Image.create_empty(320, 180, false, Image.FORMAT_RGB8)
+	var films: Array = menu.rows.map(func(row): return str(row.uri))
+	# 0, 4: an old opening frame. 1: left by playing. 2: beside a picture of its own. 3, 5: nothing yet.
+	for n in [0, 1, 2, 4]: Cache.store(films[n], black, n != 1)
+	for n in [0, 1, 2, 4]: Cache._records[Cache.path_for(films[n]).get_file()].erase("take")
+	menu.rows[2].thumbnail_sidecar = {"uri": films[2].get_basename() + ".jpg", "size": 5}
+	_check(range(6).filter(func(n): return Cache.outdated(films[n])) == [0, 2, 4], "Only prefetched pictures from before count as old")
+	menu._tile(Menu.ROW_BASE, menu.rows[0], Vector2.ZERO)
+	var card: Dictionary = menu._buttons.back()
+	_check(card.thumbnail_badge[0].text == "1.9 MB", "Before the film is known the card has its size: " + card.thumbnail_badge[0].text)
+	var width: float = card.thumbnail_badge[1].mesh.size.x
+	await _frames(work)
+	work._view_at -= 1000
+	var read: Array[String] = []
+	for turn in 400:
+		work.tick(0.016)
+		_rested(work)
+		for job in work._jobs:
+			if job.writer >= 0 or read.has(job.item.uri): continue
+			read.append(job.item.uri)
+			# The fifth film gives nothing better.
+			fixture.results[job.id] = {"state": "missing", "reason": "no_frame"} if job.item.uri == films[4] else {"state": "ready",
+				"uri": job.item.uri, "size": 2000000, "facts": {"kind": "video", "width": 7680, "height": 3840, "fps": 60.0}}
+		_due(work)
+		Cache.poll()
+		await process_frame
+		if read.size() == 4 and work._jobs.is_empty(): break
+	_check(read == [films[3], films[5], films[0], films[4]], "Films without a picture come first, then the old ones: " + str(read.map(func(uri): return uri.get_file())))
+	_check(films.all(func(uri): return Cache.has(uri)) and Cache.has_played_picture(films[1]), "Every film has a picture, the played one its own")
+	_check(not Cache.outdated(films[0]) and not Cache.outdated(films[4]) and Cache.outdated(films[2]), "Each is taken again only once")
+	_check(Image.load_from_file(Cache.path_for(films[0])).get_pixel(160, 90).g > 0.5 and Image.load_from_file(Cache.path_for(films[4])).get_pixel(160, 90).g < 0.1,
+		"The better one replaces the old one, and the old one stays where there is none")
+	menu._update_thumbnail_buttons(films[0].sha1_text())
+	_check(card.thumbnail_badge[0].text == "8K · 1.9 MB" and card.thumbnail_badge[1].mesh.size.x > width, "The card on show says 8K: " + card.thumbnail_badge[0].text)
+	var left: float = card.thumbnail_badge[1].position.x - card.thumbnail_badge[1].mesh.size.x * 0.5
+	menu._buttons.clear()
+	menu._tile(Menu.ROW_BASE, menu.rows[0], Vector2.ZERO)
+	var again: Array = menu._buttons.back().thumbnail_badge
+	_check(again[0].text == card.thumbnail_badge[0].text and is_equal_approx(again[1].position.x - again[1].mesh.size.x * 0.5, left), "just as a card drawn anew")
+	# The number survives the index on disk.
+	Cache._flush_index()
+	Cache._read_index()
+	_check(int(Cache._index_result[Cache.path_for(films[0]).get_file()].get("take", 0)) == Cache.TAKE
+		and not Cache._index_result[Cache.path_for(films[2]).get_file()].has("take"), "The index keeps which rule a picture came from")
+	Cache._index_result.clear()
+	menu.free()
+	_better += 1
 
 ## Every picture of the folder, a few at a time, the page in view before the next one.
 func _check_whole_folder() -> void:
@@ -836,7 +1047,9 @@ func _check_preview_admission() -> void:
 	_check(player._library_preview_can_run(), "A paused and settled video leaves previews eligible")
 	player.recent_menu = Menu.new()
 	player.recent_menu.section = Menu.Section.CLOUD
-	_check(not player._library_preview_can_run(), "A paused player keeps its connection ahead of cloud covers")
+	_check(player._library_preview_can_run() and player._has_open_media(), "Behind a paused film a cloud drive's small pictures go on; covers_may_run holds the covers back")
+	player.video.requested_play = true
+	_check(not player._library_preview_can_run(), "and stop when it plays")
 	player.recent_menu.free()
 	# This fixture never enters the tree, so the photo viewer did not adopt its model.
 	player.photo.portrait_model.free()

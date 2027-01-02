@@ -29,6 +29,15 @@ class PhoneFormTest {
         assertEquals(200, form.handle("GET", "/${code.uppercase()}/", "", lan).status)
     }
 
+    @Test fun stepsAreWordsLinksAndCommandsToCopy() {
+        val spec = spec().put("steps", JSONArray().put(JSONObject().put("text", "Get <it>").put("copy", "https://example.com/a?b=1&c=2"))
+            .put(JSONObject().put("text", "Run").put("copy", "server.exe -m \"a b\"")).put(JSONObject().put("text", "Link").put("copy", "javascript:alert(1)")))
+        val form = form(); val page = form.handle("GET", "/" + form.open(spec), "", lan).body
+        assertTrue(page.contains("<li>Get &lt;it&gt;<br><a target=_blank rel=noreferrer href=\"https://example.com/a?b=1&amp;c=2\">"))
+        assertTrue(page.contains("<code>server.exe -m &quot;a b&quot;</code>") && page.contains("<code>javascript:alert(1)</code>"))
+        assertFalse(form().let { it.handle("GET", "/" + it.open(spec()), "", lan).body.contains("<ol>") })
+    }
+
     @Test fun submissionIsCleanedDeliveredOnceAndClosesTheForm() {
         val form = form(); val code = form.open(spec())
         val body = "provider=ollama&api_key=&model=" + "x".repeat(40) + "&style_custom=line+one%0D%0Aline%07two&extra=1"

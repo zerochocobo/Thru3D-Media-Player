@@ -652,7 +652,43 @@ func _rest_color(button: Dictionary) -> Color:
 
 ## [fill] as this button's hover: quieter under the eyes (UiTheme.eye_hover).
 func _hover_fill(button: Dictionary, fill: Color) -> Color:
-	return UiTheme.eye_hover(_rest_color(button), fill, button.get("hover_frame", false)) if _eyes_only(button.target) else fill
+	if not _eyes_only(button.target): return fill
+	var rest := _rest_color(button)
+	return UiTheme.eye_hover(rest, fill, button.get("hover_frame", false), UiTheme.color("panel") if rest.a >= 1.0 else _ground(button))
+
+## The colour a bare control (a slider, a reset, a choice in a tray) is drawn on. It may stand on a card
+## or a tray, lighter than the panel: a hover measured from the panel would sink into those.
+func _ground(button: Dictionary) -> Color:
+	# Looked up once: the buttons are made anew with every layout.
+	if not button.has("ground"): button["ground"] = _plate_under(button.node)
+	return button.ground.material_override.get_shader_parameter("surface_color") if is_instance_valid(button.ground) else UiTheme.color("panel")
+
+## The topmost filled plate under the middle of [face], among what is laid out with it: beside it, in
+## what holds it, or on the row it stands on (the tray of a row's choices).
+func _plate_under(face: MeshInstance3D) -> MeshInstance3D:
+	var best: MeshInstance3D
+	var level: Node = face.get_parent()
+	while level is Node3D and not best:
+		best = _top_plate(face, level.get_children() + [level])
+		if level == self: break
+		level = level.get_parent()
+	var inner := _top_plate(face, best.get_children()) if best else null
+	return inner if inner else best
+
+static func _top_plate(face: MeshInstance3D, plates: Array) -> MeshInstance3D:
+	var best: MeshInstance3D
+	var own := Vector2(face.material_override.render_priority, face.sorting_offset)
+	var top := Vector2(-INF, -INF)
+	for plate: Node in plates:
+		if plate == face or not plate is MeshInstance3D or not plate.visible or not plate.mesh is QuadMesh or not plate.material_override is ShaderMaterial: continue
+		var rank := Vector2(plate.material_override.render_priority, plate.sorting_offset)
+		if rank >= own or rank <= top: continue
+		var fill: Variant = plate.material_override.get_shader_parameter("surface_color")
+		if not fill is Color or fill.a < 0.05: continue
+		var at: Vector3 = plate.global_transform.affine_inverse() * face.global_position
+		if absf(at.x) > plate.mesh.size.x * 0.5 or absf(at.y) > plate.mesh.size.y * 0.5 or absf(at.z) > 0.05: continue
+		best = plate; top = rank
+	return best
 
 func update_pointer(hand: String, origin: Vector3, direction: Vector3, tracked: bool) -> void:
 	if not visible:
@@ -1439,11 +1475,11 @@ func _tab_dot(tab: Dictionary, shown: bool) -> MeshInstance3D:
 ## colour: a menu's own layer paints every translucent plate solid, so a faint wash of white is a white
 ## card in the headset, under white words.
 static func _card_tone() -> Color:
-	return Color(UiTheme.color("panel").lerp(Color.WHITE, 0.72 if UiTheme.light() else 0.07), 1.0)
+	return Color(UiTheme.color("panel").lerp(Color.WHITE, 0.72 if UiTheme.light() else 0.11 if UiTheme.glass else 0.07), 1.0)
 
 ## The fill of a control standing on a card. A dark card is as bright as TILE, so it goes further there.
 static func _card_fill() -> Color:
-	return UiTheme.color("tile") if UiTheme.light() else Color(UiTheme.color("panel").lerp(Color.WHITE, 0.16), 1.0)
+	return UiTheme.color("tile") if UiTheme.light() else Color(UiTheme.color("panel").lerp(Color.WHITE, 0.185 if UiTheme.glass else 0.16), 1.0)
 
 ## A strip of tabs between [from] and [to]. Each is [target, title, current, enabled] and as wide as its
 ## name asks for; when the names are too long together they all become smaller by the same measure.
@@ -1522,6 +1558,7 @@ func _quad(size: Vector2, location: Vector3, color: Color, priority: int) -> Mes
 	surface.shader = SURFACE
 	surface.render_priority = priority
 	surface.set_shader_parameter("surface_color", color)
+	surface.set_shader_parameter("glass", true)
 	var edge_color := UiTheme.color("hover_border")
 	surface.set_shader_parameter("hover_border", Vector3(edge_color.r, edge_color.g, edge_color.b))
 	surface.set_shader_parameter("surface_size", size)

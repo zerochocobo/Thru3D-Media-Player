@@ -4,7 +4,8 @@ Usage: python -I -X utf8 test_gallery.py [godot]
 
 Serves generated files with Range support on 127.0.0.1, then runs
 app/godot/tests/test_scene_gallery.gd headless against it: a whole download, a resumed one,
-a resumed one whose first half is wrong, a file the server no longer has, and a cancel.
+a resumed one whose first half is wrong, a file the server no longer has, and a cancel. Under /hub/ it
+behaves like a model hub: it sends on to another address, or is slow, silent, limited or without the file.
 """
 import hashlib
 import http.server
@@ -25,6 +26,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     requests = []
 
     def do_GET(self):
+        if self.path.startswith("/hub/"):
+            return self.hub(self.path.split("/")[2])
         path = os.path.join(SERVED, os.path.basename(self.path))
         Handler.requests.append((os.path.basename(self.path), self.headers.get("Range", "")))
         if not self.path.startswith("/scenes/") or not os.path.isfile(path):
@@ -60,6 +63,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except OSError:
                 return
 
+    def hub(self, kind):
+        name = os.path.basename(self.path)
+        Handler.requests.append(("hub/" + kind, self.headers.get("Range", "")))
+        if kind in ("moved", "away"):
+            self.send_response(302)
+            self.send_header("Location", "/scenes/" + name if kind == "moved" else "https://example.invalid/" + name)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif kind in ("missing", "limited"):
+            self.send_response(404 if kind == "missing" else 429)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif kind == "silent":
+            threading.Event().wait(8)
+            self.close_connection = True
+        else:   # slow: a little at a time, for ever
+            with open(os.path.join(SERVED, name), "rb") as fh:
+                data = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            for at in range(0, len(data), 4096):
+                try:
+                    self.wfile.write(data[at:at + 4096])
+                    threading.Event().wait(0.2)
+                except OSError:
+                    return
+
     def log_message(self, *_):
         pass
 
@@ -94,6 +125,9 @@ def main(godot):
     print("\n".join(lines))
     ranged = {name: value for name, value in Handler.requests if value}
     ok = result.returncode == 0 and any("0 failures" in line for line in lines) and "resumed.high.glb" in ranged
+    if not ranged.get("whole.high.glb"):
+        ok = False
+        print("FAIL the site after a slow hub did not carry on where it stopped")
     if "resumed.high.glb" not in ranged:
         print("FAIL the resumed download did not ask for a byte range")
     sys.exit(0 if ok else 1)

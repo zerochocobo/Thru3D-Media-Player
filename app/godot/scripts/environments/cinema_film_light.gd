@@ -37,8 +37,8 @@ const JUMP_CUT := 0.10
 ## real halls reflect far less than the bake, so a mid-grey frame lights at half.
 const REFERENCE := 0.36
 const MAX_GAIN := 2.0
-## With no film the blank screen throws no light; the house lights keep a dark
-## hall from going pitch black (see CinemaEnvironment.OFF_IDLE_LEVEL).
+## With no film the blank screen throws no light; with the house lights off as well only
+## the aisle lamps are left (see CinemaEnvironment._update_light_target).
 const IDLE_GLOW := Color.BLACK
 
 ## Smoothed, normalised linear colours for the three zones (shader inputs).

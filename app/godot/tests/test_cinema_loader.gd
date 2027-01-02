@@ -109,6 +109,7 @@ func _run() -> void:
 	_check(is_instance_valid(retained) and retained.is_inside_tree(), "All failed loads retain existing scene")
 	retained.free()
 	_check_house_lift()
+	_check_dark_stairs()
 	_finish()
 
 ## The livelier walls belong to the house lights alone: every named finish exists in its hall, and the
@@ -118,6 +119,7 @@ func _check_house_lift() -> void:
 	_check(Loader.Halls.HOUSE_LIFT.keys() == [Loader.Halls.GRAND, Loader.Halls.SCOPE, Loader.Halls.STUDIO, Loader.Halls.VHS], "All four halls have their lift")
 	for id: String in Loader.Halls.HOUSE_LIFT:
 		var lifts: Dictionary = Loader.Halls.HOUSE_LIFT[id]
+		var stored: float = Loader.Halls.HOUSE_STORED.get(id, 1.)
 		var room: Node3D = (load(Loader.Halls.path(id, "cinema.glb")) as PackedScene).instantiate()
 		Loader.apply_baked_surfaces(room, white, white, null, id)
 		var hall: MeshInstance3D = room.find_children("Hall", "MeshInstance3D", true, false)[0]
@@ -125,11 +127,44 @@ func _check_house_lift() -> void:
 		for surface in hall.mesh.get_surface_count():
 			var finish := hall.mesh.surface_get_material(surface).resource_name.get_slice(".", 0).trim_prefix("Hall")
 			var active := hall.get_active_material(surface) as ShaderMaterial
-			_check(active.get_shader_parameter("house_lift") == lifts.get(finish), "%s %s gets its own lift" % [id, finish])
-			_check(not lifts.has(finish) or active.get_shader_parameter("house_lift_start") == Loader.VIEWING_LIGHT_LEVELS.values().max(), "%s %s is not lifted for any viewing preset" % [id, finish])
+			if stored == 1.: _check(active.get_shader_parameter("house_lift") == lifts.get(finish), "%s %s gets its own lift" % [id, finish])
+			else:
+				# A map stored dim has to be put back on every finish, the metal of the rails too.
+				_check(active.shader.get_shader_uniform_list().any(func(u): return u.name == "house_lift"), "%s %s can be lifted" % [id, finish])
+				var seen: Vector3 = (Vector3.ONE + active.get_shader_parameter("house_lift")) * stored - Vector3.ONE
+				_check(seen.is_equal_approx(lifts.get(finish, Vector3.ZERO)), "%s %s is as bright as lit, with its own lift" % [id, finish])
+			_check((stored == 1. and not lifts.has(finish)) or active.get_shader_parameter("house_lift_start") == Loader.VIEWING_LIGHT_LEVELS.values().max(), "%s %s is not lifted for any viewing preset" % [id, finish])
 			found[finish] = true
 		_check(lifts.keys().all(func(key): return found.has(key)), "%s names only finishes it has" % id)
 		_check(lifts.values().all(func(v: Vector3): return minf(v.x, minf(v.y, v.z)) >= 0. and v[v.max_axis_index()] <= 2.5), "%s stays within reason" % id)
+		room.free()
+
+## With the house lights out the stairs alone stay lit. In the giant hall the line of light along the steps is part
+## of the finish of the lamps overhead: it keeps a little, they keep nothing.
+func _check_dark_stairs() -> void:
+	for id: String in [Loader.Halls.GRAND, Loader.Halls.SCOPE, Loader.Halls.STUDIO]:
+		var room: Node3D = (load(Loader.Halls.path(id, "cinema.glb")) as PackedScene).instantiate()
+		Loader.apply_seat_lighting(room, id)
+		var seen := {}
+		for node: MeshInstance3D in room.find_children("*", "MeshInstance3D", true, false):
+			for surface in node.mesh.get_surface_count():
+				var active := node.get_active_material(surface) as ShaderMaterial
+				if active == null or active.shader != Loader.FIXTURE_SHADER: continue
+				var finish := node.mesh.surface_get_material(surface).resource_name.get_slice(".", 0)
+				var line: Variant = active.get_shader_parameter("step_line")
+				var level: Variant = active.get_shader_parameter("lights_off_level")
+				seen[finish] = true
+				if finish in Loader.AISLE_FILM_LEVEL: _check(level != null and level > 0. and line == null, "%s %s stays lit in the dark" % [id, finish])
+				elif finish == "Star" and id == Loader.Halls.GRAND:
+					_check(line == Loader.STEP_LINE and line.y > 0. and line.y < .1 and level == null, "The line along the giant hall's steps keeps a little light")
+					var low := 0; var high := 0; var between := 0
+					for point: Vector3 in node.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]:
+						if point.y < line.x - 3.: low += 1
+						elif point.y > line.x + 3.: high += 1
+						else: between += 1
+					_check(low > 0 and high > 0 and between == 0, "Steps %d and lamps overhead %d are well apart" % [low, high])
+				else: _check(line == null and level == null, "%s %s goes out with the house" % [id, finish])
+		_check(seen.has("StepLed") and seen.has("Star"), "%s has lamps on its steps and overhead" % id)
 		room.free()
 
 func _reject_manifest(manifest: Dictionary, label: String, retained: Node3D) -> void:
@@ -148,7 +183,7 @@ func _set_path(data: Variant, path: Array, value: Variant) -> void:
 
 func _colored_surfaces_normalized(node: Node) -> bool:
 	var seats := false
-	var felt := false
+	var metal := false
 	var nodes := [node]
 	while not nodes.is_empty():
 		var current: Node = nodes.pop_back()
@@ -161,20 +196,18 @@ func _colored_surfaces_normalized(node: Node) -> bool:
 						seats = true
 						continue
 					if active is ShaderMaterial and active.shader == Loader.SURFACE_SHADER:
-						var original: Material = current.mesh.surface_get_material(surface)
-						var start: Variant = active.get_shader_parameter("panel_fill_start")
-						if original.resource_name.get_slice(".", 0) == "HallCloud":
-							if start != Loader.VIEWING_LIGHT_LEVELS.soft: return false
-							felt = true
-						else:
-							if start != null and start != 1.0: return false
-							for color: Color in arrays[Mesh.ARRAY_COLOR]:
-								if color != Color.WHITE: return false
+						for color: Color in arrays[Mesh.ARRAY_COLOR]:
+							if color != Color.WHITE: return false
+						continue
+					# The handrail keeps its normals there.
+					if active is ShaderMaterial and active.shader == Loader.METAL_SHADER:
+						if not active.get_shader_parameter("surroundings") is Texture2D: return false
+						metal = true
 						continue
 					var material := active as StandardMaterial3D
 					if material == null or not material.vertex_color_use_as_albedo: return false
 		for child in current.get_children(): nodes.append(child)
-	return seats and felt
+	return seats and metal
 
 func _write_bytes(path: String, bytes: PackedByteArray) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)

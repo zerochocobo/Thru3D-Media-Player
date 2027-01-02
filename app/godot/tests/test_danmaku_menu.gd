@@ -198,6 +198,29 @@ func panel(layout: String) -> void:
 	menu._activate(Source.CHANGE)
 	open_film("Other.mkv"); menu.refresh()
 	check(not page.opened, "Another film closes the page")
+	# A film nobody named: what was searched before, one press from being searched again, and each can be dropped.
+	menu._reset_navigation(); menu._danmaku_open = true
+	api.forget_searches(false)
+	for text in ["一", "二", "三", "四", "庆余年", "长安"]: api._note_search(text)
+	open_film("")
+	menu.refresh(); menu._activate(Source.CHANGE)
+	await settle(); menu.refresh()
+	check(page.opened and page.query == "长安" and not page.recent and not button(menu, Source.RECENT).is_empty(), "The last search is there, the others behind a button")
+	menu._activate(Source.RECENT)
+	check(page.recent and written(menu, "庆余年") and not button(menu, Source.FIRST + 3).is_empty() and button(menu, Source.FIRST + 4).is_empty() and not button(menu, Source.NEXT).is_empty(), "The earlier searches, in pages")
+	check(menu._tips.get(Source.RECENT, "") == "最近搜索" and menu._tips.get(Source.DROP, "") == "移除记录", "Both icons say what they are")
+	menu._activate(Source.NEXT)
+	menu._activate(Source.DROP + 1)
+	check(api.searches.size() == 5 and not api.searches.any(func(row): return row.text == "一") and page.recent, "The one pressed is dropped")
+	menu._activate(Source.PREV)
+	menu._activate(Source.FIRST + 1)
+	await settle(); menu.refresh()
+	check(page.query == "庆余年" and not page.recent and api.shows.size() >= 5 and api.searches[0].text == "庆余年" and api.searches.size() == 5, "Pressing one searches it")
+	menu._activate(Source.RECENT)
+	check(menu.navigate_back() and page.opened and not page.recent, "Back to what was found")
+	menu._activate(Source.RECENT)
+	while not api.searches.is_empty(): menu._activate(Source.DROP)
+	check(not page.recent and page.opened and button(menu, Source.RECENT).is_empty(), "Without any the button goes")
 	# An offer, a failure and a hidden film.
 	menu._reset_navigation(); menu._danmaku_open = true
 	service.matched = {"success": true, "isMatched": true, "matches": [{"episodeId": service.first + 2, "animeTitle": "庆余年 第二季(2024)【电视剧】from tencent", "episodeTitle": "【qq】 第3集"}]}

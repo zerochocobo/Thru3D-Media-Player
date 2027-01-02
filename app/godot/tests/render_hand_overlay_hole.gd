@@ -39,6 +39,9 @@ func run() -> void:
 	box(view, -0.6, -0.5, visuals._material)  # current hand material
 	box(view, 0.6, -0.5, old)                 # pre-fix opaque hand material
 	box(view, 0.0, -0.7, seat)                # opaque scene geometry in front of the menu
+	# The bundled translucent hand, alone and with another part of a hand right behind it.
+	box(view, -0.85, -0.5, visuals._hand_material)
+	box(view, 0.85, -0.5, visuals._hand_material); box(view, 0.85, -0.75, visuals._hand_material)
 	# A runtime/PICO controller model after its materials are prepared.
 	var runtime := StandardMaterial3D.new(); runtime.albedo_color = Color(0.4, 0.4, 0.4)
 	var controller := MeshInstance3D.new(); controller.mesh = BoxMesh.new(); controller.mesh.size = Vector3.ONE * 0.2
@@ -53,6 +56,12 @@ func run() -> void:
 	check(at.call(-0.6) > 0.99, "Hand model stays solid in front of an overlay menu hole")
 	check(at.call(-0.3) > 0.99, "Runtime controller model stays solid in front of an overlay menu hole")
 	check(at.call(0.6) < 0.01, "Control: the old opaque hand material is cut out by the hole")
+	# Premultiplied over the hole: the menu layer below shows through by exactly what the hand leaves.
+	var single: Color = image.get_pixel(int(640 - 0.85 / 1.2 * 640), 400)
+	var double: Color = image.get_pixel(int(640 + 0.85 / 1.2 * 640), 400)
+	check(single.a > 0.25 and single.a < 0.6, "Translucent hand lets the menu layer through (%.3f)" % single.a)
+	check(single.r <= single.a + 0.01 and single.g <= single.a + 0.01 and single.b <= single.a + 0.01, "Translucent hand leaves no scenery in the hole")
+	check(absf(single.a - double.a) < 0.02, "A finger in front of the palm shows one layer, not two (%.3f, %.3f)" % [single.a, double.a])
 	check(at.call(0.0) < 0.01, "Scene geometry still cannot hide an overlay menu")
 	check(at.call(-1.0) < 0.01, "Hole clears the eye buffer where nothing is in front")
 	view.free()

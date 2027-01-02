@@ -7,6 +7,7 @@ const MediaUri := preload("res://scripts/media_uri.gd")
 const Videos := preload("res://scripts/environments/cinema_desktop_files.gd").VIDEO_EXTENSIONS
 const Images := preload("res://pcvr/files.gd").IMAGE_EXTENSIONS
 const Captions := preload("res://pcvr/captions.gd")
+const PlaybackErrors := preload("res://scripts/playback_errors.gd")
 const CAP := {"navigation":["libraries"], "search":true, "sorts":["title","created_at"],
 	"facets":[], "filters":["watched"], "favorite_scope":"server", "home_layout":"libraries", "artwork":false}
 const ERROR := {"state":"error", "error":"Server unavailable"}
@@ -167,8 +168,21 @@ static func share_error(status: int) -> Dictionary:
 	match status:
 		1219: return {"state":"error","error":"Windows uses another account for this server. Sign out of Windows, then try again"}
 		5,86,1326,1909,1331: return {"state":"error","auth_required":true,"error":"Check the SMB account and permissions"}
-		53,67: return {"state":"error","error":"SMB server or share not found"}
+	if status in UNKNOWN: return {"state":"error","reason":"smb_no_answer","error":PlaybackErrors.REASONS.smb_no_answer}
 	return ERROR.duplicate()
+
+## Windows says the same of a share that is gone and of a computer that is off. Only the computer tells them apart:
+## it is asked for itself, unless it kept us waiting already.
+static func lost(status: int,a: Dictionary,began: int) -> Dictionary:
+	if status not in UNKNOWN or Time.get_ticks_msec()-began>5000: return share_error(status)
+	var there := _connect_share(place_of(a).get_slice("/",0),"",a.user,a.password)
+	if there!=0 and there!=TAKEN and not share_error(there).get("auth_required",false): return share_error(status)
+	return {"state":"error","reason":"smb_share_missing","error":PlaybackErrors.REASONS.smb_share_missing}
+
+## Why nothing can be listed in a share that no account was named for.
+static func _shut(a: Dictionary,root: String,began: int) -> Dictionary:
+	if Time.get_ticks_msec()-began>5000: return share_error(UNKNOWN[0])
+	return lost(_connect_share(root.get_slice("/",2),root.get_slice("/",3),a.user,a.password),a,began)
 
 ## A share saved by its address and a name is found again when the router gives its server another address.
 ## Until a connection breaks, nothing is asked. By the record and the address it was saved with.
@@ -243,9 +257,10 @@ static func smb_root(a: Dictionary, relative: String, failure: Dictionary = {}) 
 	if not relative.is_empty() and not safe_path(relative): return ""
 	var full := "//" + place_of(a) + ("" if relative.is_empty() else "/" + relative)
 	if not a.user.is_empty():
+		var began := Time.get_ticks_msec()
 		var status := _join(a,full)
 		if status!=0:
-			failure.merge(share_error(status),true)
+			failure.merge(lost(status,a,began),true)
 			return ""
 		full = "//" + place_of(a) + ("" if relative.is_empty() else "/" + relative)
 	return full
@@ -316,6 +331,7 @@ static func other_spellings(a: Dictionary,server: String) -> Array[String]:
 
 static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 	var failure := {}
+	var began := Time.get_ticks_msec()
 	var root := smb_root(a,path,failure)
 	if root.is_empty(): return ERROR if failure.is_empty() else failure
 	var rows := []
@@ -323,10 +339,10 @@ static func smb(a: Dictionary, path: String, subtitle: bool) -> Dictionary:
 		var network = ClassDB.instantiate("PcvrStorage")
 		for name in network.shares(root.replace("/","\\")):
 			if valid_part(name): rows.append(directory_entry(name,name,true,"",0,false))
-		return listed(rows) if not rows.is_empty() else ERROR
+		return listed(rows) if not rows.is_empty() else _shut(a,root,began)
 	var storage = ClassDB.instantiate("PcvrStorage")
 	var folder := DirAccess.open(root)
-	if not folder or folder.list_dir_begin() != OK: return ERROR
+	if not folder or folder.list_dir_begin() != OK: return _shut(a,root,began)
 	var dates: Dictionary = storage.folder_dates(root) if storage.has_method("folder_dates") else {}
 	var name := folder.get_next()
 	while not name.is_empty():
@@ -457,11 +473,13 @@ static func resolve(a: Dictionary, uri: String, service: RefCounted = null, why 
 	var relative := uri.substr(prefix.length())
 	if scheme == "smb":
 		var told := {}
+		var began := Time.get_ticks_msec()
 		var local := smb_root(a,relative,told)
 		if not local.is_empty() and FileAccess.file_exists(local): return {"file":local}
 		why.kind = "source"
-		why.reason = "access_denied" if told.get("auth_required",false) else \
-			"not_found" if not local.is_empty() and DirAccess.dir_exists_absolute(local.get_base_dir()) else "connection_failed"
+		var folder := not local.is_empty() and DirAccess.dir_exists_absolute(local.get_base_dir())
+		if not local.is_empty() and not folder: told = _shut(a,local,began)
+		why.reason = "access_denied" if told.get("auth_required",false) else "not_found" if folder else told.get("reason","connection_failed")
 		return {}
 	if scheme == "cloud" and a.kind == "cloud":
 		var path := MediaUri.decode_path(relative)

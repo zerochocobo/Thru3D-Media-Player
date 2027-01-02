@@ -35,7 +35,7 @@ func _run() -> void:
 	menu.position.y = -0.45
 	var cases := [
 		["flat_off", 0, false, "green"], ["vr180_off", 1, false, "green"],
-		["vr180_on", 1, true, "green"], ["flat_on_blue", 0, true, "blue"]]
+		["vr180_on", 1, true, "green"], ["flat_on_blue", 0, true, "blue"], ["flat_on_black", 0, true, "black"], ["flat_on_picked", 0, true, "picked"]]
 	for lang in I18n.ids():
 		I18n.use(lang)
 		for item in cases:
@@ -44,6 +44,8 @@ func _run() -> void:
 			state.stereo = item[1] != 0
 			state.chroma_requested = item[2]
 			state.chroma_preset = item[3]
+			state.chroma_active = item[2]
+			state.chroma_picked = Color(0.09, 0.27, 0.13) if item[3] == "picked" else null
 			menu._mode_open = true
 			menu.refresh()
 			menu._hover = {}

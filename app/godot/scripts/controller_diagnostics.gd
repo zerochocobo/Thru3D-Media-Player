@@ -100,6 +100,12 @@ func godot_input(now: int, event: InputEvent) -> void:
 	data["layer"] = "godot"; data["device"] = event.device
 	external(now, data)
 
+## The system keyboard's replay of a whole text for every letter: a count, never an event each.
+func replayed_key(event: InputEventKey) -> void:
+	if not enabled() or not event.pressed: return
+	var key := "keyboard/replay/" + ("Backspace" if event.keycode == KEY_BACKSPACE else "printable")
+	external_seen[key] = int(external_seen.get(key, 0)) + 1
+
 func joypad_connection(now: int, device: int, connected: bool, guid: String, known: bool) -> void:
 	external(now, {"kind": "device", "layer": "godot", "event": "added" if connected else "removed",
 		"device": device, "guid": guid, "known": known})

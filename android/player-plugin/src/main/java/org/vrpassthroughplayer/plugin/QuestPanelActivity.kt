@@ -2,6 +2,7 @@ package org.vrpassthroughplayer.plugin
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.SpannableString
@@ -136,6 +138,7 @@ class QuestPanelActivity : Activity() {
     private lateinit var strengthValue: TextView
     private lateinit var strengthPanel: View
     private lateinit var strengthBar: SeekBar
+    private lateinit var eyeButtons: List<TextView>
 
     private var video: WindowVideo? = null
     private var player: WindowPlayer? = null
@@ -160,6 +163,7 @@ class QuestPanelActivity : Activity() {
     private var sequential: Boolean? = null // its frames alternate between the eyes; null: not looked at yet
     private var remember = true
     private var strengthChosen: Float? = null // here, for this film
+    private var eyesChosen: Int? = null // here, for the whole app
     private var lease = "" // the address of a network film's stream
     private var reopened = false // after its stream broke off, once
     private var reopenedAt = 0.0
@@ -181,6 +185,17 @@ class QuestPanelActivity : Activity() {
     private var subtitleChosen = false // here, by the user: the immersive app then shows the same
     private var subtitleAccess = false // subtitle files beside the videos were readable
     private var held = false
+    private val arrival = WindowArrival()
+    private var interrupted = false // it played when the system hid the window that had just opened
+    private val callBack: Runnable = Runnable {
+        val now = SystemClock.elapsedRealtime()
+        if (visible || leaving || isFinishing || isDestroyed || !getSystemService(PowerManager::class.java).isInteractive || immersiveInFront() || !arrival.callBack(now)) return@Runnable
+        // A warning, so that it is in the diagnostic log: that has only those of this process.
+        Log.w(TAG, "the system hid the window that just opened, calling it back held=$held")
+        startActivity(Intent(this, QuestPanelActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra(AGAIN, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        waitForReturn()
+    }
     private val prefs by lazy { getSharedPreferences("window", Context.MODE_PRIVATE) }
 
     private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -253,8 +268,18 @@ class QuestPanelActivity : Activity() {
         else registerReceiver(receiver, IntentFilter(action))
     }
 
+    private fun waitForReturn() { root.removeCallbacks(callBack); root.postDelayed(callBack, WindowArrival.WAIT_MS) }
+    private fun immersiveInFront() = getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty()
+        .any { it.processName == packageName && it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra(AGAIN, false)) { // its own call: the film it was given is still here
+            val waiting = held
+            held = false
+            if (visible && waiting) begin()
+            return
+        }
         setIntent(intent)
         val held = held
         receive(intent)
@@ -265,7 +290,7 @@ class QuestPanelActivity : Activity() {
             build()
             showLibrary(keepPlace = true)
         }
-        if (visible) { if (held) begin() else openArriving() }
+        if (visible && !this.held) { if (held) begin() else openArriving() }
     }
 
     private fun receive(intent: Intent) {
@@ -273,9 +298,10 @@ class QuestPanelActivity : Activity() {
         held = false
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         held = intent.getBooleanExtra(HOLD, false)
+        if (held) { arrival.opened(SystemClock.elapsedRealtime()); interrupted = false }
         val sent = intent.getStringExtra(FILM)
         // The settings stay here; which book was read does not.
-        if (sent != null && WindowSubtitleRule.parse(sent) != null) prefs.edit().putString(RULE, JSONObject(sent).apply { remove("book") }.toString()).apply()
+        if (sent != null && WindowSubtitleRule.parse(sent) != null) prefs.edit().putString(RULE, JSONObject(sent).apply { remove("book") }.toString()).apply().also { eyesChosen = null }
         arriving = WindowFilm.parse(sent)
         arrivingBook = WindowBook.parse(sent)
     }
@@ -307,6 +333,11 @@ class QuestPanelActivity : Activity() {
         refresh()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (interrupted) { interrupted = false; setPlaying(true) }
+    }
+
     override fun onPause() {
         note()
         super.onPause()
@@ -315,6 +346,7 @@ class QuestPanelActivity : Activity() {
     // Another window beside this one takes the input focus, not the picture: only onStop pauses.
     override fun onStop() {
         visible = false
+        if (!leaving && !isFinishing && arrival.early(SystemClock.elapsedRealtime())) { interrupted = interrupted || wantsPlay; waitForReturn() }
         setPlaying(false)
         reader.quiet()
         note()
@@ -332,6 +364,7 @@ class QuestPanelActivity : Activity() {
         unregisterReceiver(taken)
         closeVideo()
         reader.release()
+        root.removeCallbacks(callBack)
         loader.shutdownNow()
         reports.execute { remote.close() }
         reports.shutdown()
@@ -382,7 +415,7 @@ class QuestPanelActivity : Activity() {
     }
 
     private fun leave(film: WindowFilm?, book: WindowBook?) {
-        val left = WindowLeft(film?.let(::withPassed), book?.back(), readBefore())
+        val left = WindowLeft(film?.let(::withPassed), book?.back(), readBefore(), eyesChosen)
         if (left.empty) return
         runCatching { left.leave(filesDir, SystemClock.elapsedRealtime()) }.onFailure { Log.w(TAG, "film or book not handed over", it) }
     }
@@ -907,7 +940,7 @@ class QuestPanelActivity : Activity() {
         })
         strengthBar = style.slider().apply {
             min = 5
-            max = 250
+            max = 300
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(bar: SeekBar) {}
                 override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) { if (user) setStrength(value / 100f) }
@@ -915,12 +948,33 @@ class QuestPanelActivity : Activity() {
             })
         }
         strengthValue = style.text(16f, bold = true).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL; minWidth = dp(52) }
-        strengthPanel = popups.add(style.row().apply {
-            addView(style.text(16f).apply { text = t("3D strength", "3D强度"); setPadding(dp(12), 0, dp(4), 0) })
-            addView(strengthBar, LinearLayout.LayoutParams(0, dp(48), 1f))
-            addView(strengthValue, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(12) })
+        // As in the immersive app (depth_eyes.gd), in its words.
+        eyeButtons = listOf(
+            Triple("Both eyes", "双眼", t("Both eyes' pictures move, half each. The stretched strips beside people are at their narrowest.", "左右眼画面各移动一半，人物旁边拉伸的部分最窄。")),
+            Triple("Left eye", "左眼", t("Only the left eye's picture moves, and the right eye sees the original. The stretched strips are twice as wide, in the left eye only.", "只移动左眼画面，右眼看到原画面。拉伸的部分宽一倍，只出现在左眼。")),
+            Triple("Right eye", "右眼", t("Only the right eye's picture moves, and the left eye sees the original. The stretched strips are twice as wide, in the right eye only.", "只移动右眼画面，左眼看到原画面。拉伸的部分宽一倍，只出现在右眼。")),
+        ).mapIndexed { index, (english, simplified, hint) ->
+            style.text(15f).apply {
+                text = t(english, simplified)
+                gravity = Gravity.CENTER
+                setPadding(dp(6), 0, dp(6), 0)
+                style.tip(this, hint)
+                setOnClickListener { setEyes(index) }
+            }
+        }
+        strengthPanel = popups.add(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(style.row().apply {
+                addView(style.text(16f).apply { text = t("3D strength", "3D强度"); setPadding(dp(12), 0, dp(4), 0) })
+                addView(strengthBar, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(strengthValue, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(12) })
+            })
+            addView(style.row().apply {
+                addView(style.text(16f).apply { text = t("3D shift", "立体变动"); setPadding(dp(12), 0, dp(8), 0) })
+                for (button in eyeButtons) addView(button, LinearLayout.LayoutParams(0, dp(48), 1f))
+            })
         })
-        strengthPanel.layoutParams.width = dp(440)
+        strengthPanel.layoutParams.width = dp(520)
         popups.room = { Rect(controls.left, header.bottom + dp(8), controls.right, controls.top - dp(10)) }
 
         val edge = dp(WindowStyle.EDGE)
@@ -1335,6 +1389,21 @@ class QuestPanelActivity : Activity() {
         strengthBar.progress = percent
         strengthButton.text = "$percent%"
         strengthValue.text = "$percent%"
+        syncEyes()
+    }
+    private fun syncEyes() {
+        for ((index, button) in eyeButtons.withIndex()) {
+            button.isSelected = index == depthView().eyes
+            style.opened(button, button.isSelected, Color.TRANSPARENT)
+        }
+    }
+    /** One choice for everything made 3D: the immersive app takes it over, with or without a film. */
+    private fun setEyes(value: Int) {
+        changeRule { rule -> (rule.optJSONObject("depth_view") ?: return@changeRule).put("eyes", value) }
+        eyesChosen = value
+        depth?.eyes(value)
+        syncEyes()
+        report()
     }
     private fun setStrength(value: Float) {
         strengthChosen = value
@@ -1497,6 +1566,7 @@ class QuestPanelActivity : Activity() {
             .put("folder_field", centre(folderField)).put("folder_rows", JSONArray((0 until folderRows.childCount).map { centre(folderRows.getChildAt(it)) }))
             .put("title", title.text).put("depth_of_trail", trail.size).put("loading", trail.lastOrNull()?.loading == true).put("notice", if (notice.isShown) noticeText.text else "")
             .put("entries", JSONArray(shown.take(40).map { it.title })).put("cards", JSONArray((0 until grid.childCount).map { centre(grid.getChildAt(it)) })).put("first_card", grid.firstVisiblePosition).put("entry_count", shown.size)
+            .put("eyes", depthView().eyes).put("eye_buttons", JSONArray(eyeButtons.map(::centre)))
             .put("strength", strengthButton.text).put("strength_button", centre(strengthButton)).put("strength_bar", Rect().let { if (strengthBar.isShown && strengthBar.getGlobalVisibleRect(it)) JSONArray(listOf(it.left, it.top, it.right, it.bottom)) else JSONArray() })
             .put("subtitle_button", centre(subtitleButton)).put("subtitle_rows", JSONArray((0 until subtitleRows.childCount).map { centre(subtitleRows.getChildAt(it)) })).toString()
         if (isDestroyed || latest.getAndSet(text) != null) return // the one on its way takes this along
@@ -1515,6 +1585,7 @@ class QuestPanelActivity : Activity() {
     companion object {
         const val FILM = "film"
         const val HOLD = "hold" // PICO opens the window twice: nothing yet, the real call follows
+        private const val AGAIN = "again" // this window's own call, see WindowArrival
         const val CLOSE = "org.vrpassthroughplayer.CLOSE_WINDOW"
         private const val CUT_SECONDS = 5.0
         private const val BARS_MS = 3000L

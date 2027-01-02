@@ -87,6 +87,11 @@ func geometry_checks() -> void:
 				photo.finish_transition()
 
 func input_checks() -> void:
+	# As over a film: with no menu up, a corner is the controls' until a plain grip shows the ray.
+	photo.set_screen_rotation(0); aim("right_hand")
+	check(not main.screen_rotation_control.visible and not main._try_screen_rotation("right_hand") and main._grab.is_empty(), "A hidden ray does not turn the picture")
+	for hand in ["left_hand", "right_hand"]: main._reveal_ray(hand)
+	check(main._ray_reveal.size() == 2, "A grip shows the ray over a picture")
 	for hand in ["left_hand", "right_hand"]:
 		for curve in [0.0,.7]:
 			for angle in [0.0,90.0,180.0,270.0]:

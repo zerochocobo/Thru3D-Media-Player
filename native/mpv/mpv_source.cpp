@@ -192,9 +192,8 @@ MainVideoTrack main_video_track(mpv_handle* core) {
     return main;
 }
 
-// MediaCodec KEY_OPERATING_RATE for this file: the fastest video track's frame rate, rounded up
-// (59.94 -> 60), as ExoPlayer configures it, plus KEY_FRAME_RATE (exact). Unknown rates leave both
-// unset; priority stays real time.
+// MediaCodec KEY_OPERATING_RATE for this file (decoder_operating_rate, from the fastest video track),
+// plus KEY_FRAME_RATE (exact). Unknown rates leave both unset; priority stays real time.
 void set_decoder_rate(mpv_handle* core, quest::FelStream* fel) {
     int64_t count = 0;
     double fps = 0.0;
@@ -212,7 +211,8 @@ void set_decoder_rate(mpv_handle* core, quest::FelStream* fel) {
         }
     }
     std::string options = "priority=0";
-    int rate = fps >= 1.0 && fps <= 240.0 ? static_cast<int>(std::ceil(fps - 0.01)) : 0;
+    const auto main = main_video_track(core);
+    int rate = quest::decoder_operating_rate(fps, main.codec, main.width, main.height);
 #ifndef NDEBUG
     // Device probes of the decoder fallback: force a rate the decoder cannot sustain.
     char forced[PROP_VALUE_MAX] = {};
@@ -530,6 +530,7 @@ struct Source final {
     std::string queue_track;
     using PgsRead = int (*)(mpv_handle*, int, int, double, quest_mpv_pgs_callback, void*);
     PgsRead pgs_read = nullptr; // control thread; optional independently versioned API
+    std::atomic<double> caption_eye_shape{0.0}; // one eye's picture of a full-size 3D film; see pgs_canvas
     quest::PgsImage pgs_image; // control thread only
     uint64_t pgs_version = 0, pgs_epoch = 0, pgs_command = 0;
     int pgs_track = 0;
@@ -846,11 +847,9 @@ struct Source final {
             clear_pgs(); return;
         }
         const int width = static_cast<int>(packed >> 32), height = static_cast<int>(packed & 0xffffffffu);
-        const double scale = std::min({1.0, 1920.0/width, 1920.0/height});
-        const int cw = std::max(1, static_cast<int>(std::lround(width*scale)));
-        const int ch = std::max(1, static_cast<int>(std::lround(height*scale)));
+        const auto canvas = quest::pgs_canvas(width, height, caption_eye_shape.load());
         pgs_copy_failed = false;
-        if (pgs_read(core, cw, ch, pts, pgs_callback, this) < 0 || pgs_copy_failed) clear_pgs();
+        if (pgs_read(core, canvas.width, canvas.height, pts, pgs_callback, this) < 0 || pgs_copy_failed) clear_pgs();
     }
     int add_subtitle_file(mpv_handle* core, const SubtitleFile& file) {
         const bool selected = file.replace_id > 0 && property(core, "sid") == std::to_string(file.replace_id);
@@ -3541,6 +3540,16 @@ Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setAudioDelay(JNIEnv* env, j
         auto source = find(handle); std::lock_guard<std::mutex> lock(source->commands_mutex);
         if (source->closing.load()) return JNI_FALSE;
         source->desired_audio_delay = seconds; source->audio_delay_dirty = true; source->wake.notify_one();
+        return JNI_TRUE;
+    } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setSubtitlePicture(JNIEnv* env, jclass, jlong handle, jdouble eye_shape) {
+    try {
+        if (!std::isfinite(eye_shape) || eye_shape < 0.0) return JNI_FALSE;
+        auto source = find(handle);
+        if (source->closing.load()) return JNI_FALSE;
+        source->caption_eye_shape.store(eye_shape); source->wake.notify_one();
         return JNI_TRUE;
     } catch (const std::exception& failure) { error(env, failure); return JNI_FALSE; }
 }

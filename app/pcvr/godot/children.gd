@@ -6,8 +6,8 @@ static var _mutex := Mutex.new()
 static var _started := {}
 
 static func start(program: String,args := PackedStringArray()) -> Dictionary:
+	_mutex.lock() # one at a time: a program started in between would hold the other's pipes open
 	var child := OS.execute_with_pipe(program,args,true)
-	_mutex.lock()
 	for pid in _started.keys():
 		if not OS.is_process_running(pid):
 			_started.erase(pid)

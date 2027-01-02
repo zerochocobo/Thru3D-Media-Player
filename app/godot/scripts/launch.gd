@@ -1,12 +1,13 @@
 extends Node3D
-## The first scene: puts the logo and a loading ring in front of the viewer, then loads the player.
+## The first scene: puts the logo and a progress bar in front of the viewer, then loads the player.
 ## Compiling the player's scripts takes about ten seconds on a headset. As the first scene the player
 ## left the headset black meanwhile; Meta (VRC.Quest.Performance.3) wants a head-tracked picture or a
 ## loading sign within 4 seconds of launch and PICO (PXRC-Performance-R3004) one within 5.
 ## Every script preloaded here delays that first picture: keep the list short.
 const MainLogo := preload("res://scripts/main_logo.gd")
 const LogoLayer := preload("res://scripts/logo_layer.gd")
-const BusyRing := preload("res://scripts/ui_busy_ring.gd")
+const LaunchProgress := preload("res://scripts/launch_progress.gd")
+const I18n := preload("res://scripts/i18n.gd")
 const Display := preload("res://scripts/xr_display.gd")
 const Quality := preload("res://scripts/display_quality.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
@@ -16,7 +17,6 @@ const PlatformMethods := preload("res://scripts/platform_methods.gd")
 const PLAYER := "res://scenes/main.tscn"
 const SETTINGS_PATH := "user://player_settings.cfg"
 const DISTANCE := 1.8
-const RING_BELOW := 0.25
 ## The logo stays put in the room and comes back in front once the viewer has turned away from it.
 const FOLLOW_DEGREES := 35.0
 const FOLLOW_SECONDS := 0.4
@@ -27,9 +27,11 @@ static var presented := 0.0
 var display := Display.new()
 var camera: XRCamera3D
 var board: Node3D
+var progress: LaunchProgress
 var _placed := false
 var _following := false
 var _loading := false
+var _frames := 0
 
 func _ready() -> void:
 	if not _shows_in_headset():
@@ -49,12 +51,14 @@ func _ready() -> void:
 	add_child(board)
 	var logo := MainLogo.new()
 	board.add_child(logo)
-	var ring := BusyRing.create(board, 0.1, Color(1, 1, 1, 0.85))
-	ring.position = Vector3(0, -RING_BELOW, 0)
-	ring.show()
+	var settings := ConfigFile.new()
+	settings.load(SETTINGS_PATH)
+	I18n.use(str(settings.get_value("ui", "language", "auto")))
+	LaunchProgress.restart()
+	LaunchProgress.enter(LaunchProgress.PROGRAM)
+	progress = LaunchProgress.new()
+	board.add_child(progress)
 	if not _is_preview():
-		var settings := ConfigFile.new()
-		settings.load(SETTINGS_PATH)
 		var low_end := Quality.gpu_tier(RenderingServer.get_video_adapter_name()) == Quality.GpuTier.ADRENO_BELOW_700
 		# The eye buffers are built once: the player must find the size and MSAA it asks for.
 		Quality.prepare_eyes(display, settings, low_end)
@@ -65,6 +69,7 @@ func _ready() -> void:
 			return
 		LogoLayer.wanted = true
 		LogoLayer.over(logo, origin, MainLogo.TEXTURE)
+		progress.sharpen(origin)
 	else:
 		camera.position.y = 1.6
 		display.configure(get_viewport(), world.environment, null, true)
@@ -72,6 +77,11 @@ func _ready() -> void:
 	if not _loading: _enter.call_deferred(null)
 
 func _process(delta: float) -> void:
+	if progress:
+		LaunchProgress.advance(delta)
+		_frames += 1
+		# The first picture does not wait for the system font.
+		if _frames > 2: progress.refresh()
 	if not _loading: return
 	if display.preview or (display.session_state == "session_focussed" and _head_tracked()):
 		if presented == 0.0: DiagnosticLog.record("launch_presented", {"ms": Time.get_ticks_msec()})
@@ -92,6 +102,7 @@ func _enter_now() -> void:
 
 ## Without a loaded scene the player is loaded in one go, as before this scene existed.
 func _enter(player: PackedScene) -> void:
+	LaunchProgress.enter(LaunchProgress.BUILD)
 	if player == null: player = load(PLAYER)
 	_hand_over.call_deferred(player.instantiate())
 

@@ -80,6 +80,9 @@ class Video extends RefCounted:
 	var cast_token := 0
 	var _web_handoff := false
 	const DepthStrength := preload("res://scripts/depth_strength.gd")
+	const DepthEyes := preload("res://scripts/depth_eyes.gd")
+	var mirrored := Vector2i.ZERO
+	func active_mirror() -> Vector2i: return mirrored
 	var preferred_depth_strength := 0.5
 	func set_depth_strength(value: float) -> bool: depth_strength = value; log.append(["strength", value]); return true
 	func _remember_mode() -> void: log.append("remembered")
@@ -185,6 +188,8 @@ class Host extends Node:
 	func _input_focused() -> bool: return focused
 	func _on_library_chosen(uri: String, title: String) -> void: opened = [uri, title, video.resume_override.duplicate()]; exact = video.exact_start; video.requested_play = true; video_queue.assign(listed)
 	func _has_open_media() -> bool: return playing
+	var eyes := ""
+	func _set_depth_eyes(value: Variant) -> void: eyes = value
 
 var checks := 0
 var failed := false
@@ -297,7 +302,12 @@ func check_player(host: Host, hybrid: Node, bridge: Bridge, session: Dictionary)
 			bridge.calls = 0
 			check(film.uri == video.local_uri and film.name == "a.mp4" and int(film.position_ms) == 61250 and film.playing and int(film.audio) == 2, "film carried")
 			check(film.depth == false and is_equal_approx(film.depth_view.strength, 0.5) and is_equal_approx(film.depth_view.convergence, 0.32)
-				and film.depth_view.stretch and film.depth_view.steady and film.depth_view.fade and int(film.depth_view.motion) == 3 and film.depth_view.cpu and film.depth_view.own, "2D to 3D settings carried")
+				and film.depth_view.stretch and film.depth_view.steady and film.depth_view.fade and int(film.depth_view.motion) == 3 and film.depth_view.cpu and film.depth_view.own and int(film.depth_view.eyes) == 0, "2D to 3D settings carried")
+			video.DepthEyes.current = "left"
+			check(int(hybrid._depth_view().eyes) == 1, "the eye that moves is carried")
+			video.mirrored = Vector2i(1, 0)
+			check(int(hybrid._depth_view().eyes) == 1, "the window shows a flipped film as it is, so the viewer's eye stays the same")
+			video.mirrored = Vector2i.ZERO; video.DepthEyes.current = "both"
 			check(film.subtitle_rule.auto and film.subtitle_rule.order == ["ja", "zh"] and film.subtitle_rule.reading is String, "subtitle settings carried")
 			check(film.colors.size() == 12 and film.colors.values().all(func(hex): return hex.length() == 6 and hex.is_valid_hex_number()) and film.colors.panel == Hybrid.UiTheme.color("panel").to_html(false), "colours carried")
 	check_sound_sent(host, hybrid, bridge, bar)
@@ -443,7 +453,7 @@ func check_depth_back(host: Host, hybrid: Node, film: Dictionary) -> void:
 	video.parked = true; video.log.clear()
 	hybrid.receive(film.merged({"depth": false, "depth_strength": 9.0}))
 	for frame in 3: hybrid._process(0.1)
-	check(video.log == [["unpark", 75000, true]] and is_equal_approx(video.preferred_depth_strength, 2.5), "not on a film that is flat now")
+	check(video.log == [["unpark", 75000, true]] and is_equal_approx(video.preferred_depth_strength, 3.0), "not on a film that is flat now")
 	video.depth_strength = 0.5; video.preferred_depth_strength = 0.5; video.log.clear()
 	host.playing = false
 	hybrid.receive(film.merged({"depth": true}))
@@ -528,6 +538,13 @@ func check_return(host: Host, hybrid: Node, bridge: Bridge) -> void:
 			check(video.log.is_empty() and video.requested_play and host.opened.is_empty(), "the playing film stays %s %s" % [open, uri])
 			check(video.recent_files.saved.is_empty() == (uri == video.local_uri), "only another film keeps its place")
 			check(bridge.returned.is_empty(), "nothing is left for later")
+	check(host.eyes.is_empty(), "nothing was said about the eyes")
+	for sent in [[film.merged({"depth_eyes": 2}), "right"], [{"depth_eyes": 1}, "left"], [{"depth_eyes": 0}, "both"]]: # with a film, and without one
+		hybrid.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		bridge.returned = JSON.stringify(sent[0])
+		for frame in 3: hybrid._process(0.1)
+		check(host.eyes == sent[1], "the eye chosen in the window holds for the whole app: %s" % sent[1])
+	video.recent_files.saved.clear(); video.log.clear()
 	check_subtitles_back(host, hybrid, film)
 	check_depth_back(host, hybrid, film)
 	video.recent_files.saved.clear()

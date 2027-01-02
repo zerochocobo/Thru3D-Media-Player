@@ -110,9 +110,10 @@ class PlaybackFailureTest {
             val smb = IOException("Read failed", org.codelibs.jcifs.smb.impl.SmbException(status, false))
             return PlaybackFailure.report("MPV_FRAME_PIPELINE_FAILED", PlaybackFailureException(native), "output", PlaybackFailure.from(smb, "reading"))
         }
-        for (status in listOf(0xC0000022.toInt(), 0xC000006D.toInt())) {
+        // 3T4AYXQJ: the file is kept from the account, as against the sign-in being refused.
+        for ((status, reason) in listOf(0xC0000022.toInt() to "smb_file_denied", 0xC000006D.toInt() to "access_denied")) {
             val refused = report(status)
-            assertEquals("access_denied", refused.getString("reason"))
+            assertEquals(reason, refused.getString("reason"))
             assertEquals("reading", refused.getString("stage"))
             assertEquals("SMB 0x%08X".format(status), refused.getString("source_code"))
             assertEquals(0, refused.getInt("http_status"))
@@ -299,7 +300,7 @@ class PlaybackFailureTest {
     }
 
     @Test fun aFileGoneFromTheShareIsNotFound() {
-        for (status in listOf(0xC0000034, 0xC000003A, 0xC000000F, 0xC00000CC)) {
+        for (status in listOf(0xC0000034, 0xC000003A, 0xC000000F)) {
             val smb = IOException("Read failed", org.codelibs.jcifs.smb.impl.SmbException(status.toInt(), false))
             val failure = PlaybackFailure.from(smb)
             assertEquals("not_found", failure.reason)
@@ -339,6 +340,48 @@ class PlaybackFailureTest {
         assertTrue(SmbNetworks.apart("failed to connect to nas.local/192.168.1.5 (port 445) from /172.20.10.2 (port 1) after 5000ms: isConnected failed: EHOSTUNREACH (No route to host)") { 28 })
         // Without an interface of that address nothing is claimed.
         assertFalse(SmbNetworks.apart(failed("192.168.45.1", "172.31.255.254")))
+    }
+    /** XPA4UJ6D, X7AVUWXU (the words are theirs), KHNWN6GJ, 3T4AYXQJ. */
+    @Test fun aComputerAShareAndAFileEachHaveTheirOwnReason() {
+        fun reason(error: Throwable, stage: String = "resolving") = PlaybackFailure.from(error, stage).reason
+        fun connecting(rest: String) = java.net.ConnectException("failed to connect to /192.168.50.99 (port 445) from /192.168.50.70 (port 55030) after 5000ms$rest")
+        fun smb(status: Long, cause: Throwable? = null) = org.codelibs.jcifs.smb.impl.SmbException(status.toInt(), cause)
+        val unreachable = connecting(": isConnected failed: EHOSTUNREACH (No route to host)")
+        assertEquals("smb_no_answer", reason(smb(0xC0000001, unreachable)))
+        assertEquals("smb_no_answer", reason(java.io.IOException("open", java.net.SocketTimeoutException(connecting("").message))))
+        assertEquals("smb_no_answer", reason(java.net.ConnectException("failed to connect to nas.local/192.168.50.99 (port 445) after 5000ms: isConnected failed: ETIMEDOUT (Connection timed out)")))
+        // It answered, and takes no connection there; or the headset itself has no network.
+        assertEquals("connection_failed", reason(connecting(": isConnected failed: ECONNREFUSED (Connection refused)")))
+        assertEquals("connection_failed", reason(java.net.ConnectException("failed to connect to /192.168.50.99 (port 445) after 5000ms: connect failed: ENETUNREACH (Network is unreachable)")))
+        // Another service on the same computer is not a file share.
+        assertEquals("connection_failed", reason(java.net.ConnectException("failed to connect to /192.168.50.99 (port 8096) from /192.168.50.70 (port 1) after 5000ms: isConnected failed: EHOSTUNREACH (No route to host)")))
+        assertEquals("smb_share_missing", reason(smb(0xC00000CC)))
+        assertEquals("not_found", reason(smb(0xC0000034)))
+        assertEquals("smb_file_denied", reason(java.io.IOException("read", smb(0xC0000022)), "reading"))
+        assertEquals("The sign-in itself", "access_denied", reason(smb(0xC000006D)))
+    }
+    /** Q4ZSKWGC. */
+    @Test fun aDecoderThatStoppedIsHeldAgainstWhatItClaims() {
+        val film = JSONObject().put("video_stream", JSONObject().put("codec", "h264").put("width", "8192").put("height", "4096").put("fps", "59.94"))
+        fun claim(size: Boolean, rate: Boolean) = JSONObject().put("hardware", true).put("size_supported", size).put("rate_supported", rate)
+            .put("exceeded", !(size && rate)).put("peak_fps", 30)
+        fun over(early: Boolean, size: Boolean, rate: Boolean) = PlaybackFailure.stalledDecoder(film, early) { claim(size, rate) }.getBoolean("over")
+        assertTrue("Too fast, and it stopped at once", over(early = true, size = true, rate = false))
+        assertFalse("Too fast by its own words, and it had been playing", over(early = false, size = true, rate = false))
+        assertFalse("Too fast, and no rate to name", PlaybackFailure.stalledDecoder(film, true) { claim(true, false).put("peak_fps", 0) }.getBoolean("over"))
+        assertTrue("Too large is too large", over(early = false, size = false, rate = false))
+        assertFalse("Within its claim", over(early = true, size = true, rate = true))
+        val report = PlaybackFailure.stalledDecoder(film, true) { claim(true, false) }
+        assertEquals(8192, report.getJSONObject("video").getInt("width"))
+        assertFalse(report.getJSONObject("decoder").getBoolean("rate_supported"))
+        assertEquals("No numbers, no claim", 0, PlaybackFailure.stalledDecoder(JSONObject(), true) { claim(true, true) }.length())
+        assertFalse(PlaybackFailure.stalledDecoder(film, true) { null }.has("over"))
+    }
+    /** A 429 from the user's own server; a drive's keeps its own words. */
+    @Test fun aServerAskedTooFastIsNamed() {
+        assertEquals("server_rate_limited", PlaybackFailure.http(429).reason)
+        assertEquals("http_error", PlaybackFailure.cloudHttp(429).reason)
+        assertEquals("http_error", PlaybackFailure.cloudHttp(503).reason)
     }
     /** 8640x4320 at 90 a second, refused before the player's record had the size. */
     @Test fun aFilmRefusedForItsSizeKeepsItsNumbers() {

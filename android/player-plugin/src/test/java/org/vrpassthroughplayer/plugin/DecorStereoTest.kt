@@ -48,6 +48,7 @@ class DecorStereoTest {
         val pictures = strengths.map { DecorStereoStore.Picture(key, 1280, it, 16, 10) }
         assertEquals(strengths, pictures.map { it.strength })
         assertEquals(strengths.size, pictures.map { it.file }.toSet().size)
+        assertEquals(3, (0..2).map { DecorStereoStore.Picture(key, 1280, 1f, 16, 10, it).file }.toSet().size)
         for (invalid in listOf(0.09f, 2.01f, Float.POSITIVE_INFINITY, Float.NaN)) {
             assertFalse(DecorStereoStore.valid(key, 1280, invalid))
         }

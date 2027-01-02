@@ -115,6 +115,33 @@ func _quiet(menu: Node3D) -> void:
 	menu.eye_pointers.clear(); menu.clear_pointer_visuals(); menu._update_highlights()
 	expect(fill.call(2).is_equal_approx(UiTheme.color("tile")), "and it goes back to rest")
 
+## A control without a fill of its own (a slider, a reset, a choice in a tray) is lit from what it is
+## drawn on, and over the card it stands on.
+func _grounds(menu: Node3D) -> void:
+	var saved := UiTheme.current
+	var count: int = menu._buttons.size()
+	menu.cards.open()
+	var card: MeshInstance3D = menu.cards.plate(0.4)
+	var row := Node3D.new(); menu.add_child(row)
+	menu._button(20, "", Vector2(0.2, 0.4), Vector2(0.3, 0.06)); menu._quiet_face(menu._buttons.back())
+	menu._tray(Rect2(-0.4, 0.37, 0.3, 0.06), 12, card, 0.002, UiTheme.color("text")).position = Vector3(-0.25, 0, 0.002)
+	menu._button(21, "", Vector2(-0.25, 0.4), Vector2(0.1, 0.05)); menu._quiet_face(menu._buttons.back())
+	menu._buttons.back().node.material_override.render_priority = 13
+	menu._button(22, "", Vector2(0, 0.8), Vector2(0.1, 0.05)); menu._quiet_face(menu._buttons.back())
+	var slider: Dictionary = menu._buttons[count]
+	expect(slider.node.material_override.render_priority > card.material_override.render_priority or slider.node.sorting_offset > card.sorting_offset, "A card never covers the hover of what stands on it")
+	expect(menu._plate_under(slider.node) == card, "A slider's ground is its card")
+	expect(menu._ground(menu._buttons[count + 1]).is_equal_approx(UiTheme.color("text")), "a tray on the card comes before the card")
+	expect(menu._ground(menu._buttons[count + 2]).is_equal_approx(UiTheme.color("panel")), "and the panel is what is left")
+	for theme in [UiTheme.DEFAULT] + UiTheme.SCHEMES.keys():
+		UiTheme._colors = UiTheme._live(UiTheme.palette(theme)); UiTheme.current = theme
+		for ground: Color in [Menu._card_tone(), Menu._card_fill(), UiTheme.color("tile")]:
+			var ratio := UiTheme._contrast(UiTheme.eye_hover(Color(ground, 0.0), UiTheme.color("hover"), false, ground), ground)
+			expect(ratio >= 1.35 and ratio <= UiTheme.EYE_HOVER_CONTRAST + 0.35, "%s: a bare control shows on %s: %.2f" % [theme, ground.to_html(), ratio])
+	UiTheme.current = saved; UiTheme._colors = UiTheme._live(UiTheme.palette(saved))
+	for button in menu._buttons.slice(count): button.node.free()
+	menu._buttons.resize(count); menu._decorations.erase(card); card.free(); row.free(); menu.cards._card.clear()
+
 func _run() -> void:
 	var menu := PaintMenu.new()
 	root.add_child(menu)
@@ -153,6 +180,7 @@ func _run() -> void:
 	menu.eye_pointers.clear()
 	_dwell(menu)
 	_quiet(menu)
+	_grounds(menu)
 
 	expect(target(hit(menu, aim(0.0, 0.0), "right_hand")) == 1, "A gaze ray on A is A")
 	var gap := hit(menu, aim(0.062, 0.0), "right_hand")

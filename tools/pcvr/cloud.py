@@ -111,6 +111,26 @@ def prepare():
     return source
 
 
+# Of the modules named below, as Go recorded them. With these it need not ask the checksum server, which this
+# network does not always reach.
+SUMS = {
+    "crypto@v0.57.0 zip": "h1:3ZVCjf8Ggz7zneR/EHRVx68Ctf+2pmIMP2UFhh9cC6M=",
+    "crypto@v0.57.0 mod": "h1:Fdz0i5U6CoizGwLda9DttjSk6qlZo25zYNtR+ycvuZA=",
+    "image@v0.46.0 zip": "h1:b1+oYj0Jbp6K5MDT4i4/eZpYlk3V8SJhhDKh6LBHAyQ=",
+    "image@v0.46.0 mod": "h1:3B3W05VGVQyuXucLINLjXKrqISASfi4Xj+iCVkLMwew=",
+    "net@v0.59.0 zip": "h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=",
+    "net@v0.59.0 mod": "h1:2DA/G1UfVbCpQPeWTmMPGY7Cs2PkBkwu743bVX5PIVg=",
+    "sync@v0.23.0 zip": "h1:KameEIfc1IkluZyXWLn39Wd4tURc6GbCiISGiZm2bQk=",
+    "sync@v0.23.0 mod": "h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=",
+    "sys@v0.48.0 zip": "h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=",
+    "sys@v0.48.0 mod": "h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=",
+    "term@v0.46.0 mod": "h1:+K02xbkittuwc0Am4abfA3Fc+XRGXkvBXNO88NCXPoc=",
+    "text@v0.42.0 zip": "h1:JbOZXgfeCPU9gacVtYliJqOhD+zhrEqK4LfdpmlUZqI=",
+    "text@v0.42.0 mod": "h1:ojzP1Z+2QtioaF8DTtO8K5q7JWVVYwZKenzujK0Zd0E=",
+    "tools@v0.50.0 mod": "h1:7ulVMw3831Mwi5EZD6RomGyffr4VFjuNYXf2BbCEAV0=",
+}
+
+
 def build(source, fixture=False):
     dest = source / "pcvr"
     dest.mkdir(exist_ok=True)
@@ -118,6 +138,14 @@ def build(source, fixture=False):
         shutil.copyfile(f, dest / f.name)
     versions = "crypto@v0.57.0 image@v0.46.0 net@v0.59.0 sync@v0.23.0 sys@v0.48.0 term@v0.46.0 text@v0.42.0 tools@v0.50.0"
     command([str(GO),"mod","edit","-go=1.26.0", *["-require=golang.org/x/"+v for v in versions.split()]], source)
+    sums = source / "go.sum"
+    known = sums.read_text("utf8").splitlines()
+    for key, value in SUMS.items():
+        module, kind = key.split()
+        line = "golang.org/x/" + module.replace("@"," ") + ("/go.mod " if kind == "mod" else " ") + value
+        if line not in known:
+            known.append(line)
+    sums.write_text("\n".join(known) + "\n",encoding="utf8",newline="\n")
     command([str(GO), "test", "-trimpath","-buildvcs=false","-mod=mod", "-p", "5", "-vet=off", "-timeout", "120s", "./pcvr"], source)
     if fixture:
         program = source.parent / "CloudFixture.exe"

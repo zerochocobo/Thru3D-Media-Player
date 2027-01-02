@@ -1,11 +1,14 @@
 #include "video_thumbnail_core.h"
 #include "embedded_cover_core.h"
 #include "insv/insv_cover.h"
+#include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <thread>
 
 int main(int argc,char** argv) {
-    if(argc!=4 && argc!=5)return 2;
+    // thumbnail|prefix <bytes> [cancel | wait:<ms a read>:<Mbit/s>] [320x180 RGBA to write]
+    if(argc<4 || argc>6)return 2;
     try {
         const std::string mode(argv[2]);
         if (mode == "thumbnail" || mode == "prefix") {
@@ -14,6 +17,10 @@ int main(int argc,char** argv) {
             const int64_t size = media.tellg();
             media.seekg(0);
             int64_t read = 0;
+            const std::string option(argc >= 5 ? argv[4] : "");
+            double wait = 0, rate = 0; // a server across Wi-Fi
+            if (option.rfind("wait:", 0) == 0) std::sscanf(option.c_str(), "wait:%lf:%lf", &wait, &rate);
+            const auto began = std::chrono::steady_clock::now();
             quest::capture::ThumbnailInput input{
                 seekable ? size : -1, std::stoll(argv[3]),
                 [&](int64_t offset, uint8_t* buffer, int count) {
@@ -22,9 +29,10 @@ int main(int argc,char** argv) {
                     media.seekg(offset);
                     media.read(reinterpret_cast<char*>(buffer), count);
                     read += media.gcount();
+                    if (rate > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(wait + double(media.gcount()) * 8 / rate / 1000));
                     return int(media.gcount());
                 },
-                [=] { return argc == 5; },
+                [=] { return option == "cancel"; },
                 40LL * 1024 * 1024, seekable
             };
             if (!input.open()) {
@@ -39,7 +47,18 @@ int main(int argc,char** argv) {
             std::vector<uint8_t> rgba(320 * 180 * 4);
             if (picture) quest::capture::frame_rgba(*picture, rgba.data(), 320 * 4, 320, 180);
             const bool visible = std::any_of(rgba.begin(), rgba.end(), [](uint8_t value) { return value > 0 && value < 255; });
-            std::cout << "{\"decoded\":" << (visible ? "true" : "false") << ",\"insta360_cover\":" << (stitched ? "true" : "false")
+            double at = -1;
+            for (unsigned index = 0; picture && index < input.format->nb_streams; ++index) {
+                const auto* stream = input.format->streams[index];
+                if (stream->codecpar->codec_type != AVMEDIA_TYPE_VIDEO || (stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) continue;
+                if (picture->pts != AV_NOPTS_VALUE) at = double(picture->pts) * av_q2d(stream->time_base);
+                break;
+            }
+            if (argc == 6) std::ofstream(argv[5], std::ios::binary).write(reinterpret_cast<const char*>(rgba.data()), std::streamsize(rgba.size()));
+            std::cout << "{\"at\":" << at << ",\"detail\":" << (picture ? quest::capture::picture_detail(*picture) : 0)
+                      << ",\"edge\":" << (picture ? std::max(picture->width, picture->height) : 0)
+                      << ",\"ms\":" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count()
+                      << ",\"decoded\":" << (visible ? "true" : "false") << ",\"insta360_cover\":" << (stitched ? "true" : "false")
                       << ",\"cover_bytes\":" << cover.size << ",\"bytes\":" << read
                       << ",\"reads\":" << input.reads << "}\n";
             return 0;

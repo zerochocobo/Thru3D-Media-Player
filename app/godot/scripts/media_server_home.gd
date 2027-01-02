@@ -434,7 +434,7 @@ func _add_cards(strip: Dictionary, indices: Array, options: Dictionary) -> void:
 		var caption: Label3D = menu._label(menu._fit_title(label, "", image.x - 0.02, 17 if kind == "poster" else 18), Vector3(-image.x / 2 + 0.01, -card_size.y / 2 + TITLE_BAND / 2, 0.008), 17 if kind == "poster" else 18, card)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var show: String = "" if options.has("caption") else EpisodeLabel.series(item)
-		menu._tips[base + i] = label + ("\n" + show if not show.is_empty() and not label.contains(show) else "")
+		menu._tips[base + i] = options.tip.call(item, i) if options.has("tip") else label + ("\n" + show if not show.is_empty() and not label.contains(show) else "")
 		if browser.shelf.active() and kind != "library" and menu.collections.store:
 			var target: int = BOOK_STAR + base + i
 			browser.shelf.stars.star_button(target,item,Vector2(-image.x/2 + 0.041,card_size.y/2 - 0.040),card)

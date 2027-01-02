@@ -90,6 +90,21 @@ func address_shown() -> bool:
 
 func key_shown() -> bool: return provider != "ollama"
 
+# What the same fields say in another form (listening_form.gd).
+func _default_port(parts: Dictionary) -> int: return Protocol.default_port(parts, provider)
+func _lists_models() -> bool: return true
+func _idle_line() -> String: return ""
+func _phone_label() -> String: return I18n.t("Type on a phone or computer")
+func _phone_title() -> String: return label(provider)
+func _steps() -> Array: return []
+
+func _hint(key: String) -> String:
+	match key:
+		"host": return I18n.t("IP of the computer running Ollama, e.g. 192.168.1.5") if provider == "ollama" else "api.example.com/v1"
+		"model": return I18n.t("Choose from the list") if provider == "ollama" else ""
+	if not _saved_key().is_empty(): return Service.key_hint(provider) + " · " + I18n.t("Saved")
+	return "" if bool(Protocol.PRESETS[provider].key) else I18n.t("Optional")
+
 func _default_path() -> String: return str(Protocol.PRESETS[provider].get("address", {}).get("path", ""))
 
 ## The host as its field shows it: with the path, where that is not the service's usual one.
@@ -214,7 +229,7 @@ func _tidy() -> bool:
 	draft.https = parts.https; draft.scheme_set = true; draft.path = str(parts.path)
 	draft.host = _host_text(parts)
 	# A port that is the scheme's own stays blank, shown dimmed.
-	draft.port = "" if int(str(parts.port)) == Protocol.default_port(parts, provider) or str(parts.port).is_empty() else str(parts.port)
+	draft.port = "" if int(str(parts.port)) == _default_port(parts) or str(parts.port).is_empty() else str(parts.port)
 	return true
 
 func _base() -> String:
@@ -237,7 +252,7 @@ func submit() -> void:
 	if key.is_empty(): key = _saved_key()
 	if bool(Protocol.PRESETS[provider].key) and key.is_empty():
 		_say("Enter the API key first"); field = "key"; _begin_input(); menu.refresh(); return
-	if str(draft.model).is_empty():
+	if str(draft.model).is_empty() and _lists_models():
 		# Its own list of models is the quickest way to a name, and proves the address.
 		_resume = true; _send("models", key); menu.refresh(); return
 	_plain = false; _thinks = false
@@ -376,7 +391,7 @@ func _toggle_phone() -> void:
 	if address_shown(): fields.append({"id": "base_url", "label": I18n.t("Domain or IP"), "value": str(draft.host), "max": LIMITS.host, "hint": "192.168.1.5"})
 	if key_shown(): fields.append({"id": "api_key", "label": I18n.t("API key"), "type": "password", "max": LIMITS.key})
 	fields.append({"id": "model", "label": I18n.t("Model"), "value": str(draft.model), "max": LIMITS.model})
-	var spec := {"title": "Thru3D · " + label(provider), "submit": I18n.t("Save"), "done": I18n.t("Saved. You can close this page."),
+	var spec := {"title": "Thru3D · " + _phone_title(), "steps": _steps(), "submit": I18n.t("Save"), "done": I18n.t("Saved. You can close this page."),
 		"note": I18n.t("Sent straight to the headset over your Wi-Fi. An empty key keeps the one already saved."), "fields": fields}
 	var answer: Variant = JSON.parse_string(str(menu.platform.phone_form_start(JSON.stringify(spec))))
 	if answer is Dictionary and answer.has("address"):
@@ -497,31 +512,31 @@ func _draw_form() -> void:
 	if busy == "test": _line(I18n.t("The model is thinking. Waiting longer…") if _thinks else I18n.t("Testing…"), UiTheme.color("label"))
 	elif busy == "models": _line(I18n.t("Loading…"), UiTheme.color("label"))
 	elif waiting(): _line(I18n.t("Same Wi-Fi · open in a browser:") + " " + str(_phone.get("address", "")), menu.ACCENT)
+	elif status.is_empty(): _line(_idle_line(), menu.MUTED)
 	else: _line(status, UiTheme.color("danger"))
 	var y := 0.275
 	if address_shown():
 		menu._button(HTTP, "http", Vector2(-0.365, y), Vector2(0.13, 0.077), enabled, "", not draft.https)
 		menu._button(HTTPS, "https", Vector2(-0.215, y), Vector2(0.15, 0.077), enabled, "", draft.https)
-		_box("host", "Domain or IP", str(draft.host), I18n.t("IP of the computer running Ollama, e.g. 192.168.1.5") if provider == "ollama" else "api.example.com/v1", -0.13, 0.66, y, enabled)
+		_box("host", "Domain or IP", str(draft.host), _hint("host"), -0.13, 0.66, y, enabled)
 		var parts := {"https": draft.https}
-		_box("port", "Port", str(draft.port), str(Protocol.default_port(parts, provider)), 0.55, 0.22, y, enabled)
+		_box("port", "Port", str(draft.port), str(_default_port(parts)), 0.55, 0.22, y, enabled)
 		y -= 0.087
-	_box("model", "Model", str(draft.model), I18n.t("Choose from the list") if provider == "ollama" else "", -0.43, 1.09, y, enabled)
-	menu._button(LIST, "", Vector2(0.722, y), Vector2(0.096, 0.077), enabled, "list")
-	menu._tips[LIST] = I18n.t("Get model list")
+	_box("model", "Model", str(draft.model), _hint("model"), -0.43, 1.09 if _lists_models() else 1.20, y, enabled)
+	if _lists_models():
+		menu._button(LIST, "", Vector2(0.722, y), Vector2(0.096, 0.077), enabled, "list")
+		menu._tips[LIST] = I18n.t("Get model list")
 	y -= 0.087
 	if key_shown():
 		var typed := str(draft.key)
-		var saved := _saved_key()
-		var hint := (Service.key_hint(provider) + " · " + I18n.t("Saved")) if not saved.is_empty() else ("" if bool(Protocol.PRESETS[provider].key) else I18n.t("Optional"))
-		_box("key", "API key", typed if revealed else "•".repeat(typed.length()), hint, -0.43, 1.09, y, enabled)
+		_box("key", "API key", typed if revealed else "•".repeat(typed.length()), _hint("key"), -0.43, 1.09, y, enabled)
 		menu.password_button(REVEAL, Vector2(0.722, y), 0.077, revealed, enabled and not typed.is_empty())
 		y -= 0.087
 	if not typing: Keyboard.draw(menu, BASE, KEY, enabled, shift, symbols, Vector2.ZERO)
 	var actions := y - 0.02 if typing else -0.51
 	if not typing and not menu.SystemTextInput.system_keyboard_hidden():
 		menu._button(SYSTEM, I18n.t("System input method"), Vector2(-0.245, actions), Vector2(0.39, 0.07), enabled)
-	menu._button(PHONE, menu._fit_title(I18n.t("Type on a phone or computer"), "", 0.38, menu.TEXT_BODY), Vector2(0.175, actions), Vector2(0.41, 0.07), enabled and Methods.supports(menu.platform, "phone_form_start"), "", waiting())
+	menu._button(PHONE, menu._fit_title(_phone_label(), "", 0.38, menu.TEXT_BODY), Vector2(0.175, actions), Vector2(0.41, 0.07), enabled and Methods.supports(menu.platform, "phone_form_start"), "", waiting())
 	menu._button(SUBMIT, I18n.t("Test and save"), Vector2(0.585, actions), Vector2(0.37, 0.07), enabled, "", not waiting())
 
 func action(target: int) -> bool:

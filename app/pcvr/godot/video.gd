@@ -6,6 +6,9 @@ var _presenting := 0
 var _deadline := 0
 var _captions := preload("res://pcvr/captions.gd").new()
 var read_aloud := preload("res://pcvr/read_aloud.gd").new()
+const Backwards := preload("res://pcvr/reverse.gd")
+var reverse_source := Backwards.Film.new(self)
+var pc_reverse := Backwards.new(self)
 var voice_lab: Node
 var pc_device := preload("res://pcvr/device.gd").new()
 var _audio_tracks: Array[Dictionary] = []
@@ -422,6 +425,7 @@ func shown_picture() -> Dictionary:
 	return shown
 
 func _init() -> void:
+	reverse = pc_reverse
 	super()
 	var lab := preload("res://pcvr/voice_lab.gd")
 	if lab.supported():
@@ -683,6 +687,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 		_end_report()
 		_reset_media()
 		if request.has("report"): _report = request.report.merged({"event":"start","uri":request.uri})
+		if is_instance_valid(sources): sources.film_playing(str(request.uri))
 	_draw_epoch += 1
 	_submitted_pts = -1
 	_drawn_pts = -1
@@ -775,7 +780,7 @@ func _commit_candidate(texture: Texture2D) -> void:
 		_bookmark_metadata = request.metadata.duplicate(true)
 		_bookmark_metadata.basename = path.get_file() if not path.is_empty() else str(request.metadata.get("basename",_layout_basename))
 		_bookmark_metadata.size = int(request.metadata.get("size",0)) if path.is_empty() else -1 if DirAccess.dir_exists_absolute(path) else FileAccess.get_size(path)
-		if not _web_handoff and not cast_token and not disc.menu_session: danmaku.open_api(self)
+		if not cast_token and not disc.menu_session and (not _web_handoff or str(request.metadata.get("bilibili_cid","")).is_empty()): danmaku.open_api(self)
 		_bookmark_resolve()
 		_request_timeline_points(local_uri)
 		if not request.get("disc_change",false): recent_files.suppressed.erase(ModeMemory.key_for(local_uri))
@@ -928,6 +933,7 @@ func _update_desktop_state(notify: bool) -> void:
 	media.playback.details.audio_track_id = 0 if audio_track_id == 0 else int(_desktop_texture.get_meta("pcvr_audio", 0))
 	media.playback.details.subtitle_tracks = _captions.tracks
 	media.playback.details.subtitle_track_id = subtitles.requested_track
+	pc_reverse.correct()
 	if _suspended and media.state == "playing":
 		media.state = "paused"
 		media.playback.state = media.state
@@ -1039,6 +1045,22 @@ func _sync_portrait() -> void:
 	chroma.apply_uniforms(key)
 	panel.material_override = key
 	chroma.active = true
+
+## The eyedropper reads the desktop texture, through the same shader the key draws with.
+func share_key_pick(target: ShaderMaterial) -> bool:
+	if not material or not _desktop_texture: return false
+	target.shader = chroma.pick_shader(false)
+	if not target.shader: return false
+	for param in target.shader.get_shader_uniform_list():
+		var name := StringName(param.name)
+		if name.begins_with("chroma_"): continue
+		var value: Variant = material.get_shader_parameter(name)
+		if value!=null: target.set_shader_parameter(name,value)
+	target.set_shader_parameter("color_texture",_desktop_texture)
+	return true
+
+func release_key_pick(target: ShaderMaterial) -> void:
+	target.set_shader_parameter("color_texture",null)
 
 # The key owns a copy of the picture material. No Android frame rebind refreshes
 # it here, so view changes and the per-frame eye axis have to reach both.
@@ -1174,7 +1196,8 @@ func _apply_desktop_audio() -> void:
 
 func _sync_transport() -> void:
 	if not _has_desktop_video(): return
-	_desktop_player.paused = _suspended or _waiting_audio or (_presenting != 0) or ((not requested_play or _tune_hold) and control.in_flight == 0)
+	_desktop_player.paused = _suspended or _waiting_audio or reverse.active or (_presenting != 0) or ((not requested_play or _tune_hold) and control.in_flight == 0)
+	if reverse.active and control.in_flight == 0: reverse.play(requested_play and not _tune_hold and not _suspended and not vr_passthrough.active())
 	_apply_desktop_audio()
 
 ## The end of a loop being moved stands still (bookmark_loop.gd). The shared code tells the headset's player.
@@ -1184,12 +1207,22 @@ func set_tune_hold(held: bool, resume: bool = true) -> void:
 	_sync_transport()
 	_update_desktop_state(true)
 
+## Reading aloud and the effects have a state of their own here (scrub_push in the shared code).
+func scrub_push() -> bool:
+	return super() and not alpha_enabled and read_aloud.session<=0
+
 ## There is no compositor layer here to ask for (scrub_live): a film on this PC or its network drive,
 ## with nothing that starts over on every seek.
 func tune_live() -> bool:
 	if not (ModeMemory.Privacy.is_local(local_uri) or local_uri.begins_with("smb://")): return false
 	if alpha_requested or alpha_enabled or depth_requested or depth_enabled or narration.enabled or read_aloud.session>0 or listening.enabled: return false
 	return disc.playing<0 and not disc.menu_session and not MediaUri.filename(local_uri).to_lower().ends_with(".iso")
+
+## The film starts to play backwards: its own player rests, and the words of the place it was left at go.
+func pc_backwards() -> void:
+	_sync_transport()
+	_clear_caption()
+	_update_desktop_state(true)
 
 ## Shared code settles requested_play first and then asks for this, which there is the headset's player.
 func _set_backend_playing(_id: int, _playing: bool) -> void:
@@ -1244,6 +1277,9 @@ func seek_absolute(position_ms: int, mode: String = "", _loop_return: bool = fal
 	if not _loop_return:
 		bookmark_loop.manual_seek(position_ms)
 		skip_range.manual_seek()
+	if reverse.active:
+		if not bookmark_loop.active: return reverse.seek(position_ms)
+		reverse.leave()
 	buffering.retry(self)
 	read_aloud.reset()
 	_draw_epoch += 1
@@ -1252,7 +1288,7 @@ func seek_absolute(position_ms: int, mode: String = "", _loop_return: bool = fal
 	vision.hold(self)
 	listening.clear_audio()
 	_clear_caption()
-	if media.state == "ended": _desktop_player.play()
+	if media.state == "ended" or _desktop_completed: _desktop_player.play()
 	_desktop_completed = false
 	control.seek_absolute(position_ms)
 	var request := control.take_pending()
@@ -1278,7 +1314,7 @@ func _process(_delta: float) -> void:
 	if _candidate: _poll_candidate()
 	if not _has_desktop_video(): return
 	var now := Time.get_ticks_msec()
-	if control.in_flight:
+	if control.in_flight and not reverse.active:
 		if now >= _deadline:
 			control.reject()
 			_desktop_seek_after = 0
@@ -1300,6 +1336,7 @@ func _process(_delta: float) -> void:
 			return
 	if _desktop_player.paused and _desktop_player.stream.has_method("publish"): _desktop_player.stream.publish()
 	_update_desktop_state(now >= _desktop_notify_after)
+	reverse.tick()
 	if Surround.tell(film_sound,_desktop_texture,media.session_id): changed.emit()
 	subtitle_search.observe()
 	pc_subtitles.deliver()
@@ -1310,7 +1347,8 @@ func _process(_delta: float) -> void:
 	if is_instance_valid(sources) and sources.comments_ready(media.session_id):
 		danmaku.open_sidecar(sources)
 		changed.emit()
-	danmaku.tick(self,_delta)
+	if reverse.active: danmaku.suspend()
+	else: danmaku.tick(self,_delta)
 	if panel and geometry!=Geometry.Geometry.FLAT:
 		_center_on_view()
 	_tick_autofocus(_delta) # also stereo size and a locked view, which follow the viewer's eye axis
@@ -1327,6 +1365,7 @@ func _process(_delta: float) -> void:
 		pc_picture.tick(self,pts)
 		check_upscale_load()
 		_pc_check_anime4k(now,pc_picture.Between.refresh_rate(),Engine.get_frames_per_second())
+	if not reverse.active and not control.in_flight and _frame_ready and _decoded_image_ready(_desktop_texture):
 		if _caption_jobs.is_empty(): listening.try_auto_start()
 		listening.tick_audio()
 		if media.state!="ended" and not _waiting_audio and (narration.enabled or read_aloud.session>0 or read_aloud.preview):
@@ -1385,7 +1424,7 @@ func close_video() -> void:
 	captures.stop()
 	captures.cancel_export(local_uri)
 	_end_report()
-	if is_instance_valid(sources): sources._active_private.clear()
+	if is_instance_valid(sources): sources._active_private.clear(); sources.film_playing("")
 	_record_history(true)
 	_presenting = 0
 	_frame_ready = false
@@ -1393,6 +1432,7 @@ func close_video() -> void:
 	super.close_video()
 
 func _reset_media() -> void:
+	reverse.drop()
 	_clear_layout_match()
 	pc_focus.source = null # A closed film's last picture is not kept.
 	if _dvd:
@@ -1469,6 +1509,18 @@ func _pc_cover(session: int, uri: String, generation: int) -> void:
 	var image := await Thumbnails.capture(self,_desktop_texture.get_rid(),false,stereo_sbs,Thumbnails.crop_for(geometry,size),Vector2.ONE,top_bottom)
 	if image and session==_desktop_session and local_uri==uri and generation==Thumbnails.generation and pc_exports.original_capture_supported():
 		Thumbnails.store(uri,image)
+
+# "Set as preview picture": the frame on the screen, cut the same way.
+func preview_ready() -> bool: return _desktop_texture!=null and _desktop_session==media.session_id and _frame_ready and not _suspended
+
+func preview_needs() -> String:
+	if local_uri.begins_with("pcvr-cast://") or local_uri.begins_with("pcvr-room://") or not pc_exports.original_capture_supported(): return "Unavailable for this video"
+	return super()
+
+func _preview_image(_pair: Dictionary) -> Array:
+	var size := Vector2(_desktop_texture.get_size())
+	if stereo_sbs: size *= Vector2(1,0.5) if top_bottom else Vector2(0.5,1)
+	return [await Thumbnails.capture(self,_desktop_texture.get_rid(),false,stereo_sbs,Thumbnails.crop_for(geometry,size),Vector2.ONE,top_bottom),""]
 
 func _record_history(force: bool = false) -> void:
 	if _web_handoff or local_uri.begins_with("webvideo://"): return
@@ -1897,7 +1949,8 @@ func _poll_subtitles() -> void:
 		_desktop_texture.set_meta("pcvr_opacity",roundi(100.0-subtitle_transparency))
 		var bitmap: Dictionary = _captions.bitmap(track,pos,rgb,roundi(100.0-subtitle_transparency)) if track>=1000000 else _desktop_texture.get_meta("pcvr_bitmap",{})
 		if track>0 and bitmap.get("id")==track:
-			bitmap_subtitles.apply(material,bitmap,_desktop_session,bitmap.pixels,subtitle_size,subtitle_flat_position,bitmap.tint,bitmap.opacity/100.0)
+			var shape := _eye_aspect() if geometry==Geometry.Geometry.FLAT and not material.get_shader_parameter("rotation_degrees") in [90,270] else 0.0
+			bitmap_subtitles.apply(material,_captions.shaped(bitmap,shape),_desktop_session,bitmap.pixels,subtitle_size,subtitle_flat_position,bitmap.tint,bitmap.opacity/100.0)
 		elif bitmap_subtitles.texture: bitmap_subtitles.clear(material)
 	var displayed: String
 	if listening.active(): displayed = listening.text_at(pos/1000.0)

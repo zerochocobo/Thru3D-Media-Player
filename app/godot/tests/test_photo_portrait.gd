@@ -363,12 +363,14 @@ func _run() -> void:
 	download.directory = folder.path_join("portrait_models")
 	var detail_id: int = app.photo_menu.PHOTO_SPLAT_DETAIL
 	check(download.BYTES > 0 and download.BYTES <= 150000000 and download.SHA.length()==64, "The download is pinned and fits the 150 MB budget")
-	check(download.site_order()[0][3] == "/models/" and download.state() == "", "A clean install has no extra model")
+	check(download.site_order().back()[3] == "/models/" and download.state() == "", "A clean install has no extra model")
+	var hub: Array = download.HUB.map(func(site): return [site[0], site[1], site[2], str(site[3]) + "DAViD_Depth_MNN/resolve/main/", true])
+	var cn_hub: Array = download.HUB_MAINLAND.map(func(site): return [site[0], site[1], site[2], str(site[3]) + "DAViD_Depth_MNN/resolve/main/", true])
 	for locale in ["zh-Hans-CN", "zh_CN", "en_CN", "zh", "zh-Hans"]:
-		check(download.model_sites(locale, "standard") == cn_sites, locale + " prefers the mainland CDN with R2 fallback")
+		check(download.model_sites(locale, "standard") == cn_hub + cn_sites, locale + " asks the hub's mainland mirror, then the mainland CDN, then R2")
 	for locale in ["zh-Hant", "zh_TW", "zh_HK", "zh-MO", "zh-Hans-SG", "en_US", "ja_JP"]:
-		check(download.model_sites(locale, "standard") == global_sites, locale + " keeps R2 only")
-	check(download.model_sites("en_US", "pico_cn_store") == cn_sites, "PICO China builds prefer the mainland CDN even in English")
+		check(download.model_sites(locale, "standard") == hub + global_sites, locale + " asks the hub, then R2 only")
+	check(download.model_sites("en_US", "pico_cn_store") == cn_hub + cn_sites, "PICO China builds stay on the mainland even in English")
 	check(download.site_order() == download.model_sites(OS.get_locale(), preload("res://scripts/distribution_channel.gd").current()), "Resolve device region when starting a transfer")
 	app.photo_menu.refresh()
 	var conversions: Array = menu._buttons.filter(func(b): return b.target in [detail_id, menu.PHOTO_SPLAT])

@@ -7,6 +7,7 @@ const LocalFiles := preload("res://pcvr/files.gd")
 const WebSurface := preload("res://pcvr/web_surface.gd")
 const Inference := preload("res://pcvr/inference.gd")
 const DeskInput := preload("res://pcvr/desk_input.gd")
+const Surround := preload("res://pcvr/surround.gd")
 var _xr_seen := false
 var _xr_closed := false
 var _pc_mirror_detached := false
@@ -87,6 +88,7 @@ func _library_settings() -> Dictionary:
 		state.display_quality_pending = not is_equal_approx(display.render_scale,
 			PcDisplay.startup_scale(display.recommended, display.dynamic_resolution))
 	if key_room and display.room==key_room: state[KeyRoom.SETTING] = key_room.choice
+	state[Surround.SPEAKERS] = Surround.speakers
 	return state
 
 func _menu_state() -> Dictionary:
@@ -195,12 +197,21 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		settings.set_value("pcvr",KeyRoom.SETTING,key_room.choice)
 		settings.save(settings_path)
 		return
+	if key==Surround.SPEAKERS:
+		Surround.speakers = bool(value)
+		settings.set_value("pcvr",key,Surround.speakers)
+		settings.save(settings_path)
+		Log.record("setting_changed",{"key":key,"value":Surround.speakers,"speakers":Surround.around()})
+		return
 	# Changing resolution exits the fixed video preset. Do not overwrite the last
 	# variable resolution when merely selecting or leaving a dedicated model.
 	if key=="alpha_profile" and str(value) in video.ALPHA_PROFILES and MatteModel.load_value(settings) in Inference.VIDEO_SIZES:
 		super._on_setting_changed(MatteModel.KEY,MatteModel.LITE)
 	super._on_setting_changed(key,value)
 	if key in ["alpha_fps","alpha_profile",MatteModel.KEY,MatteBackend.KEY,DepthModel.KEY,DepthBackend.KEY,"depth_render",DepthEdgeFade.KEY,DepthFullSize.KEY]: _apply_pc_models()
+
+func _apply_photo_originals_limit() -> void:
+	if is_instance_valid(video) and is_instance_valid(video.sources): video.sources.set_photo_originals_limit(LibraryMenu.original_limit(settings.get_value("photo","originals_mb",LibraryMenu.ORIGINAL_LIMIT)))
 
 func _sync_airplay_password() -> void:
 	if video and is_instance_valid(video.sources) and is_instance_valid(video.sources.mirror):
@@ -215,6 +226,7 @@ func _ready() -> void:
 		add_child(key_room)
 		key_room.attach(display)
 	super._ready()
+	Surround.speakers = bool(settings.get_value("pcvr",Surround.SPEAKERS,false))
 	if scene_decor:
 		_decor_stereo = preload("res://pcvr/decor_stereo.gd").new()
 		add_child(_decor_stereo)
@@ -239,6 +251,7 @@ func _ready() -> void:
 		add_child(preload("res://pcvr/exit_guard.gd").new())
 		files = _create_files()
 		video.sources = files
+		_apply_photo_originals_limit()
 		favorites.platform = files
 		background_audio.importer.platform = files
 		if scene_import: scene_import.library.platform = files

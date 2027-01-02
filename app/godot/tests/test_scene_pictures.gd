@@ -151,7 +151,21 @@ func _run() -> void:
 	producer.send(first, path)
 	producer.send(producer.calls.back(), pair_path)
 	await loaded(item)
-	check(item.stereo_status == "ready" and item.pair_key.ends_with("0.50"), "only latest strength installs")
+	check(item.stereo_status == "ready" and item.pair_key.ends_with("0.50-0"), "only latest strength installs")
+	# The eye that moves (depth_eyes.gd) is everyone's choice: the picture is made again, then goes back with it.
+	const DepthEyes := preload("res://scripts/depth_eyes.gd")
+	DepthEyes.current = "left"
+	decor._sync_pictures()
+	check(item.stereo_status == "working", "another eye's pair is asked for")
+	for call in producer.calls.slice(-2): producer.send(call, pair_path)
+	await loaded(item)
+	await loaded(other)
+	check(item.stereo_status == "ready" and item.pair_key.ends_with("0.50-1"), "the left eye's pair installs")
+	DepthEyes.current = "both"
+	decor._sync_pictures()
+	for call in producer.calls.slice(-2): producer.send(call, pair_path)
+	await loaded(item)
+	await loaded(other)
 	var centre: Vector3 = Frames.FRAMES.ArtLeft + Frames.MOUNT
 	var mounted := Transform3D(Basis.IDENTITY, centre)
 	Frames.refit(item, mounted, decor.props.items)

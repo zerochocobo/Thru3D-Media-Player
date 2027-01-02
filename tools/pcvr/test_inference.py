@@ -228,7 +228,7 @@ def check(folder):
         # Some drivers have no supported kernels even when provider creation succeeds.
         if provider == 2 and not events["DmlExecutionProvider"]:
             raise RuntimeError("DirectML selected but no GPU kernel executed")
-    for mode in ("ja","zh","en"):
+    for mode in ("tiny-ja.ja","tiny-zh.zh-Hans","tiny-en-ru-uk.en"):
         assert exercise(folder,mode,[(16000*256+7,bytes(128000))]) == [(1,b"")]
     print("PCVR_AI_PROTOCOL_OK")
 

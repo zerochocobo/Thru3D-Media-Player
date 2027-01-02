@@ -135,6 +135,54 @@ func _run() -> void:
 		"Embedded subtitle renders crisp opaque white over keyed-out green area (rgba=%s)" % str(sub_px))
 	mat.set_shader_parameter("bitmap_subtitle_enabled", false)
 
+	# Pass 5b: a black backdrop. Left half: pure, noisy, lit, dark hair and skin patches; then somebody in
+	# front of it with a three-pixel outline, seen over a light room.
+	var dark := Image.create_empty(256, 64, false, Image.FORMAT_RGBA8)
+	var greys := [0.0, 3.0 / 255.0, 6.0 / 255.0, 20.0 / 255.0]
+	for i in 4: dark.fill_rect(Rect2i(i * 32, 0, 32, 64), Color(greys[i], greys[i], greys[i]))
+	var person := Color(0.80, 0.58, 0.46)
+	for x in range(128, 256):
+		var share := clampf((x - 190.5) / 3.0, 0.0, 1.0)
+		dark.fill_rect(Rect2i(x, 0, 1, 64), Color(person.r * share, person.g * share, person.b * share))
+	mat.set_shader_parameter("color_texture", ImageTexture.create_from_image(dark))
+	mat.set_shader_parameter("chroma_preset", 0)
+	mat.set_shader_parameter("chroma_similarity", 0.90)
+	check(_sample_patch(await _render(vp), 0).a > 0.98, "The widest green screen leaves black where it is")
+	mat.set_shader_parameter("chroma_preset", 2)
+	mat.set_shader_parameter("chroma_key", Vector3.ZERO)
+	mat.set_shader_parameter("chroma_similarity", 0.06)
+	mat.set_shader_parameter("chroma_smoothness", 0.04)
+	var rims: Array[float] = []
+	for strength in [0.0, 1.0]:
+		mat.set_shader_parameter("chroma_despill", strength)
+		var keyed := await _render(vp)
+		if strength > 0.0:
+			check(_sample_patch(keyed, 0).a < 0.02 and _sample_patch(keyed, 1).a < 0.02 and _sample_patch(keyed, 2).a < 0.02, "Black and its compression noise go")
+			check(_sample_patch(keyed, 3).a > 0.5, "Dark hair beside it stays (a=%.3f)" % _sample_patch(keyed, 3).a)
+			var inside := keyed.get_pixel(220, 32)
+			check(inside.a > 0.98 and absf(inside.r - person.r) < 0.04, "The person is untouched (%s)" % inside)
+		# The darkest the outline gets over a room of 0.8, against the darker of room and person.
+		var rim := 0.0
+		for x in range(180, 205):
+			var px := keyed.get_pixel(x, 32)
+			rim = maxf(rim, person.g - (px.g * px.a + 0.8 * (1.0 - px.a)))
+		rims.append(rim)
+	check(rims[0] > 0.2 and rims[1] < rims[0] * 0.35, "The dark outline is taken out (%.3f -> %.3f)" % rims)
+	mat.set_shader_parameter("chroma_similarity", -1.0)
+	mat.set_shader_parameter("chroma_despill", 0.0)
+	check(_sample_patch(await _render(vp), 0).a > 0.98, "While the eyedropper is out the film shows whole")
+	# An off-colour screen with its own colour picked.
+	mat.set_shader_parameter("color_texture", src_tex)
+	mat.set_shader_parameter("chroma_key", Vector3(0.12, 0.72, 0.15))
+	mat.set_shader_parameter("chroma_similarity", 0.40)
+	mat.set_shader_parameter("chroma_smoothness", 0.10)
+	mat.set_shader_parameter("chroma_despill", 1.0)
+	var own := await _render(vp)
+	check(_sample_patch(own, 1).a < 0.02 and _sample_patch(own, 2).a > 0.98 and _sample_patch(own, 3).a > 0.98, "A picked green goes, skin and hair stay")
+	mat.set_shader_parameter("chroma_preset", 0)
+	mat.set_shader_parameter("chroma_similarity", 0.55)
+	mat.set_shader_parameter("chroma_despill", 0.55)
+
 	# Pass 6: Fisheye outside-lens alpha == 0 (transparent, never black box)
 	var sphere := SphereMesh.new()
 	sphere.radius = 5.0

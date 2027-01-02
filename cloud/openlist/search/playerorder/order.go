@@ -2,12 +2,14 @@
 //
 // Several services compare names as plain text, so 10 comes before 2, and others cannot sort by name
 // at all. For the two name orders such a drive reads the folder whole, up to a limit, and cuts its
-// pages here: the list and the play queue read pages of different sizes and have to agree.
+// pages here: the list and the play queue read pages of different sizes and have to agree. A drive
+// whose rows carry the time they were changed can have the two time orders from the same reading.
 package playerorder
 
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +41,9 @@ const most = 4
 
 // ByName reports whether this order is one of the two this package answers.
 func ByName(order string) bool { return order == "name_asc" || order == "name_desc" }
+
+// ByTime is the same for the two time orders, which only a drive that asks for them gets.
+func ByTime(order string) bool { return order == "modified_desc" || order == "modified_asc" }
 
 // Folder returns a folder in number order, or nil when it is too large for that and the drive's own
 // order has to do. folder is its ID or its path, whichever the drive lists by. read returns every entry, or false once there are more than the drive allows.
@@ -166,6 +171,25 @@ func sorted(objects []model.Obj) *Names {
 	return names
 }
 
+// timed is the folder by time, as library_order.gd has it: folders first, equal times by name, and no time last both ways.
+func (names *Names) timed(newest bool) *Names {
+	objects := slices.Clone(names.objects)
+	sort.SliceStable(objects, func(i, j int) bool {
+		a, b := objects[i], objects[j]
+		if a.IsDir() != b.IsDir() {
+			return a.IsDir()
+		}
+		if a.ModTime().IsZero() || b.ModTime().IsZero() {
+			return !a.ModTime().IsZero() && b.ModTime().IsZero()
+		}
+		if newest {
+			return a.ModTime().After(b.ModTime())
+		}
+		return a.ModTime().Before(b.ModTime())
+	})
+	return &Names{objects: objects, folders: names.folders}
+}
+
 var errExpired = errors.New("directory page expired; refresh the folder")
 
 // Page cuts one page. Its next cursor is the plain offset, or empty at the end.
@@ -226,7 +250,7 @@ func Whole(request Request, batch, limit int) func(context.Context) ([]model.Obj
 // mark tells a cursor of ours from the drive's own, which is opaque.
 const mark = "#"
 
-// Cursor answers a name order for a drive that pages by opaque cursor. A folder over the limit keeps
+// Cursor answers a name or time order for a drive that pages by opaque cursor. A folder over the limit keeps
 // what request returns, the closest order the service has.
 func Cursor(ctx context.Context, drive driver.Driver, folder, cursor, order string, size, batch, limit int, request Request) ([]model.Obj, string, int64, error) {
 	offset, ours := strings.CutPrefix(cursor, mark)
@@ -249,6 +273,9 @@ func Cursor(ctx context.Context, drive driver.Driver, folder, cursor, order stri
 			return nil, "", 0, errExpired // it has grown past the limit since the first page
 		}
 		return request(ctx, "", size)
+	}
+	if ByTime(order) {
+		names = names.timed(order == "modified_desc")
 	}
 	rows, next, total, err := names.Page(start, size, order == "name_desc")
 	if next != "" {

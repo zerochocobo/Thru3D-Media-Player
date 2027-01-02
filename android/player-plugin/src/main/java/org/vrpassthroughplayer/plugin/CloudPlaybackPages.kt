@@ -5,6 +5,11 @@ package org.vrpassthroughplayer.plugin
  * Only process-local metadata is retained. */
 internal class CloudPlaybackPages {
     data class Selection(val files: List<CloudFile> = emptyList(), val complete: Boolean = false, val folderId: String = "") {
+        /** The listed file whose small picture was asked for, unchanged and the only one of its name: pictures are kept by path. */
+        fun pictured(path: String, request: LocalThumbnailPrefetch.Request): CloudFile? =
+            files.singleOrNull { it.name == path.substringAfterLast('/') }?.takeIf { it.thumb && !it.folder &&
+                it.objectId == request.cloudId && it.size == request.size && it.modified == request.modified }
+
         fun cover(path: String, request: LocalThumbnailPrefetch.Request): CloudFile? {
             val name = path.substringAfterLast('/')
             val file = files.singleOrNull { it.name == name } ?: return null

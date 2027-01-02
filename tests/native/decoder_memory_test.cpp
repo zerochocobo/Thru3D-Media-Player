@@ -26,6 +26,16 @@ int main() {
     assert(!remote_untimed_in_software(cloud, 29, "mkv", "hevc", 1920, 1080) && !remote_untimed_in_software(cloud, 29, "mkv", "h264", 640, 480));
     assert(!remote_untimed_in_software(cloud, 29, "mkv", "", 640, 480) && !remote_untimed_in_software(cloud, 34, "mkv", "mpeg4", 640, 480));
 
+    // The decoder's rate hint: the film's own, except H.264 beyond 4K (8K 29.97 at 77 Mbit/s on a PICO 4).
+    assert(decoder_operating_rate(29.97, "h264", 7680, 3840) == 60 && decoder_operating_rate(23.976, "h264", 5760, 2880) == 60);
+    assert(decoder_operating_rate(25, "h264", 3840, 7680) == 60 && decoder_operating_rate(30, "h264", 8192, 4320) == 56);
+    assert(decoder_operating_rate(59.94, "h264", 7680, 3840) == 60 && decoder_operating_rate(60, "h264", 8192, 4320) == 60);
+    assert(decoder_operating_rate(29.97, "hevc", 7680, 3840) == 30 && decoder_operating_rate(29.97, "av1", 7680, 3840) == 30);
+    assert(decoder_operating_rate(29.97, "h264", 3840, 2160) == 30 && decoder_operating_rate(24, "h264", 4096, 2304) == 24);
+    assert(decoder_operating_rate(119.88, "h264", 1920, 1080) == 120 && decoder_operating_rate(29.97, "h264", 0, 0) == 30);
+    assert(decoder_operating_rate(0, "h264", 7680, 3840) == 0 && decoder_operating_rate(1000, "h264", 7680, 3840) == 0);
+    assert(decoder_operating_rate(NAN, "h264", 7680, 3840) == 0);
+
     AbandonedHardware memory(2);
     assert(!memory.contains("/storage/a.avi"));
     memory.remember("/storage/a.avi"); memory.remember("/storage/a.avi"); memory.remember("");

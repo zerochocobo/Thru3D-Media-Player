@@ -3,7 +3,7 @@ package org.vrpassthroughplayer.plugin
 import java.net.InetAddress
 import java.net.NetworkInterface
 
-/** Tells a computer that is switched off from one the headset cannot reach at all, by the two addresses of a
+/** Tells a computer that is switched off from one the headset cannot reach at all, by the words and the two addresses of a
  * connection that failed. */
 internal object SmbNetworks {
     private val refused = Regex("failed to connect to [^ ]*/(\\d+\\.\\d+\\.\\d+\\.\\d+) \\(port 445\\) from [^ ]*/(\\d+\\.\\d+\\.\\d+\\.\\d+) ")
@@ -16,6 +16,13 @@ internal object SmbNetworks {
         val bits = link(headset)?.takeIf { it in 8..30 } ?: return false
         return (there xor here) ushr (32 - bits) != 0
     }
+
+    /** XPA4UJ6D, X7AVUWXU: nothing at that address takes the connection: switched off, asleep, or living at another
+     * address now. A refusal is an answer, and a headset without a network is its own trouble. */
+    fun silent(message: String): Boolean = tried.find(message)?.groupValues?.get(1)?.let {
+        it.isEmpty() || "EHOSTUNREACH" in it || "ETIMEDOUT" in it
+    } ?: false
+    private val tried = Regex("failed to connect to [^ ]+ \\(port 445\\)(?: from [^ ]+ \\(port \\d+\\))? after \\d+ms(.*)$")
 
     /** A private IPv4 address as a number. An office may route between two of those, so this only explains a connection that failed. */
     private fun home(address: String): Int? {

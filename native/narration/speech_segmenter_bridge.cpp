@@ -6,6 +6,7 @@
 // boundary; a failed call returns an error code and the caller stops recognition.
 namespace {
 struct Handle {SpeechSegmenter segmenter;explicit Handle(const char* path):segmenter(path){}};
+struct Meter {VoiceVad vad;std::vector<float> pending;explicit Meter(const char* path):vad(path){vad.reset();}};
 }
 extern "C" __attribute__((visibility("default"))) void* thru3d_segmenter_create(const char* path) {
     try {return new Handle(path);} catch(const std::exception&) {return nullptr;}
@@ -29,4 +30,21 @@ extern "C" __attribute__((visibility("default"))) int thru3d_segmenter_accept(vo
 }
 extern "C" __attribute__((visibility("default"))) int64_t thru3d_segmenter_open_start(void* handle) {
     return static_cast<Handle*>(handle)->segmenter.openStart();
+}
+/** How likely each 512-sample window holds a voice, without cutting the audio up. */
+extern "C" __attribute__((visibility("default"))) void* thru3d_speech_meter_create(const char* path) {
+    try {return new Meter(path);} catch(const std::exception&) {return nullptr;}
+}
+extern "C" __attribute__((visibility("default"))) void thru3d_speech_meter_destroy(void* handle) {
+    delete static_cast<Meter*>(handle);
+}
+/** Writes one level per finished window and returns how many, or -1. A rest shorter than a window waits. */
+extern "C" __attribute__((visibility("default"))) int thru3d_speech_meter_accept(void* handle,const float* samples,int64_t count,float* levels,int capacity) {
+    try {
+        auto& meter=*static_cast<Meter*>(handle);meter.pending.insert(meter.pending.end(),samples,samples+count);
+        int written=0;size_t used=0;
+        for(;used+512<=meter.pending.size()&&written<capacity;used+=512)levels[written++]=meter.vad.run(meter.pending.data()+used);
+        meter.pending.erase(meter.pending.begin(),meter.pending.begin()+used);
+        return written;
+    } catch(const std::exception&) {return -1;}
 }

@@ -9,6 +9,7 @@ const Library := preload("res://scripts/library_menu.gd")
 const Thumbnails := preload("res://scripts/thumbnail_cache.gd")
 const LOCAL := "file:///privacy-split/A.mp4"
 const NETWORK := "smb://saved-pc/CD2/115/B.mp4"
+const WALL := "user://photo_gallery_previews/kept.preview"
 var failures: Array[String] = []
 var checks := 0
 
@@ -56,6 +57,7 @@ func seed_history(main: Node) -> void:
 		check(main.video.recent_files.opened(uri, "Movie", false) and main.video.recent_files.progress(uri, 12345, 60000)
 			and main.video.recent_files.save(), "Save recent playback and resume")
 		var image := Image.create_empty(2, 2, false, Image.FORMAT_RGB8); image.fill(Color.CORNFLOWER_BLUE)
+		check(Thumbnails.choose(uri, image), "The user's own preview is saved with the file's settings")
 		check(Thumbnails.store(uri, image) and FileAccess.file_exists(Thumbnails.path_for(uri)) == Privacy.cache_allowed(uri), "History thumbnail follows the disk-cache policy")
 
 func check_settings(main: Node, network_empty: bool = false, all_empty: bool = false) -> void:
@@ -73,12 +75,11 @@ func clear_with_menu(menu: Node, key: String, scope: String) -> void:
 	menu._choose(row)
 	check(menu._confirm.is_empty(), "Confirmed clear action is dispatched")
 
-func wait_for_thumbnail_clear() -> void:
-	var deadline := Time.get_ticks_msec() + 8000
-	while Thumbnails.clearing() and Time.get_ticks_msec() < deadline:
-		Thumbnails.poll()
-		await process_frame
-	check(not Thumbnails.clearing(), "Background thumbnail cleanup finishes")
+## Clearing the history takes what was opened and how far, never the library's pictures (2027-01-02).
+func pictures_stay(what: String) -> void:
+	for frame in 3: Thumbnails.poll(); await process_frame
+	check(not Thumbnails.clearing() and [LOCAL, NETWORK].all(func(uri): return FileAccess.file_exists(Thumbnails.path_for(uri)) and Thumbnails.Chosen.has(uri)),
+		what + " leaves every preview picture, the user's own as well")
 
 func run() -> void:
 	var directory := ProjectSettings.globalize_path("res://../../build/output/privacy-memory-split/cases-" + str(Time.get_ticks_usec()))
@@ -134,31 +135,37 @@ func run() -> void:
 	main._on_setting_changed("privacy_mode", Privacy.ALL)
 	main.settings.set_value("ui", "language", "ja")
 	seed_history(main)
+	DirAccess.make_dir_recursive_absolute(WALL.get_base_dir())
+	FileAccess.open(WALL, FileAccess.WRITE).store_string("wall")
 	clear_with_menu(menu, "privacy_clear", "network")
-	check(Thumbnails.clearing() and not Thumbnails.has(NETWORK) and FileAccess.file_exists(Thumbnails.path_for(NETWORK)),
-		"Network privacy clear hides the thumbnails immediately and schedules disk deletion")
-	await wait_for_thumbnail_clear()
+	await pictures_stay("Clearing network history")
 	check(menu.browse_memory.lookup("browse-network", true).is_empty() and menu.browse_memory.lookup("browse-local", false).get("index") == 8, "Existing network-history control also clears only network browser positions")
 	check(fresh(video.recent_files).resume_position(LOCAL) == 12345 and fresh(video.recent_files).lookup(NETWORK).is_empty(),
 		"Network history clear preserves local history")
-	check(Thumbnails.has(LOCAL) and not Thumbnails.has(NETWORK), "Network history clear preserves indexed local thumbnails")
 	check_settings(main)
 	seed_history(main)
 	clear_with_menu(menu, "privacy_clear", "all")
-	check(Thumbnails.clearing() and FileAccess.file_exists(Thumbnails.path_for(LOCAL)),
-		"All-history clear leaves disk deletion to the worker")
-	await wait_for_thumbnail_clear()
+	await pictures_stay("Clearing all history")
 	check(menu.browse_memory.session.is_empty() and menu.browse_memory.persisted.is_empty(), "Existing all-history control also clears browser positions")
 	check(fresh(video.recent_files).entries.is_empty() and not video.recent_files.can_undo(), "History clear removes recent/resume records from both banks and undo")
-	check(not FileAccess.file_exists(Thumbnails.path_for(LOCAL)) and not FileAccess.file_exists(Thumbnails.path_for(NETWORK)), "History clear removes thumbnails")
 	check_settings(main)
+	check(FileAccess.file_exists(WALL), "and the picture wall's")
+	# The same from the recent files themselves: one taken off, then all of them.
+	for all in [false, true]:
+		seed_history(main)
+		menu.collections.home_tab = 0
+		menu.collections._remove_rows([{"uri": LOCAL}, {"uri": NETWORK}] if all else [{"uri": NETWORK}], all)
+		check(fresh(video.recent_files).lookup(NETWORK).is_empty() and fresh(video.recent_files).lookup(LOCAL).is_empty() == all, "Taken off the recent files")
+		await pictures_stay("Taking files off the recent ones")
 	seed_history(main)
 	main._on_setting_changed("audio_language", "original")
 	main._on_setting_changed("subtitle_language", "zh")
 	clear_with_menu(menu, "file_settings_clear", "network"); check_settings(main, true)
+	check(Thumbnails.Chosen.has(LOCAL) and not Thumbnails.Chosen.has(NETWORK), "The user's own previews go with the file settings of the network")
 	check(fresh(video.recent_files).resume_position(LOCAL) == 12345 and fresh(video.recent_files).resume_position(NETWORK) == 12345,
 		"Network settings clear preserves local and network history")
 	clear_with_menu(menu, "file_settings_clear", "all"); check_settings(main, true, true)
+	check(not Thumbnails.Chosen.has(LOCAL), "and with all file settings")
 	var globals := ConfigFile.new(); globals.load(main.settings_path)
 	check(globals.get_value("video", "audio_language") == "original" and globals.get_value("video", "subtitle_language") == "zh",
 		"Clearing remembered tracks leaves independent global preferences intact")
@@ -185,7 +192,6 @@ func run() -> void:
 		"An unlocked protected collection can keep a resume position")
 	seed_settings(main)
 	main._on_setting_changed("privacy_clear", "all")
-	await wait_for_thumbnail_clear()
 	check(main.favorites.private_lookup(NETWORK, "recent").is_empty(), "History clear removes legacy encrypted history")
 	check(main.favorites.video_progress(LOCAL).is_empty() and main.favorites.video_progress(NETWORK).is_empty(),
 		"Privacy settings can erase favorite progress without removing favorites")
@@ -221,7 +227,7 @@ func run() -> void:
 	check(not Privacy.cache_allowed(NETWORK) and Privacy.cache_allowed(LOCAL) and not Privacy.persist_allowed(LOCAL), "Local history and disabled preferences still take precedence")
 	Privacy.configure(Privacy.ALL); Privacy.configure_file_settings(Privacy.ALL)
 	main._clear_file_settings(true); check_settings(main, true)
-	main._clear_private_history(true); await wait_for_thumbnail_clear()
+	main._clear_private_history(true)
 	check(main.favorites.locked and menu.collections.modal.is_empty() and fresh(video.recent_files).lookup(NETWORK).is_empty(), "Clearing ordinary data does not require a PIN")
 	check(not fresh(video.recent_files).lookup(LOCAL).is_empty() and Thumbnails.has(LOCAL), "Network-only cleanup keeps local playback data")
 	main.favorites.entries = before; main.favorites.locked = false
@@ -232,7 +238,7 @@ func run() -> void:
 		and main.favorites.video_progress(LOCAL).get("position_ms") == 12345, "A network-only erase while locked applies at the next unlock, even after restart")
 	before = main.favorites.entries.duplicate(true)
 	main.favorites.lock()
-	main._clear_file_settings(false); main._clear_private_history(false); await wait_for_thumbnail_clear()
+	main._clear_file_settings(false); main._clear_private_history(false)
 	check_settings(main, true, true)
 	check(main.favorites.locked and menu.collections.modal.is_empty() and fresh(video.recent_files).entries.is_empty(), "Clear all also works with the collection locked")
 	main.favorites.entries = before; main.favorites.locked = false

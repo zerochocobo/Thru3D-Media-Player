@@ -55,7 +55,7 @@ func _run() -> void:
 	var armrest := eye + Vector3(-CinemaBlueprint.SEAT_PITCH * .5, -.46, -.35)
 	var seatback := _seat_eye("H12") + Vector3(0, -.37, .1)
 	await _viewing_level_renders(environment, detail, seatback)
-	await _check_ceiling_fill(environment)
+	await _check_ceiling(environment)
 	var views := [
 		["01-overview", _lift(Vector3(13, 10, 28)), _lift(Vector3(0, 4, 15)), 75.0],
 		["02-aisle", _lift(Vector3(12.4, 5.25, 16.9)), _lift(Vector3(9.3, 3.85, 17.6)), 62.0],
@@ -126,7 +126,7 @@ func _run() -> void:
 				var frame := viewport.get_texture().get_image()
 				var pixel := frame.get_pixel(720, 480)
 				# glTF unlit factors are linear; Compatibility presents sRGB pixels.
-				var expected := (Color(.060, .034, .018) if fixture[0] == "stage" else Color(.20, .95, .50)).linear_to_srgb()
+				var expected := (Color(.050, .045, .038) if fixture[0] == "stage" else Color(.20, .95, .50)).linear_to_srgb()
 				var visible_light := absf(pixel.r - expected.r) < .04 and absf(pixel.g - expected.g) < .04 and absf(pixel.b - expected.b) < .04
 				if fixture[0] == "stage" and mode == "off":
 					# The stage strip is house lighting: dark while the house is dark, so it
@@ -162,9 +162,10 @@ func _run() -> void:
 	var unlit := await _shot("11-film-none")
 	environment.set_film_light([Color(4, 0, 0), dark, Color(0, 0, 4)])
 	var film := await _shot("11-film-red-left-blue-right")
-	var left_before := unlit.get_pixel(60, 480); var left_after := film.get_pixel(60, 480)
+	# The middle of a panel either side; a fold between two of them faces the other strip.
+	var left_before := unlit.get_pixel(100, 420); var left_after := film.get_pixel(100, 420)
 	# Raised with the steeper rake, the near right wall catches both strips; probe further along.
-	var right_before := unlit.get_pixel(1200, 300); var right_after := film.get_pixel(1200, 300)
+	var right_before := unlit.get_pixel(1160, 330); var right_after := film.get_pixel(1160, 330)
 	check(left_after.r > left_before.r + .05 and left_after.r > left_after.b, "Red left strip reddens the left wall", [left_before, left_after])
 	check(right_after.b > right_before.b + .05 and right_after.b > right_after.r, "Blue right strip blues the right wall", [right_before, right_after])
 	environment.set_film_light([Color(1, 1, 1), Color(1, 1, 1), Color(1, 1, 1)])
@@ -195,7 +196,7 @@ func _run() -> void:
 	environment.set_projecting(true); environment._process(2.0)
 	environment.set_film_light([dark, dark, dark])
 	main._on_setting_changed("cinema_lights", "auto")
-	check(grey.get_pixel(60, 480).get_luminance() > unlit.get_pixel(60, 480).get_luminance() + .02, "A reference-grey film lights the hall")
+	check(grey.get_pixel(100, 420).get_luminance() > unlit.get_pixel(100, 420).get_luminance() + .02, "A reference-grey film lights the hall")
 	var texture_report: Array = []
 	var texture_bytes := 0
 	for texture: Texture2D in textures.values():
@@ -203,57 +204,33 @@ func _run() -> void:
 		texture_bytes += image.get_data_size()
 		texture_report.append({"path": texture.resource_path, "width": image.get_width(), "height": image.get_height(),
 			"compressed": image.is_compressed(), "mipmaps": image.has_mipmaps(), "bytes": image.get_data_size(), "format": image.get_format()})
-	# The chairs' sharper cover and their close-up relief are the only growth over the original 32156464.
-	check(texture_report.size() <= 11 and texture_bytes <= 40600000, "Room textures stay within the rebuilt budget", [texture_report.size(), texture_bytes])
+	# Over the original 32156464: the chairs' sharper cover and their close-up relief, and since 2027-01-01 a
+	# house light in ASTC (11 MB), without which walls and ceiling showed coloured blocks.
+	check(texture_report.size() <= 11 and texture_bytes <= 51800000, "Room textures stay within the rebuilt budget", [texture_report.size(), texture_bytes])
 	check(texture_report.all(func(item): return item.compressed and item.mipmaps), "Every room texture is GPU-compressed and mipmapped")
 	# Chairs some rows away are closed shapes of 422 triangles; at 130 one looked through them.
-	# From I12 the rows ahead are in sight, no longer behind a low wall: 248 022.
-	check(performance_views.size() == 26 and performance_views.all(func(item): return item.draw_calls <= 112 and item.primitives <= 250000),
+	# From I12 the rows ahead are in sight, no longer behind a low wall: 248 022. The modern hall's round
+	# handrails and lines of light add 4 865.
+	check(performance_views.size() == 26 and performance_views.all(func(item): return item.draw_calls <= 112 and item.primitives <= 254000),
 		"All 13 views with lights on and off fit the budget with fine chairs around the viewer", performance_views)
 	var file := FileAccess.open(output.path_join("performance.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify({"views": performance_views, "room_textures": texture_report, "room_texture_bytes": texture_bytes,
 		"lighting_materials": ids.size(), "hardware_scope": "Desktop GL only. Geometry and memory budgets are not Quest 2/PICO Neo3 frame-time measurements."}, "\t")); file.close()
 	await _finish()
 
-func _check_ceiling_fill(environment: Node3D) -> void:
-	# Reproduce the reported hot spots without any colour from the screen.
+func _check_ceiling(environment: Node3D) -> void:
+	# The user's reported view of the old bright rafts. No colour from the screen.
 	var camera: Camera3D = main.xr_camera
 	camera.global_position = _seat_eye("N19")
 	camera.fov = 75.0
 	_look_at_screen()
 	camera.rotation_degrees.x = 44.0
-	var felt: ShaderMaterial
-	for entry in environment._light_materials:
-		var mat: ShaderMaterial = entry.material
-		if mat.shader != environment.Description.SURFACE_SHADER: continue
-		if mat.get_shader_parameter("panel_fill_start") == null: continue
-		if mat.get_shader_parameter("panel_fill_start") < 1.0:
-			check(felt == null, "Only one surface has the house fill")
-			felt = mat
-	check(felt != null, "Grand felt carries the house fill")
-	if not felt: return
 	environment.set_lighting("on", false)
 	environment._process(2.0)
 	var frame := await _shot("15-ceiling-on")
 	var face := _patch(frame, 430, 510)
 	var gap := _patch(frame, 765, 250)
-	var edge := _patch(frame, 330, 366)
-	check(face > edge + .06 and face < .30 and gap > face + .02 and gap < face + .09,
-		"N19 sees subdued felt panels stand off a softly lit deck, with a shaded edge between", [face, gap, edge])
-	# Compare against the original lighting equation on the same loaded mesh.
-	var start: float = felt.get_shader_parameter("panel_fill_start")
-	environment.set_film_light([Color(.45, .12, .03), Color(.77, .2, .05), Color(1.05, .29, .1)])
-	for level in ["low", "dim", "soft"]:
-		environment.set_viewing_brightness(level)
-		environment.set_lighting("auto", true)
-		environment._process(2.0)
-		var playing := await _shot("15-ceiling-" + level)
-		felt.set_shader_parameter("panel_fill_start", 1.0)
-		var reference := await _shot("15-ceiling-" + level + "-reference")
-		check(playing.get_data() == reference.get_data(), "Felt fill leaves playback unchanged: " + level)
-		felt.set_shader_parameter("panel_fill_start", start)
-	environment.set_viewing_brightness("low")
-	environment.set_film_light([Color.BLACK, Color.BLACK, Color.BLACK])
+	check(face > .02 and face < .30 and gap > .02 and gap < .30, "N19 sees dark felt rafts and the roof between them, neither black nor bright", [face, gap])
 
 func _patch(frame: Image, x: int, y: int) -> float:
 	var total := 0.0

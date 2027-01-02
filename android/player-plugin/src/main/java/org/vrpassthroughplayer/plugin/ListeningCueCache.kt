@@ -44,6 +44,7 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
     val instance=serial.incrementAndGet()
     val persistent get()=directory!=null
     @Synchronized fun coveredEnd(at: Double): Double? = if(revoked)null else covered.firstOrNull{at>=it[0] && at<it[1]}?.get(1)
+    @Synchronized fun nextCovered(at: Double): Double? = if(revoked)null else covered.firstOrNull{it[0]>at}?.get(0)
     @Synchronized fun coveredSeconds(duration: Double)=covered.sumOf{(minOf(duration,it[1])-maxOf(0.0,it[0])).coerceAtLeast(0.0)}
     @Synchronized fun firstGap(duration: Double,from: Double=0.0): Double {
         var at=from.coerceIn(0.0,duration)
@@ -167,12 +168,6 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
         fun directory(files: File)=File(files,"listening-cues")
         fun key(media: String,duration: Double,language: String,model: String,track: Int=-1,playlist: Int=-1)=
             sha256("$SCHEMA|$media|${"%.3f".format(java.util.Locale.ROOT,duration)}|$language|$model|$track|$playlist")
-        /** Only the model files; recognizer options are versioned inside each file
-         * ([RECOGNIZER]) so that whole films survive an option change. */
-        fun modelIdentity(manifest: JSONObject,language: String): String {
-            val files=manifest.getJSONObject("models").getJSONObject(language).getJSONObject("files")
-            return sha256(manifest.optString("revision")+"|"+files.keys().asSequence().sorted().joinToString("|"){it+":"+files.getJSONObject(it).getString("sha256")})
-        }
         @Synchronized fun obtain(directory: File?,key: String,network: Boolean,earlier: List<String> = emptyList()): ListeningCueCache {
             val id="${directory?.absolutePath ?: "memory"}:$key";shared.entries.removeAll{it.value.get()==null}
             shared[id]?.get()?.takeIf{!it.revoked}?.let{return it}
@@ -188,8 +183,8 @@ internal class ListeningCueCache(private val directory: File?, val key: String, 
         /** Records the model identity so a later model can still find these films. */
         fun obtainFor(directory: File?,media: String,duration: Double,language: String,model: String,
                       track: Int,playlist: Int,network: Boolean): ListeningCueCache {
-            // Never offer SenseVoice results to Moonshine's legacy whole-film lookup, or vice versa.
-            val earlier=if(directory==null || model==ListeningModels.senseId)emptyList() else remember(directory,language,model)
+            // Never offer SenseVoice results to the small recognizer's whole-film lookup, or vice versa.
+            val earlier=if(directory==null || model==ListeningModels.senseId || model.startsWith(ListeningModels.REMOTE_ID))emptyList() else remember(directory,language,model)
                 .map{key(media,duration,language,it,track,playlist)}
             return obtain(directory,key(media,duration,language,model,track,playlist),network,earlier)
         }

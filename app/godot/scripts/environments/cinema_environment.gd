@@ -17,8 +17,8 @@ const MAX_RAY_DISTANCE := 100.0
 const CHAIR_LANDING_TRIES := 24
 const SeatTargets := preload("res://scripts/environments/cinema_seat_targets.gd")
 const VIEWING_LIGHT_LEVELS := Description.VIEWING_LIGHT_LEVELS
-## Manual "off" with no film: a blank screen throws no light, so a little house
-## light keeps the hall from going pitch black.
+## Manual "off" with no film, in the cassette lounge only: it has no aisle lamps, and a blank
+## screen throws no light, so a little of its own keeps it from going pitch black.
 const OFF_IDLE_LEVEL := 0.12
 ## How much of the film the room returns to the cloth beside the picture.
 const SCREEN_GLOW := 0.0012
@@ -827,7 +827,8 @@ func _update_light_target() -> void:
 	if _viewing_preview: _light_target = float(VIEWING_LIGHT_LEVELS[viewing_brightness])
 	elif lights_on: _light_target = 1.0
 	elif light_mode == "auto": _light_target = float(VIEWING_LIGHT_LEVELS[viewing_brightness])
-	else: _light_target = 0.0 if _playing else OFF_IDLE_LEVEL
+	# Off is off: the lamps under the steps and the exits are all that stays, film or no film. The lounge has neither.
+	else: _light_target = OFF_IDLE_LEVEL if hall_id == Halls.VHS and not _playing else 0.0
 	if not is_equal_approx(_light_mix, _light_target): set_process(true)
 
 ## The cassette lounge is one chair and its room; its own model is the finely built one.
@@ -878,7 +879,7 @@ func _prepare_light_materials() -> void:
 				_projector = material
 				_projector.set_shader_parameter("projection", _projection)
 				continue
-			if not material or material.shader not in [Description.SURFACE_SHADER, Description.SEAT_SHADER, Description.NEAR_SEAT_SHADER, NearSeats.SHADER, Description.NEAR_PROP_SHADER, Description.FIXTURE_SHADER, Description.PICTURE_TUBE_SHADER, Description.VHS_PROP_SHADER]: continue
+			if not material or material.shader not in [Description.SURFACE_SHADER, Description.METAL_SHADER, Description.SEAT_SHADER, Description.NEAR_SEAT_SHADER, NearSeats.SHADER, Description.NEAR_PROP_SHADER, Description.FIXTURE_SHADER, Description.PICTURE_TUBE_SHADER, Description.VHS_PROP_SHADER]: continue
 			if seen.has(material.get_instance_id()): continue
 			seen[material.get_instance_id()] = true
 			if material.shader in [Description.VHS_PROP_SHADER, Description.NEAR_PROP_SHADER]:
@@ -965,7 +966,7 @@ func _apply_film_light() -> void:
 			if entry.material.get_shader_parameter("shade_span") != null:
 				entry.material.set_shader_parameter("film_wash", Vector3(glow.r, glow.g, glow.b) * screen_light * SHADE_WASH)
 			continue
-		var gain := screen_light * (range_gain if entry.material.shader == Description.SURFACE_SHADER else 1.0) * share
+		var gain := screen_light * (range_gain if entry.material.shader in [Description.SURFACE_SHADER, Description.METAL_SHADER] else 1.0) * share
 		for index in 3:
 			var color: Color = film_light[index]
 			entry.material.set_shader_parameter(FILM_UNIFORMS[index], Vector3(color.r, color.g, color.b) * gain)

@@ -216,11 +216,16 @@ struct SoundPlace {
         if (names.empty() || (!scene && place != HeadphoneSurround::kAround)) return {};
         quest::audio::Stage stage(nullptr);
         stage.ask(place, scene);
-        auto room = stage.open(scene ? layout + "-dl-dr" : layout);
+        // The echo's two come behind the track's own. The stage finds their place by counting the names before them,
+        // so it needs every name: with "5.1-dl-dr" all channels after the first would move two on.
+        std::string speakers;
+        for (const auto &name : names) { for (const char c : name) speakers += char(c - 'A' + 'a'); speakers += '-'; }
+        auto room = stage.open(scene ? speakers + "dl-dr" : layout);
         if (!room) return {};
         auto made = std::make_shared<SoundPlace>();
         made->room = std::move(*room);
         made->tracks = names.size();
+        if (scene && made->room.echo != int(names.size())) return {}; // PlaceFeed puts the echo there.
         if (scene && !(made->echo = SoundPlan::of(*scene, names))) return {};
         EarMap::now(); // Their first use takes some milliseconds, which the picture need not wait for.
         return made;
@@ -265,6 +270,7 @@ inline const std::shared_ptr<quest::audio::HeadTurn> &head_turn(bool music) {
 struct PlacedSound {
     std::shared_ptr<const SoundPlace> place, leaving; // none: the ordinary mix
     std::vector<float> rows, leaving_rows;
+    std::vector<float> speakers; // pcvr_speakers.h: the film's own channels, for loudspeakers Windows has
 };
 
 // Fills packets for a place, the same one until it is told to go to another.
@@ -315,12 +321,15 @@ class FilmSound {
     int seen = 0;
     std::string wish, key, refused, tried;
     bool heard = false;
+    int loud = 0;
     PlaceFeed feed;
     std::future<std::shared_ptr<const SoundPlace>> coming;
 
 public:
     enum { AVAILABLE = 1, ACTIVE = 2, FAILED = 4 };
+    static constexpr const char *kSpeakers = "speakers:"; // and how many Windows has, 6 or 8
     int state() const { return told.load(); }
+    int speakers() const { return loud; } // for the packet just applied; 0: none
     void ask(const std::string &place) {
         std::lock_guard<std::mutex> hold(lock);
         if (place == asked) return;
@@ -339,9 +348,10 @@ public:
             seen = order; wish = asked; refused.clear(); tried.clear();
         }
         const bool around = quest::audio::HeadphoneSurround::available(layout);
-        const bool scene = !wish.empty() && wish != quest::audio::HeadphoneSurround::kAround;
+        loud = wish.rfind(kSpeakers, 0) == 0 ? wish == std::string(kSpeakers) + "8" ? 8 : 6 : 0;
+        const bool scene = !wish.empty() && !loud && wish != quest::audio::HeadphoneSurround::kAround;
         std::string wanted;
-        if (!wish.empty() && (around || scene) && !quest::audio::track_channels(layout).empty()) wanted = SoundPlaces::key(wish, layout);
+        if (!wish.empty() && !loud && (around || scene) && !quest::audio::track_channels(layout).empty()) wanted = SoundPlaces::key(wish, layout);
         if (wanted == refused) wanted.clear();
         if (wanted.empty()) { if (feed.place()) feed.go({}, {}); key.clear(); }
         else if (wanted != key) {
@@ -362,7 +372,8 @@ public:
         if (changed && key != wanted) feed.go({}, {}); // None could be made for it.
         feed.apply(channels, tracks, count, to);
         heard = true;
-        told = (around ? AVAILABLE : 0) | (feed.place() ? ACTIVE : 0) | (!refused.empty() ? FAILED : 0);
+        if (!around) loud = 0;
+        told = (around ? AVAILABLE : 0) | (feed.place() || loud ? ACTIVE : 0) | (!refused.empty() ? FAILED : 0);
     }
 };
 

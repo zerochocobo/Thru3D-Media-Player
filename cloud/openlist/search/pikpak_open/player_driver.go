@@ -172,6 +172,7 @@ type playerFile struct {
 	CreatedTime    time.Time `json:"created_time"`
 	ModifiedTime   time.Time `json:"modified_time"`
 	WebContentLink string    `json:"web_content_link"`
+	ThumbnailLink  string    `json:"thumbnail_link"`
 	Medias         []struct {
 		IsOrigin bool `json:"is_origin"`
 		Link     struct {
@@ -190,6 +191,14 @@ func (f playerFile) size() int64 {
 }
 func (f playerFile) object() *model.Object {
 	return &model.Object{ID: f.ID, Name: f.Name, Size: f.size(), IsFolder: f.folder(), Modified: f.ModifiedTime, Ctime: f.CreatedTime}
+}
+
+// listed is the row with the address of its small picture, which only a listing brings.
+func (f playerFile) listed() model.Obj {
+	if f.folder() || f.ThumbnailLink == "" {
+		return f.object()
+	}
+	return &model.ObjThumb{Object: *f.object(), Thumbnail: model.Thumbnail{Thumbnail: f.ThumbnailLink}}
 }
 func playerObjectID(id string, root bool) bool {
 	return (root || id != "") && len(id) <= 256 && !strings.ContainsAny(id, "/\\\x00\r\n")
@@ -217,11 +226,11 @@ func playerCursorText(value playerCursor) string {
 }
 
 // PikPak lists in an order of its own that follows no name. Up to this many entries are read
-// whole, a batch to a request, to list a folder by name.
+// whole, a batch to a request, to list a folder by name or by time.
 const playerNamedRows = 1000
 
 func (d *PlayerPikPak) PlayerPageSized(ctx context.Context, dir model.Obj, cursor, order string, size int) ([]model.Obj, string, int64, error) {
-	if playerorder.ByName(order) && size >= 1 && size <= 100 && playerObjectID(dir.GetID(), true) {
+	if (playerorder.ByName(order) || playerorder.ByTime(order)) && size >= 1 && size <= 100 && playerObjectID(dir.GetID(), true) {
 		return playerorder.Cursor(ctx, d, dir.GetID(), cursor, order, size, nativeBatch, playerNamedRows, func(ctx context.Context, cursor string, size int) ([]model.Obj, string, int64, error) {
 			return d.PlayerPageSized(ctx, dir, cursor, "source", size)
 		})
@@ -262,7 +271,7 @@ func (d *PlayerPikPak) PlayerPageSized(ctx context.Context, dir model.Obj, curso
 		file.Name = playername.Safe(file.Name)
 		// Names the player cannot address as a path segment are left out.
 		if !file.Trashed && playerName(file.Name) && (file.folder() || file.Kind == "drive#file") {
-			rows = append(rows, file.object())
+			rows = append(rows, file.listed())
 			json.NewEncoder(fingerprint).Encode([]string{file.ID, file.Name, file.Kind})
 		}
 	}

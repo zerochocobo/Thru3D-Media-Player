@@ -3,6 +3,9 @@ const Desktop := preload("res://scripts/toolbox/pc_desktop.gd")
 const Capture := preload("res://scripts/menu_composition.gd")
 const Display := preload("res://scripts/xr_display.gd")
 const Chinese := preload("res://scripts/chinese_input.gd")
+class NoStream extends RefCounted:
+	func pc_input(_epoch, _kind, _x, _y, _text) -> void: pass
+
 var output := ProjectSettings.globalize_path("res://../../build/pc-stream")
 class View extends Camera3D:
 	var android_report := {"model":"Quest 3"}
@@ -110,11 +113,11 @@ func _render() -> void:
 		camera.position.y = 0
 		camera.size = .94
 		pc.dismiss()
-		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","sbs","picture","sbs-controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"] if not ps5_only else ["play-mouse","play-vr","play-pad","play-settings","play-pad-settings","play-map","play-map-pair","play-keys"] if players_only else ["ps5-none","ps5-vr","ps5-pad","ps5-pair","ps5-settings","ps5-map","ps5-map-pair","ps5-keys","ps5-keys-pad","ps5-touchpad","ps5-rest","ps5-info"]:
+		for state in ["empty","list","guide","confirm","pin","manual","apps","running","quit_apps","live","menu-window","eye-window","stats","controls","sbs","picture","sbs-controls","quit_stream","pad-local","pad-remote","eye","hand","general","general-ax","general-qiyu","window","projection","menu-cinema","depth","matte","info","keyboard","crop","select"] if not ps5_only else ["play-mouse","play-vr","play-pad","play-settings","play-pad-settings","play-map","play-map-pair","play-keys"] if players_only else ["ps5-none","ps5-hold","ps5-vr","ps5-pad","ps5-pair","ps5-settings","ps5-pad-settings","ps5-map","ps5-map-pair","ps5-keys","ps5-keys-pad","ps5-touchpad","ps5-rest","ps5-info"]:
 			if one_state and state not in one_state.split(","): continue
 			pc.ps5 = state.begins_with("ps5")
 			pc._takes_vr = state.begins_with("play")
-			pc.ps_player = Desktop.Player.VR if state=="ps5-vr" or pc._takes_vr and state not in ["play-mouse","play-pad","play-pad-settings"] else Desktop.Player.PAD if state in ["play-pad","play-pad-settings"] else Desktop.Player.PAD if state in ["ps5-pad","ps5-pair","ps5-keys-pad"] else Desktop.Player.NONE
+			pc.ps_player = Desktop.Player.VR if state=="ps5-vr" or pc._takes_vr and state not in ["play-mouse","play-pad","play-pad-settings"] else Desktop.Player.PAD if state in ["play-pad","play-pad-settings"] else Desktop.Player.PAD if state in ["ps5-pad","ps5-pad-settings","ps5-pair","ps5-keys-pad"] else Desktop.Player.NONE
 			pc.profile = 4
 			pc.playing_profile = 4
 			pc.screen.sbs = Desktop.Screen.SBS.FULL if state in ["sbs","sbs-controls"] else Desktop.Screen.SBS.OFF
@@ -140,10 +143,22 @@ func _render() -> void:
 			if state == "crop":
 				pc.screen.crop = Rect2(.2,.1,.6,.6)
 				pc.screen.layout = 1
-			if state in ["ps5-none","ps5-vr","ps5-pad","ps5-pair"]:
+			if state in ["ps5-none","ps5-hold","ps5-vr","ps5-pad","ps5-pair"]:
 				pc.data.name = "PS5"
 				camera.size = 1.61
 				pc._controls()
+			if state == "ps5-hold":
+				# The right side of the touchpad is kept pressed.
+				var pad: Node3D = pc._buttons.filter(func(b): return b.target==Desktop.TOUCHPAD_BUTTON)[0].node
+				var start := Vector3(.36,-.46,-.15)
+				camera.ray = [start,(pad.to_global(Vector3(.06,.01,0))-start).normalized()]
+				var before: Variant = pc.platform
+				pc.platform = NoStream.new()
+				pc.press_pointer("right_hand",camera.ray[0],camera.ray[1],true)
+				pc._follow_keys(Time.get_ticks_msec()+1000)
+				pc._follow_keys(Time.get_ticks_msec()+1000)
+				pc.row_keys.held.clear() # as it looks now, for the picture
+				pc.platform = before
 			if state in ["menu-window","menu-cinema","ps5-keys","ps5-keys-pad","play-keys"]:
 				if state.begins_with("p"): _sample(pc)
 				pc._input_help("controller")
@@ -235,11 +250,14 @@ func _render() -> void:
 				pc.ps_triggers.layout = 1 if state.ends_with("pair") else 0
 				camera.size = 1.61
 				pc._panel("settings")
-			elif state in ["ps5-settings","play-settings","play-pad-settings"]:
+			elif state in ["ps5-settings","ps5-pad-settings","play-settings","play-pad-settings"]:
+				# Its own sensors play, and the console has vibration switched off.
+				pc.ps_pad_motion = state=="ps5-pad-settings"
+				pc._console_vibration = 0 if pc.ps_pad_motion else 1
 				pc.tab = 0
 				camera.size = 1.3
 				pc._panel("settings")
-			elif state not in ["live","stats","controls","pad-local","pad-remote","ps5-none","ps5-vr","ps5-pad","ps5-pair","play-mouse","play-vr","play-pad","ps5-touchpad"]: pc._panel("list" if state=="empty" else "controls" if state=="crop" else state)
+			elif state not in ["live","stats","controls","pad-local","pad-remote","ps5-none","ps5-hold","ps5-vr","ps5-pad","ps5-pair","play-mouse","play-vr","play-pad","ps5-touchpad"]: pc._panel("list" if state=="empty" else "controls" if state=="crop" else state)
 			if state == "stats":
 				pc._input_help("controller")
 				camera.size = 1.78

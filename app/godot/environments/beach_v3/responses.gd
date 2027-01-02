@@ -155,8 +155,10 @@ func advance(delta: float, eye: Vector3, daylight: float) -> void:
 		mesh.surface_end()
 
 func stop() -> void:
+	# Without a splash the mesh is empty or holds the warm-up's sample (prepare_warmup): putting the beach
+	# away before it is first shown used to throw that out, and the first splash compiled on show.
+	if not wakes.is_empty(): mesh.clear_surfaces()
 	wakes.clear()
-	mesh.clear_surfaces()
 	grains.visible = false
 	for voice in voices: voice.stop()
 	listening.stop()

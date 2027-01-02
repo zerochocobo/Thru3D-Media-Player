@@ -1,25 +1,18 @@
 // Production reader + Silero segment step (listening_jni.cpp) over the film-study
 // windows. Writes recognized cues for research/moonshine_asr/film_score.py; the
 // output contains text and stays in build/output.
-#include "../../native/narration/listening_jni.cpp"
+#include "listening_host.h"
 #include "json.hpp"
 #include <fstream>
-#include <iostream>
-#include <sys/resource.h>
 int main(int argc,char** argv){
-    if(argc!=6){std::cerr<<"model_dir silero.onnx audio_dir manifest.json output.json\n";return 2;}
+    if(argc!=7){std::cerr<<"model_dir code silero.onnx audio_dir manifest.json output.json\n";return 2;}
     try{
-        auto e=std::make_shared<Engine>();e->vadPath=argv[2];
-        e->model=listeningLoadSegmentModel(argv[1],"ja");ok(e->model);
-        nlohmann::json manifest=nlohmann::json::parse(std::ifstream(argv[4])),windows=nlohmann::json::object();
+        auto e=listening_engine(argv[1],argv[2],argv[3]);
+        nlohmann::json manifest=nlohmann::json::parse(std::ifstream(argv[5])),windows=nlohmann::json::object();
         double audio=0,processing=0,maximumStep=0;
         for(auto& item:manifest){
             const std::string id=item["id"];
-            e->reader=std::make_unique<AudioReader>(&e->cancelled);
-            e->reader->open(std::string(argv[3])+"/"+id+".wav","",0,0,false,-1);
-            e->offset=0;e->stopped=false;
-            if(e->segmenter)thru3d_segmenter_destroy(e->segmenter);
-            e->segmenter=thru3d_segmenter_create(e->vadPath.c_str());if(!e->segmenter)throw std::runtime_error("vad");
+            listening_open(*e,std::string(argv[4])+"/"+id+".wav",0,0);
             nlohmann::json cues=nlohmann::json::array();
             const auto began=std::chrono::steady_clock::now();
             for(int steps=0;!e->stopped&&steps<14401;++steps){
@@ -34,7 +27,7 @@ int main(int argc,char** argv){
             std::cerr<<id<<" "<<cues.size()<<" cues\n";
         }
         rusage usage{};getrusage(RUSAGE_SELF,&usage);
-        std::ofstream(argv[5])<<nlohmann::json{{"config","production_segments"},{"windows",windows},
+        std::ofstream(argv[6])<<nlohmann::json{{"config","production_segments"},{"windows",windows},
             {"timing",{{"audio_seconds",audio},{"processing_seconds",processing},{"max_step_seconds",maximumStep},{"peak_rss_kib",usage.ru_maxrss},
                 {"cpu_seconds",usage.ru_utime.tv_sec+usage.ru_utime.tv_usec/1e6+usage.ru_stime.tv_sec+usage.ru_stime.tv_usec/1e6}}}}.dump();
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

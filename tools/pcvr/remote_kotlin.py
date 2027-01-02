@@ -41,6 +41,10 @@ def without_console(conn):
         return src[:i]+src[src.index(end,i):]
     conn=edit(conn,"    @Volatile private var ps5 = false\n","")
     conn=cut(conn,"            if (ps5 && playing) {","            gamepad.reset()")
+    # The sensors, touchpad and light of a PS5 controller.
+    conn=conn.replace("    val ps5Pad = Ps5Pad()\n","") # assemble() leaves it out with the lines around it
+    conn=cut(conn,"            if (ps5) Ps5Native.pad()","        }\n        result.toString()")
+    conn=edit(conn,"        ps5Pad.follow(null)\n        row.clear()","        row.clear()")
     # Both devices' VR controllers arrive in there. The computer's part is short enough to be written out.
     conn=cut(conn,"    /** Buttons are the console's","    @Synchronized fun input(")
     conn=edit(conn,"    @Synchronized fun input(",CONTROLLERS+"    @Synchronized fun input(")

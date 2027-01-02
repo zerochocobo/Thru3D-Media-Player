@@ -8,6 +8,8 @@ var failures: Array[String] = []
 class Backend extends RefCounted:
 	func set_mpv_speed(_id: int, _value: float) -> bool: return true
 	func close_mpv_video(_id: int) -> void: pass
+	func set_layer_picture_quality(_on: bool) -> void: pass
+	func enhance_frame_texture() -> int: return 0
 
 class Layers extends "res://scripts/video_layer.gd":
 	var room := 6
@@ -94,6 +96,24 @@ func _run() -> void:
 	_settle(video, false)
 	check(video.opens.size() == 7 and video.opens[-1].layer and video.opens[-1].position == 85678,
 		"Turning feather off restores the layer at the current position even after an interrupted return")
+
+	# Space Pro: rounded corners leave the layer with picture quality, once, and come back without it.
+	video._alpha_picture_allowed = true
+	video.set_screen_style(Vector2(0.05, 0.0), true)
+	_settle(video, true)
+	check(video.opens.size() == 7, "Rounded corners alone do not restart the movie")
+	video.picture_quality = true
+	layers.picture_quality = true
+	video.media.last_pair = {"pts_us": 90123000}
+	_settle(video, true)
+	check(video.opens.size() == 8 and not video.opens[-1].layer and video.opens[-1].position == 90123,
+		"Picture quality moves a rounded movie off the layer at the displayed position")
+	for i in 3: _settle(video, false)
+	check(video.opens.size() == 8, "and it stays there without another restart")
+	video.picture_quality = false
+	video.media.last_pair = {"pts_us": 94567000}
+	_settle(video, false)
+	check(video.opens.size() == 9 and video.opens[-1].layer and video.opens[-1].position == 94567, "Without picture quality it returns to the layer")
 
 	print("Layer return guard: %d checks, %d failures" % [checks, failures.size()])
 	for failure in failures: print("FAIL: " + failure)

@@ -177,6 +177,52 @@ func _run() -> void:
 	await _frames(60)
 	_check(made.size() == 1 and warmup.warmed("next_scene"), "A later scene does not prepare them again")
 
+	# A finished scene that still stops the picture is noted, with the time it happened.
+	_check(warmup._after.get("key", "") == "next_scene" and warmup._after.slow.is_empty(), "A finished scene is watched for a moment: %s" % warmup._after)
+	OS.delay_msec(Warmup.AFTER_SLOW_MS + 30)
+	await _frames(3)
+	_check(warmup._after.slow.size() == 1 and warmup._after.slow[0][1] >= Warmup.AFTER_SLOW_MS, "A long frame after it is noted: %s" % warmup._after)
+	warmup._after.from -= Warmup.AFTER_MS
+	await _frames(2)
+	_check(warmup._after.is_empty() and not warmup.is_processing(), "Then the watch ends")
+
+	# No words on the veil. A short one is plain black, a long one gets the ring.
+	_check(warmup._veil.find_children("*", "Label3D", true, false).is_empty(), "The veil says nothing")
+	var ring_alpha := func() -> float: return (warmup._ring.material_override.get_shader_parameter("tint") as Color).a
+	warmup.changing_hall(true)
+	await _frames(3)
+	_check(warmup._alpha == 1.0 and ring_alpha.call() == 0.0, "A veil starts out plain black")
+	await create_timer(Warmup.RING_AFTER_MS / 1000.0 + .1).timeout
+	await _frames(2)
+	_check(ring_alpha.call() > 0.0 and warmup._ring.material_override.render_priority > warmup.VEIL_PRIORITY, "A long one shows the ring over it")
+	warmup.changing_hall(false)
+	await _frames(40)
+	_check(ring_alpha.call() == 0.0 and not warmup.busy(), "The ring leaves with the veil")
+
+	# Behind the startup logo the view is black from the first frame to the last, without a second ring.
+	warmup.behind_logo = true
+	_check(warmup._alpha == 1.0 and not warmup.pending(), "The view goes black at once, with nothing to wait for yet")
+	var opening := Node3D.new()
+	opening.visible = false
+	opening.add_child(_box(StandardMaterial3D.new()))
+	world.add_child(opening)
+	Warmup.cover(opening, "opening_scene")
+	await _frames(20)
+	_check(warmup._alpha == 1.0, "It stays black while the room is still being put together")
+	opening.visible = true
+	_check(warmup.pending(), "A room on show with shaders to compile is pending")
+	var bright := false
+	for frame in 200:
+		await process_frame
+		if warmup._alpha < 1.0 or ring_alpha.call() > 0.0: bright = true
+		if not warmup.pending(): break
+	await create_timer(Warmup.RING_AFTER_MS / 1000.0 + .1).timeout
+	_check(warmup.warmed("opening_scene") and not warmup.pending() and not bright and warmup._alpha == 1.0 and ring_alpha.call() == 0.0,
+		"It compiles behind the logo and stays black until the logo leaves")
+	warmup.behind_logo = false
+	await _frames(40)
+	_check(not warmup.busy(), "Then the room fades in")
+
 	var display: Node3D = load("res://scripts/mpv_video_display.gd").new()
 	var samples: Node3D = display.shader_samples()
 	var shaders: Array = samples.get_children().map(func(item: MeshInstance3D) -> Shader: return item.material_override.shader)

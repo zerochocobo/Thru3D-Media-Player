@@ -248,6 +248,21 @@ func parse(data: String, ass: bool, web := false) -> Array:
 		row[3] = latest
 	return rows
 
+## Drawn letters keep their shape on a film cut to another one: a file of 1920x800 still comes with captions made for
+## 1920x1080. They are fitted by height and centred, as the headset's are (pgs_canvas). [aspect]: of one eye's picture.
+static func shaped(bitmap: Dictionary, aspect: float) -> Dictionary:
+	var canvas := Vector2(bitmap.get("canvas_width",0),bitmap.get("canvas_height",0))
+	# The pixels of a DVD's canvas are not square.
+	if aspect<=0.0 or canvas.y<720.0 or absf(canvas.x/canvas.y/aspect-1.0)<0.02: return bitmap
+	var shown := Vector2(canvas.y*aspect,canvas.y)
+	shown *= maxf(1.0,float(bitmap.width)/shown.x) # a line wider than the picture gets smaller, not cut off
+	var result := bitmap.duplicate()
+	result.canvas_width = shown.x
+	result.canvas_height = shown.y
+	result.x = clampf(float(bitmap.x)+(shown.x-canvas.x)/2.0,0.0,shown.x-float(bitmap.width))
+	result.y = (float(bitmap.y)+float(bitmap.height))/canvas.y*shown.y-float(bitmap.height)
+	return result
+
 func bitmap(id: int, ms: int, tint: int, opacity: int) -> Dictionary:
 	var rows: Array = _pictures.get(id,[])
 	var lo := 0

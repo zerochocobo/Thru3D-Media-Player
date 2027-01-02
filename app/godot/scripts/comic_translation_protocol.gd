@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure protocol / alignment helpers. No network, settings or media access.
 const NarrationLanguages := preload("res://scripts/narration_languages.gd")
+const SpokenLanguages := preload("res://scripts/spoken_languages.gd")
 static var LANGUAGES: Array = target_choices().map(func(item): return item.value)
 const MAX_BATCH := 8
 const MAX_CHARACTERS := 3000
@@ -8,8 +9,9 @@ const MAX_CHARACTERS := 3000
 static func language(value: String) -> String:
 	return {"zh": "zh-Hans", "zh-CN": "zh-Hans", "zh_TW": "zh-Hant", "zh_Hant": "zh-Hant", "zh-TW": "zh-Hant"}.get(value, value) if value in LANGUAGES or value in ["zh", "zh-CN", "zh_TW", "zh_Hant", "zh-TW"] else "auto"
 
+## Speech is recognized in many more languages than anything is translated into. The translators know those too.
 static func listening_language(value: String) -> String:
-	return "yue" if value == "yue" else language(value)
+	return value if value != "zh" and not SpokenLanguages.english(value).is_empty() else language(value)
 
 static func cue_language(cue: Dictionary, selected: String) -> String:
 	return listening_language(str(cue.get("language", "")) if selected == "auto" else selected)

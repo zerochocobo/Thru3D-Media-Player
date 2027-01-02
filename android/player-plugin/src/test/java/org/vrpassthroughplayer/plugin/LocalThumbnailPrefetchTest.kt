@@ -186,4 +186,33 @@ class LocalThumbnailPrefetchTest {
         assertEquals(320 to 160, LocalThumbnailPrefetch.wholeSize(8192, 4096))
         assertEquals(320 to 80, LocalThumbnailPrefetch.wholeSize(800, 200))
     }
+
+    @Test fun aCloudDrivesOwnPictureHasTimeToConnectAndSaysWhyItDidNotCome() {
+        val small = """{"uri":"cloud://a/b.mp4","kind":"video","thumb":true,"cloud_id":"7","size":9,"modified":5}"""
+        LocalThumbnailPrefetch({ null }, deadlineMs = 40) { work ->
+            Thread.sleep(200)
+            LocalThumbnailPrefetch.Result(byteArrayOf(4), work.request.uri, work.request.size, work.request.modified)
+        }.use { worker ->
+            val id = worker.request(small)
+            waitFor(worker, id, "ready")
+            assertEquals(5L, JSONObject(worker.state(id)).getLong("modified"))
+            assertArrayEquals(byteArrayOf(4), worker.take(id))
+            waitFor(worker, worker.request(small.replace("true", "false")), "cancelled")
+        }
+        val previousMode = PlaybackPrivacy.mode
+        try {
+            PlaybackPrivacy.mode = "all"
+            for ((read, expected) in listOf<Pair<(LocalThumbnailPrefetch.Work) -> LocalThumbnailPrefetch.Result?, Pair<String, String>>>(
+                { _: LocalThumbnailPrefetch.Work -> throw CloudThumbnailFailure("expired") } to ("temporary" to "cloud_expired"),
+                { work: LocalThumbnailPrefetch.Work -> work.skip() } to ("skipped" to ""),
+                { work: LocalThumbnailPrefetch.Work -> work.outcome = "busy"; throw CloudFailure() } to ("busy" to "io_error"),
+                { work: LocalThumbnailPrefetch.Work -> work.miss("no_picture") } to ("missing" to "no_picture"))) {
+                LocalThumbnailPrefetch({ null }, fixture = read).use { worker ->
+                    val id = worker.request(small)
+                    waitFor(worker, id, expected.first)
+                    assertEquals(expected.second, JSONObject(worker.state(id)).getJSONObject("diagnostic").getString("reason"))
+                }
+            }
+        } finally { PlaybackPrivacy.mode = previousMode }
+    }
 }

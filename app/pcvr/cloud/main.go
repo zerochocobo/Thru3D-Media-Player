@@ -179,7 +179,7 @@ func ask(ctx context.Context, route string, body obj) (obj, string) {
 		method = "GET"
 	}
 	switch route {
-	case "/directory", "/list115", "/stat115", "/archive-stream", "/matches115", "/exists115", "/remove115", "/rename115", "/search", "/searchresolve":
+	case "/thumbnail", "/directory", "/list115", "/stat115", "/archive-stream", "/matches115", "/exists115", "/remove115", "/rename115", "/search", "/searchresolve":
 		kind := "browse"
 		if route == "/stat115" || route == "/archive-stream" {
 			kind = "playback"
@@ -281,6 +281,10 @@ func list(ctx context.Context, p, mount, remote string, q obj) obj {
 	if next != -1 && next <= off {
 		return nil
 	}
+	return obj{"items": listed(p, entries), "total": total, "next_offset": next, "page_size": size, "offset": off}
+}
+
+func listed(p string, entries []any) []obj {
 	clean := []obj{}
 	for _, raw := range entries {
 		item, _ := raw.(obj)
@@ -294,9 +298,13 @@ func list(ctx context.Context, p, mount, remote string, q obj) obj {
 		} else if t, e := time.Parse(time.RFC3339Nano, str(item, "modified")); e == nil {
 			modified = t.UnixMilli()
 		}
-		clean = append(clean, obj{"name": name, "id": str(item, "id"), "folder": item["is_dir"] == true, "size": number(item, "size"), "modified": modified, "created": number(item, "created_ms"), "can_delete": direct(p) && item["can_delete"] == true, "can_rename": direct(p) && item["can_rename"] == true})
+		row := obj{"name": name, "id": str(item, "id"), "folder": item["is_dir"] == true, "size": number(item, "size"), "modified": modified, "created": number(item, "created_ms"), "can_delete": direct(p) && item["can_delete"] == true, "can_rename": direct(p) && item["can_rename"] == true}
+		if item["thumb"] == true {
+			row["thumb"] = true
+		}
+		clean = append(clean, row)
 	}
-	return obj{"items": clean, "total": total, "next_offset": next, "page_size": size, "offset": off}
+	return clean
 }
 
 // CloudLibrary.locate: a cold path (notably 123 Open) may need its parent
@@ -514,6 +522,9 @@ func handle(ctx context.Context, q obj) obj {
 		return child(call(ctx, "/"+str(q, "op"), body), "data")
 	case "list":
 		return list(ctx, p, mount, remote, q)
+	case "thumbnail":
+		// The small picture the drive already has of a listed file. Where it lies never leaves the core.
+		return child(call(ctx, "/thumbnail", obj{"mount": mount, "id": str(q, "object_id"), "size": number(q, "size"), "modified_ms": number(q, "modified")}), "data")
 	case "stream":
 		return stream(ctx, p, mount, remote, q)
 	case "beside":

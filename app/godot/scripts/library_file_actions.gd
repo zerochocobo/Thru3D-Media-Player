@@ -290,6 +290,11 @@ func needs_footer() -> bool:
 func background() -> bool:
 	return pending > 0 or uncertain or batch_running
 
+## Whether files of this cloud path's account are being deleted now.
+func deletes_from(path: String) -> bool:
+	if discarding or not (batch_running or pending > 0) or not str(target.get("uri", "")).begins_with("cloud://"): return false
+	return str(target.uri).trim_prefix("cloud://").get_slice("/", 0) == path.trim_prefix("/").get_slice("/", 0)
+
 func is_selected(row: Dictionary) -> bool:
 	return selection.has(row_key(row))
 

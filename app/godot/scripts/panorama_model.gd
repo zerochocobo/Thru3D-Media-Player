@@ -6,7 +6,9 @@ var platform: Object
 ## The picture that asked for it: it is converted once the model is here, unless another is shown by then.
 var waiting := 0
 
-func _init() -> void: directory = "user://panorama_models"
+func _init() -> void:
+	directory = "user://panorama_models"
+	repository = "DA360_MNN"
 
 ## This headset's file, or empty until the plugin knows its GPU, and where the model came with the app (PC).
 func spec() -> Dictionary:

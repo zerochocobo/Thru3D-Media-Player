@@ -12,6 +12,7 @@ const SIDE := 0.052
 static func megabytes(bytes: int) -> String: return "%d MB" % ceili(bytes / 1000000.0)
 
 static func line(view: Dictionary) -> String:
+	if view.has("caption"): return str(view.caption) # Nothing to download: it says for itself what it is.
 	match str(view.state):
 		"loading": return str(view.get("note", "%d%%" % int(view.get("percent", 0)))) + " · " + megabytes(int(view.bytes))
 		"failed": return I18n.t(str(view.problem)) + " · " + megabytes(int(view.bytes))
@@ -40,8 +41,10 @@ static func draw(menu: Node3D, area: Rect2, view: Dictionary, key: String) -> vo
 		"remove": sides = [["close", "keep", "Cancel"], ["trash", "erase", "Remove"]]
 		_:
 			if view.get("removable", false): sides = [["trash", "remove_" + str(view.id), "Remove"]]
+			if view.get("editable", false): sides.append(["edit", "edit_" + str(view.id), "Edit"])
 	# What pressing the card does stands at its right end; the smaller buttons take their place before it.
 	var mark: String = {"missing": "download", "failed": "refresh", "current": "check"}.get(state, "")
+	if not str(view.get("mark", "")).is_empty(): mark = str(view.mark)
 	var left := -area.size.x * 0.5 + PAD
 	var right := area.size.x * 0.5 - PAD
 	if not mark.is_empty():

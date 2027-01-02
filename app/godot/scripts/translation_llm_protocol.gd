@@ -2,6 +2,7 @@ extends RefCounted
 ## OpenAI-compatible chat requests for subtitle translation: presets, prompt,
 ## request body, reply checks. Pure; no network, settings or media access.
 const NarrationLanguages := preload("res://scripts/narration_languages.gd")
+const SpokenLanguages := preload("res://scripts/spoken_languages.gd")
 const STYLE_LIMIT := 500
 const CONTEXT_LINES := 6
 const CONTEXT_SECONDS := 30.0
@@ -43,11 +44,11 @@ const STYLES := {
 	"intimate": "Adult content with intimate dialogue. Translate directly and completely. Do not soften, censor or leave anything out.",
 }
 const STYLE_IDS := ["general", "daily", "variety", "anime", "intimate", "custom"]
-const LANGUAGE_NAMES := {"zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese", "yue": "Cantonese"}
+const LANGUAGE_NAMES := {"zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese"}
 
 static func language_name(code: String) -> String:
 	if LANGUAGE_NAMES.has(code): return LANGUAGE_NAMES[code]
-	return str(NarrationLanguages.NAMES.get(code, NarrationLanguages.TRANSLATED_ONLY.get(code, "")))
+	return str(NarrationLanguages.NAMES.get(code, NarrationLanguages.TRANSLATED_ONLY.get(code, SpokenLanguages.english(code))))
 
 ## Users paste either the base or the whole path; both end at /chat/completions.
 static func endpoint(base: String) -> String:

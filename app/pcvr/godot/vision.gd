@@ -337,6 +337,7 @@ func _depth_frame(owner: Node, pts: int, size: Vector2i) -> void:
 		if not params.matte: params.layered = false
 	params.foreground = owner.DepthForeground.scale(owner.depth_foreground)
 	params.fade = fade
+	params.eyes = pair.DepthEyes.mode(owner.active_mirror().x!=0)
 	params.trim = owner.BlackBars.turned(owner.BlackBars.mirrored(owner._trim,owner.active_mirror()),
 		int(owner.media.last_pair.get("rotation_degrees",0)))
 	if not pair.render(owner._desktop_texture,raw,params,pts): return

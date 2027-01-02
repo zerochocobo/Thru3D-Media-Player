@@ -266,7 +266,7 @@ func _run() -> void:
 	check(layout.save(main.settings_path) == OK, "Initialize the photo fixture's layout")
 	root.add_child(main)
 	check(main.ui_prefs.modern() == modern, "Exercise the requested layout")
-	check(main.video.depth_strength == .5 and main.photo.depth_strength == 1.0, "Fresh settings use independent video 50% and photo 100% defaults")
+	check(main.video.depth_strength == 1.0 and main.photo.depth_strength == 1.0, "Fresh settings start videos and photos at 100%")
 	var legacy_strength := ConfigFile.new()
 	legacy_strength.set_value("video", "depth_strength", 2.0)
 	legacy_strength.set_value("photo", "depth_strength", 2.0)
@@ -276,7 +276,7 @@ func _run() -> void:
 	check(main.video.DepthStrength.load_preference(legacy_strength, false) == .6, "An existing video preference within range survives the new default")
 	for invalid in [0, -1, NAN, INF, "bad"]:
 		legacy_strength.set_value("video", "depth_strength", invalid)
-		check(main.video.DepthStrength.load_preference(legacy_strength, false) == .5, "Invalid video preference falls back to 50%: " + str(invalid))
+		check(main.video.DepthStrength.load_preference(legacy_strength, false) == 1.0, "Invalid video preference falls back to 100%: " + str(invalid))
 	check(not main.photo.spatial_preferred, "Fresh settings default to static 3D for photos")
 	main.photo.history_enabled = false
 	main.photo.mode_memory = Memory.new(folder.path_join("main_modes"))

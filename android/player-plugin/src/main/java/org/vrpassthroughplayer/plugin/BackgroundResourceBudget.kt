@@ -17,7 +17,8 @@ internal object BackgroundResourceBudget {
     // Depth and portrait use different production workers, but share one optional photo workload.
     val photoWorkLock = Any()
     data class Snapshot(val spare: Long, val heapSpare: Long, val retain: Boolean,
-                        val work: Boolean, val cacheLimit: Long, val reserve: Long) {
+                        val work: Boolean, val cacheLimit: Long, val reserve: Long,
+                        val ahead: Boolean = false, val thermal: Int = -1) {
         fun admits(peak: Long): Boolean = work && peak > 0 && spare >= peak
     }
 
@@ -29,7 +30,10 @@ internal object BackgroundResourceBudget {
         val heap = (heapMax.coerceAtLeast(0) - heapUsed.coerceAtLeast(0) - config.heapReserveBytes).coerceAtLeast(0)
         val retain = total > 0 && !low && available >= reserve
         return Snapshot(spare, heap, retain, retain && heap >= 16 * MIB && thermal in 0..1,
-            config.maxCacheBytes, reserve)
+            config.maxCacheBytes, reserve,
+            // Decoding the next picture now or when it is turned to is the same work, so heat alone is no reason to
+            // let the viewer wait for it (Space Pro sits at SEVERE, 46 C skin, in ordinary use). Critical still is.
+            ahead = retain && thermal < PowerManager.THERMAL_STATUS_CRITICAL, thermal = thermal)
     }
 
     fun snapshot(context: Context?): Snapshot = runCatching {

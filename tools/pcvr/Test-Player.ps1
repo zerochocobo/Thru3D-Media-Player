@@ -191,10 +191,18 @@ $networkLog = Join-Path $OutputDirectory 'test_network.log'
 & python -B (Join-Path $PSScriptRoot 'test_network.py') $Engine $project $rangeSample *> $networkLog
 if ($LASTEXITCODE) { throw "PCVR network regression failed. See $networkLog" }
 Select-String -LiteralPath $networkLog -Pattern '^PCVR_' | ForEach-Object { Write-Output $_.Line }
+$stashLog = Join-Path $OutputDirectory 'test_stash.log'
+& python -B (Join-Path $PSScriptRoot 'test_stash.py') $Engine $project $rangeSample *> $stashLog
+if ($LASTEXITCODE) { throw "PCVR Stash test failed. See $stashLog" }
+Select-String -LiteralPath $stashLog -Pattern '^PCVR_STASH_' | ForEach-Object { Write-Output $_.Line }
 $bufferingLog = Join-Path $OutputDirectory 'test_buffering.log'
 & python -B (Join-Path $PSScriptRoot 'test_buffering.py') $Engine $project *> $bufferingLog
 if ($LASTEXITCODE) { throw "PCVR buffering test failed. See $bufferingLog" }
 Select-String -LiteralPath $bufferingLog -Pattern '^PCVR_BUFFERING' | ForEach-Object { Write-Output $_.Line }
+$apartLog = Join-Path $OutputDirectory 'test_apart.log'
+& python -B (Join-Path $PSScriptRoot 'test_apart.py') $Engine $project *> $apartLog
+if ($LASTEXITCODE) { throw "PCVR test of films with picture and sound apart failed. See $apartLog" }
+Select-String -LiteralPath $apartLog -Pattern '^PCVR_APART' | ForEach-Object { Write-Output $_.Line }
 $oldDecoder = $env:THRU3D_PCVR_DECODER
 $failed = @()
 try {
@@ -206,10 +214,10 @@ try {
         $cases = @('test_decoder','test_opening','test_web_stream','test_player','test_media','test_narration','test_panorama','test_autofocus','test_rooms','test_web','test_volume','test_music','test_airplay','test_remote','test_stress')
         if ($decoder -eq 'auto') { $cases += @('test_feed','test_audit','test_xr_start','test_log_upload','test_pages','test_books','test_covers','test_depth_pair','test_photo','test_picture','test_perspective','test_library','test_shelf','test_subtitles','test_pdf','test_comic','test_recycle','test_mounted','test_seek_depth','test_depth_start','test_web_capture','test_web_faults','test_return','test_recording','test_room') }
         if ($decoder -eq 'auto') { $cases += 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo' }
-        if ($decoder -eq 'auto') { $cases += 'test_sound_sides','test_pickers','test_model_download','test_web_mask' }
+        if ($decoder -eq 'auto') { $cases += 'test_sound_sides','test_speakers','test_reverse','test_pickers','test_model_download','test_web_mask' }
         if ($decoder -eq 'auto') { $cases += 'test_capture_names','test_capture_eyes' }
         if ($decoder -eq 'auto') { $cases += 'test_licenses','test_disc_folder','test_share_moved','test_web_windows','test_web_sites','test_web_private','test_web_extensions' }
-        if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_pictures','test_songs','test_sidecars','test_danmaku','test_track_language','test_strm','test_folder_order','test_select_all','test_ears_page','test_concert','test_cinemas','test_terrace','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
+        if ($decoder -eq 'auto') { $cases += 'test_voices','test_children','test_incoming','test_photo_next','test_photo_ahead','test_pictures','test_songs','test_sidecars','test_danmaku','test_track_language','test_strm','test_folder_order','test_select_all','test_ears_page','test_concert','test_cinemas','test_terrace','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_disc_recovery' }
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_DVD) { $cases += 'test_dvd' }
         # DISC or DISC|TITLE|X|Y: what the button at X,Y (0..1) of the disc's menu starts.
         if ($decoder -eq 'auto' -and $env:THRU3D_PCVR_TEST_MENU) { $cases += 'test_disc_menu' }
@@ -237,7 +245,7 @@ try {
             if ($test -eq 'test_photo') { $options[11] = '9000' }
             if ($test -in 'test_capture_names','test_capture_eyes') { $options[11] = '12000' }
             if ($test -in 'test_photo_full','test_photo_motion','test_photo_panorama','test_photo_splat','test_photo_heic','test_photo_lenses','test_decor_stereo') { $options[11] = '9000' }
-            if ($test -in 'test_sound_sides','test_pickers','test_model_download','test_web_mask','test_remote','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_concert','test_opening','test_danmaku') { $options[11] = '9000' }
+            if ($test -in 'test_sound_sides','test_speakers','test_reverse','test_pickers','test_model_download','test_web_mask','test_remote','test_seek_mode','test_skip_range','test_speed_hold','test_model_look','test_fixed_mode','test_concert','test_opening','test_danmaku') { $options[11] = '9000' }
             if ($test -in 'test_cinemas','test_terrace') { $options[11] = '30000' }
             if ($test -in 'test_seek_depth','test_depth_start') {
                 $options[11] = '9000'

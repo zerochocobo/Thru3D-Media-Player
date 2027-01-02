@@ -518,8 +518,18 @@ func _check_picture(pc, host) -> void:
 	assert(not pc.ps_motion.enabled and pc.fields.targets.values().any(func(row): return row.get("key")=="ps_motion"))
 	pc._setting("ps_motion","right")
 	assert(pc.ps_motion.enabled and host.settings.get_value("ps5","motion")=="right")
+	host.inputs.clear()
+	pc._setting("ps_motion","pad")
+	assert(not pc.ps_motion.enabled and pc.ps_pad_motion and host.settings.get_value("ps5","motion")=="pad","One of them at a time")
+	assert(host.inputs.any(func(i): return i.slice(0,4)==[host.epoch,16,1,0]))
+	pc._setting("ps_motion","nonsense")
+	assert(pc.ps_pad_motion and host.settings.get_value("ps5","motion")=="pad")
+	var ways: Array = pc._buttons.filter(func(b): return pc.fields.targets.get(b.target,{}).get("key")=="ps_motion")
+	assert(ways.size()==3,"All three are on the page, it draws no list to open")
+	host.inputs.clear()
 	pc._setting("ps_motion","off")
-	assert(not pc.ps_motion.enabled and host.settings.get_value("ps5","motion")=="off")
+	assert(not pc.ps_motion.enabled and not pc.ps_pad_motion and host.settings.get_value("ps5","motion")=="off")
+	assert(host.inputs.any(func(i): return i.slice(0,4)==[host.epoch,16,0,0]))
 	pc._setting("ps_trigger_feedback",true)
 	pc.ps5 = false
 	pc._back()
@@ -1399,6 +1409,27 @@ func _check_ps5_gamepad(host,pc) -> void:
 	host.data.gamepad_motors = 2
 	pc._poll(80)
 	assert(pc._pad_motors==2 and says.call("The game's vibration is played on the gamepad."))
+	# The console's own switch for vibration silences the gamepad, so the page says where it is.
+	host.data.console_vibration = 0
+	pc._poll(80)
+	assert(says.call("Vibration is turned off in the PS5's settings.") and not says.call("The game's vibration is played on the gamepad."))
+	host.data.console_vibration = 3
+	pc._poll(80)
+	assert(says.call("The game's vibration is played on the gamepad."))
+	# Its own sensors: said so, and said when this headset cannot read them.
+	pc._setting("ps_motion","pad")
+	host.data.gamepad_parts = 7
+	pc._poll(80)
+	assert(pc._motion_note().contains(pc.I18n.t("Uses the motion sensors in the connected gamepad.")))
+	host.data.gamepad_parts = 0
+	pc._poll(80)
+	assert(pc._motion_note()==pc.I18n.t("This headset cannot read the gamepad's motion sensors."))
+	host.inputs.clear()
+	pc._claim_pad()
+	assert(sent.call().front()==[host.epoch,8,1,1],"Lending it says that its sensors play")
+	pc._poll(80)
+	pc.state = "settings"
+	pc._setting("ps_motion","off")
 	pc._controls()
 	pc._activate(438)
 	host.data.gamepad = PC.Pad.ABSENT
@@ -1503,11 +1534,119 @@ func _check_held_keys(host, pc, button: Node3D, hand: String) -> void:
 		pc._activate(key[0])
 		pc.release_action(pc._menu_hand,"trigger_click")
 		assert(only.call(13)==[[key[1],1],[key[1],0]],str(host.inputs))
+	_check_console_tiles(host,pc,hand)
 	pc._live()
 	if before == null: host.rays.erase(hand)
 	else: host.rays[hand] = before
 	pc._point(.01)
 	host.inputs.clear()
+
+## PS and the touchpad on the stream's menu: tiles with an icon like the others, held for as long as the
+## trigger is, the touchpad's sides told apart, and all of it to be seen.
+func _check_console_tiles(host, pc, hand: String) -> void:
+	var tile := func(target: int) -> Dictionary: return pc._buttons.filter(func(b): return b.target==target)[0]
+	var ink := func(node) -> Color: return node.material_override.albedo_color
+	var only := func(kind: int) -> Array: return host.inputs.filter(func(i): return i[1]==kind).map(func(i): return i.slice(2))
+	var aim := func(target: int, at := Vector2(.5,.5), off := Vector2.ZERO) -> void:
+		var face: MeshInstance3D = tile.call(target).node
+		var spot := Vector2((at.x-.5)*face.mesh.size.x,(.5-at.y)*face.mesh.size.y)+off
+		host.rays[hand] = [Vector3.ZERO,face.to_global(Vector3(spot.x,spot.y,0)).normalized()]
+		pc.update_pointer(hand,host.rays[hand][0],host.rays[hand][1],true)
+	var pull := func() -> void: assert(pc.press_pointer(hand,host.rays[hand][0],host.rays[hand][1],true))
+	var size: Vector2 = tile.call(63).node.mesh.size
+	for target in [pc.PS_BUTTON,pc.TOUCHPAD_BUTTON]:
+		var node: Node3D = tile.call(target).node
+		assert(node.mesh.size==size and node.get_child(1).mesh.size==tile.call(63).node.get_child(1).mesh.size,"As the tiles beside it")
+	host.rays.erase(hand)
+	pc.update_pointer(hand,Vector3.ZERO,Vector3.ZERO,false)
+	pc._follow_keys(0)
+	var pad: Dictionary = pc._key_tiles[pc.TOUCHPAD_BUTTON]
+	var idle: Color = ink.call(pad.sides[0])
+	assert(ink.call(pad.sides[1])==idle and not pad.finger.visible)
+	for side in 2:
+		var at := Vector2([.2,.8][side],.5)
+		aim.call(pc.TOUCHPAD_BUTTON,at)
+		pc._follow_keys(Time.get_ticks_msec())
+		assert(ink.call(pad.sides[side])!=idle and ink.call(pad.sides[1-side])==idle,"The side that a pull presses is lit")
+		# A short pull.
+		host.inputs.clear()
+		pull.call()
+		pc.release_action(hand,"trigger_click")
+		assert(only.call(13)==[[14,1],[14,0]] and only.call(15)==[[[384,1535][side],539],[-1,0]],str(host.inputs))
+		# A long one, by a hand that is not still: by the angle it may, which is more than the row's measure here.
+		host.inputs.clear()
+		var far: float = tile.call(pc.TOUCHPAD_BUTTON).node.global_position.length()/pc.global_basis.get_scale().x
+		assert(.0125*far > pc.row_keys.SLIP)
+		var start := Time.get_ticks_msec()
+		pull.call()
+		aim.call(pc.TOUCHPAD_BUTTON,at,Vector2(0,.0125*far))
+		pc._follow_keys(start+150)
+		assert(host.inputs.is_empty())
+		for i in 5: pc._follow_keys(start+400+i*500)
+		assert(only.call(13)==[[14,1]] and only.call(15).size()==1,"Held, and no swipe: %s" % [host.inputs])
+		assert(pad.finger.visible and signf(pad.finger.position.x)==[-1.0,1.0][side] and pad.button.base_color==pc.ACCENT,"It looks held")
+		pc.release_action(hand,"trigger_click")
+		assert(only.call(13)==[[14,1],[14,0]])
+		pc._follow_keys(start+3000)
+		assert(not pad.finger.visible and pad.button.base_color==pc.TILE)
+	# A drag is a swipe here too.
+	aim.call(pc.TOUCHPAD_BUTTON,Vector2(.3,.5))
+	host.inputs.clear()
+	var begun := Time.get_ticks_msec()
+	pull.call()
+	for i in 6:
+		aim.call(pc.TOUCHPAD_BUTTON,Vector2(.3+.1*i,.5))
+		pc._follow_keys(begun+70+i*12)
+	assert(only.call(13).is_empty() and only.call(15).size() > 3 and pad.finger.visible and ink.call(pad.sides[0])==idle)
+	pc.release_action(hand,"trigger_click")
+	assert(only.call(13).is_empty() and only.call(15).back()==[-1,0])
+	# PS stays down until the trigger is let go, and its page may be drawn again meanwhile.
+	aim.call(pc.PS_BUTTON)
+	host.inputs.clear()
+	begun = Time.get_ticks_msec()
+	pull.call()
+	pc._follow_keys(begun+20)
+	assert(tile.call(pc.PS_BUTTON).base_color==pc.ACCENT)
+	pc.refresh()
+	for i in 5: pc._follow_keys(begun+500+i*500)
+	assert(only.call(13)==[[15,1]] and tile.call(pc.PS_BUTTON).base_color==pc.ACCENT)
+	pc.release_action(hand,"trigger_click")
+	pc._follow_keys(begun+4000)
+	assert(only.call(13)==[[15,1],[15,0]] and tile.call(pc.PS_BUTTON).base_color==pc.TILE)
+	# In every palette the icons and names stay readable: at rest, under the ray and while held.
+	var ui := preload("res://scripts/ui_theme.gd")
+	var contrast := preload("res://tests/menu_contrast.gd")
+	var before: Array = [ui.current,ui.glass]
+	for look in ["default","pearl","sand","jade","ocean","dusk","smoke","mist","dark","light"]:
+		for glass in [false,true]:
+			ui.use(look,glass)
+			for target in [pc.PS_BUTTON,pc.TOUCHPAD_BUTTON]:
+				for way in ["rest","ray","held"]:
+					host.rays.erase(hand)
+					pc.update_pointer(hand,Vector3.ZERO,Vector3.ZERO,false)
+					pc.refresh()
+					var at := Time.get_ticks_msec()
+					if way != "rest": aim.call(target,Vector2(.8,.5))
+					if way == "held": pull.call()
+					for i in 2: pc._follow_keys(at+1000)
+					assert(tile.call(target).base_color==(pc.ACCENT if way=="held" else pc.TILE))
+					# The mark of the side that is not pointed at is fainter on purpose.
+					for fault in contrast.faults(pc,way!="rest"):
+						if tile.call(target).rect.has_point(Vector2(fault.at.x,fault.at.y)) and fault.ratio < (1.8 if fault.ink.a < .9 else 3.0):
+							assert(false,"%s glass %s, %d %s: %s" % [look,glass,target,way,fault])
+					pc._hover.clear()
+					pc.release_action(hand,"trigger_click")
+	ui.use(before[0],before[1])
+	pc.refresh()
+	# Left with the key held, it is let go.
+	aim.call(pc.PS_BUTTON)
+	host.inputs.clear()
+	pull.call()
+	pc._live()
+	pc._follow_keys(begun+5000)
+	assert(only.call(13)==[[15,1],[15,0]])
+	pc._controls()
+	host.rays.erase(hand)
 
 ## Rest mode is asked about first, then told along with the stop; the list of consoles follows.
 ## A fully pushed left stick presses the chosen key: one click of L3 for each push, others while it is pushed.

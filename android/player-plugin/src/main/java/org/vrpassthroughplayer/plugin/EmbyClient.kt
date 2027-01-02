@@ -860,7 +860,7 @@ internal class EmbyClient(private val account: MediaServerAccount, private val h
         return items.mediaPage(total, page, "Id", ::personNode).apply { if (open) put("total_open", true) }
     }
     /** One person as a film's own list of people gives them, with the star that list leaves out. */
-    fun person(request: JSONObject): JSONObject = JSONObject().put("person", personNode(item(mediaId(request.getString("scene_id")))))
+    override fun person(request: JSONObject): JSONObject = JSONObject().put("person", personNode(item(mediaId(request.getString("scene_id")))))
     private fun personNode(data: JSONObject): JSONObject {
         val id = mediaId(data.opt("Id")?.toString().orEmpty()); val name = data.text("Name").take(256)
         val portrait = data.optJSONObject("ImageTags")?.text("Primary").orEmpty()

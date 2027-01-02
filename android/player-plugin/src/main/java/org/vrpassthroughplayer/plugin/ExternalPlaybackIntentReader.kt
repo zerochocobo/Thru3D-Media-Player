@@ -25,7 +25,7 @@ internal class ExternalPlaybackIntentReader(private val source: Intent) {
         else -> null
     }
 
-    private fun actionLabel() = when (source.action) {
+    fun actionLabel() = when (source.action) {
         Intent.ACTION_VIEW -> Intent.ACTION_VIEW
         Intent.ACTION_SEND -> Intent.ACTION_SEND
         else -> "unsupported"
@@ -56,13 +56,16 @@ internal class ExternalPlaybackIntentReader(private val source: Intent) {
         JSONObject().put("flags", source.flags).put("action", actionLabel()).put("metadata_state", "failed")
     }
 
-    private fun evidence(): JSONObject {
+    fun mimeLabel(): String {
         val type = source.type.orEmpty().lowercase(java.util.Locale.ROOT)
         val knownMime = setOf("video/*", "video/mp4", "video/mpeg", "video/x-matroska", "video/webm",
             "video/x-msvideo", "video/quicktime", "application/vnd.apple.mpegurl", "application/x-mpegurl",
             "application/dash+xml", "application/octet-stream")
-        val value = JSONObject().put("flags", source.flags).put("action", actionLabel())
-            .put("mime", if (type.isEmpty()) "none" else if (type in knownMime) type else "unclassified")
+        return if (type.isEmpty()) "none" else if (type in knownMime) type else "unclassified"
+    }
+
+    private fun evidence(): JSONObject {
+        val value = JSONObject().put("flags", source.flags).put("action", actionLabel()).put("mime", mimeLabel())
         val names = runCatching { source.extras?.keySet()?.toList() }
         if (names.isFailure) return value.put("extras_state", "unreadable")
         val extras = JSONObject()

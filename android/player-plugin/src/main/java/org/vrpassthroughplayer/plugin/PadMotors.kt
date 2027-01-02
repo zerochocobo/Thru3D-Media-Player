@@ -7,6 +7,16 @@ import android.os.VibrationEffect
 import android.util.Log
 import android.view.InputDevice
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+
+/** What is asked while the last one is still under way replaces what waits. A strength changes with every
+ * look at the game's vibration, and a gamepad that takes them slowly must not play them late. */
+internal class LatestOnly(private val run: (Runnable) -> Unit) {
+    private val next = AtomicReference<(() -> Unit)?>()
+    operator fun invoke(act: () -> Unit) {
+        if (next.getAndSet(act) == null) run { next.getAndSet(null)?.let { runCatching(it) } }
+    }
+}
 
 /** The motors of a gamepad connected to the headset. Strengths are 0..255. */
 internal interface PadMotors {
@@ -19,7 +29,9 @@ internal interface PadMotors {
         /** Android hands each effect to the input service and waits for it. The frame must not. */
         private val line = Executors.newSingleThreadExecutor { Thread(it,"PC-motors").apply { isDaemon = true } }
 
-        private fun later(play: () -> Unit) = line.execute { runCatching(play) }
+        private val latest = LatestOnly { line.execute(it) }
+
+        private fun later(play: () -> Unit) = latest(play)
 
         /** Null when Android finds no motor: it has no driver for that gamepad, or the gamepad has none. */
         fun of(id: Int): PadMotors? = runCatching { InputDevice.getDevice(id)?.let(::find) }

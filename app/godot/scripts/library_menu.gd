@@ -118,6 +118,7 @@ var web_video := preload("res://scripts/web_video_panel.gd").new(self)
 var web_browser := preload("res://scripts/web_browser_panel.gd").new(self)
 const ServerBrowser := preload("res://scripts/media_server_browser.gd")
 const PlatformMethods := preload("res://scripts/platform_methods.gd")
+const FrameHitches := preload("res://scripts/frame_hitches.gd")
 const SystemTextInput := preload("res://scripts/system_text_input.gd")
 const ChineseInput := preload("res://scripts/chinese_input.gd")
 var system_text_input := SystemTextInput.new(self)
@@ -177,6 +178,7 @@ const DepthModel := preload("res://scripts/depth_model.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 const DepthSweep := preload("res://scripts/depth_sweep.gd")
 const HdrToSdr := preload("res://scripts/hdr_to_sdr.gd")
 const ChoiceFields := preload("res://scripts/choice_fields.gd")
@@ -1708,6 +1710,26 @@ func _draw_empty() -> Label3D:
 	var mark := _label("—", Vector3(0.19, 0.0, 0.004), 30, _list)
 	mark.set_meta("empty_list", true)
 	return mark
+func _draw_deletion_wait() -> Label3D:
+	var mark := _label(I18n.t(CLOUD_DELETION_WAIT), Vector3(0.19, -0.05, 0.004), 18, _list)
+	_icon("hourglass", Vector3(0, 0.075, 0), 0.08, ACCENT, mark)
+	mark.set_meta("empty_list", true)
+	return mark
+
+## A folder of an account that files are being deleted from opens after the file at hand, about five
+## seconds later. A blank list with only the header's small Loading was reported as "every folder is empty".
+const CLOUD_DELETION_WAIT := "Still deleting the files you selected. This folder opens in a few seconds."
+func _waits_for_deletion() -> bool:
+	return rows.is_empty() and _cloud_loading_in_header() and file_actions.deletes_from(_cloud_path())
+
+## What stands in a list without rows; null while it is only loading.
+func _draw_list_note() -> Label3D:
+	if not rows.is_empty(): return null
+	if _waits_for_deletion(): return _draw_deletion_wait()
+	if not status.is_empty(): return null
+	var empty := _draw_empty()
+	empty.modulate = MUTED
+	return empty
 func _draw_header_rule() -> void: _decoration(Vector2(1.28, 0.002), Vector2(0.19, 0.405), UiTheme.color("divider"))
 ## Actions on the title's own row, at the pages that have no path.
 func _title_action(x: float) -> Vector2: return Vector2(x, 0.46)
@@ -1922,7 +1944,12 @@ func _change_media_filter(value: int) -> void:
 ## switch Quest 3 lost about four frames to it, and the room, reprojected meanwhile, jolted against
 ## the panel. Anything else still redraws the page.
 func refresh_rows() -> void:
-	if _drawn_chrome.is_empty() or not _rows_redrawable(): refresh(); return
+	var started := Time.get_ticks_usec()
+	_refresh_rows()
+	FrameHitches.spent("library", started)
+
+func _refresh_rows() -> void:
+	if _drawn_chrome.is_empty() or not _rows_redrawable(): _refresh_page(); return
 	subtitle_filter.prepare()
 	_rebuild_rows()
 	if _page_chrome() != _drawn_chrome or not _rows_redrawable():
@@ -2247,10 +2274,8 @@ func _reflow_rows() -> bool:
 		if records.has(index): continue
 		_draw_recorded_row(index)
 		added.append_array(_row_records[index].nodes)
-	if rows.is_empty() and status.is_empty():
-		var empty := _draw_empty()
-		empty.modulate = MUTED
-		added.append(empty)
+	var note := _draw_list_note()
+	if note: added.append(note)
 	set_meta("composition_adopting", false)
 	if not added.is_empty(): composition_nodes_added.emit(added, sibling)
 	# Their planes repaint first: a plane they leave empty has nothing else leading to it.
@@ -2318,6 +2343,11 @@ func _update_recent_pager() -> bool:
 	return true
 
 func refresh() -> void:
+	var started := Time.get_ticks_usec()
+	_refresh_page()
+	FrameHitches.spent("library", started)
+
+func _refresh_page() -> void:
 	if release_notes.opened: _draw(); return
 	if visible and cloud_accounts.can_resume_hidden():
 		cloud_accounts.open_hidden()
@@ -2402,8 +2432,11 @@ func remove_file_rows(target: Dictionary) -> void:
 		for index in range(entries.size() - 1, -1, -1):
 			var entry: Dictionary = entries[index]
 			if str(entry.get("uri", entry.get("delete_uri", ""))) == uri and str(entry.get("cloud_id", "")) == cloud_id: entries.remove_at(index)
-	for index in range(rows.size() - 1, -1, -1):
-		if file_actions.row_uri(rows[index]) == uri and str(rows[index].get("cloud_id", "")) == cloud_id: rows.remove_at(index)
+	var shown: Array = [rows]
+	if cloud_count > 0 and not cloud_pagination.batch.is_empty(): shown.append(cloud_pagination.visible_rows)
+	for list: Array in shown:
+		for index in range(list.size() - 1, -1, -1):
+			if file_actions.row_uri(list[index]) == uri and str(list[index].get("cloud_id", "")) == cloud_id: list.remove_at(index)
 	if cloud_count > 0:
 		if _cloud_total >= 0: _cloud_total = maxi(0, _cloud_total - cloud_count)
 		if _cloud_next >= 0: _cloud_next = maxi(0, _cloud_next - cloud_count)
@@ -3051,6 +3084,9 @@ func _rebuild_rows() -> void:
 				_append_layout_settings()
 				var theme_row := UiTheme.row(settings.get(UiTheme.KEY, UiTheme.current))
 				theme_row.title = I18n.t(theme_row.title); rows.append(theme_row)
+				if not UiTheme.material.is_empty():
+					var material_row := UiTheme.material_row()
+					material_row.title = I18n.t(material_row.title); rows.append(material_row)
 				var watch_row := WatchPalette.row(settings.get("watch_color", WatchPalette.DEFAULT))
 				watch_row.title = I18n.t(watch_row.title); rows.append(watch_row)
 				var body_height := float(settings.get("scene_body_height", 0.0))
@@ -3373,7 +3409,7 @@ func _entry_row(entry: Dictionary) -> Dictionary:
 		row.kind = "scene"; row.icon = "cube"
 	if subtitle:
 		row.kind = "subtitle"; row.icon = "subtitle"
-	for field in ["size", "modified", "created", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "move_scope", "move_blocked", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title"]:
+	for field in ["size", "modified", "created", "can_delete", "can_rename", "delete_reason", "id", "cloud_id", "delete_effect", "move_scope", "move_blocked", "duration_ms", "width", "height", "fps", "hdr", "audio_import_title", "thumb"]:
 		if entry.has(field): row[field] = entry[field]
 	if not str(entry.get("cover", "")).is_empty():
 		row["cover"] = str(entry.cover)
@@ -3464,12 +3500,20 @@ const CACHE_CATEGORIES := {
 	"photos": "Photo and depth previews",
 	"reading": "Temporary reading files",
 }
+## Pictures from servers and cloud drives kept whole on the headset, in megabytes. Zero: not kept.
+const ORIGINAL_LIMITS := [0, 2048, 5120, 10240, 20480]
+const ORIGINAL_LIMIT := 2048
+const ORIGINALS_TIP := "Pictures opened from SMB, cloud drives and media servers stay on the headset, so they open at once next time. When the space is full, the ones not viewed for longest are removed."
+
+static func original_limit(value: Variant) -> int:
+	return int(value) if (value is int or value is float) and int(value) in ORIGINAL_LIMITS else ORIGINAL_LIMIT
 
 ## Space used by the caches and left on the headset; empty until the first scan has finished.
 func _storage_summary() -> String:
 	if _cache_usage == null: _scan_cache_usage()
 	if not _cache_usage is Vector2i: return ""
-	var summary := _bytes(_cache_usage.y)
+	# Counted apart: a Vector2i ends at 2 GB.
+	var summary := _bytes(_cache_usage.y + int(_cache_result.get("original_bytes", 0)))
 	return summary + " · " + (I18n.t("%s free") % _bytes(int(_cache_result.free))) if int(_cache_result.free) >= 0 else summary
 
 func _storage_cache_rows() -> Array:
@@ -3477,7 +3521,15 @@ func _storage_cache_rows() -> Array:
 	var entries: Array = [{"title": summary if not summary.is_empty() else I18n.t("Loading…"), "section": true, "enabled": false}]
 	for category in CACHE_CATEGORIES:
 		entries.append(_cache_clear_row(category, str(CACHE_CATEGORIES[category])))
+	var originals := PlatformMethods.supports(platform, "set_photo_originals_limit")
+	if originals: entries.append(_cache_clear_row("originals", "Viewed network pictures"))
 	entries.append(_cache_clear_row("all", "Clear all caches"))
+	if originals:
+		entries.append(_section_row("Network pictures"))
+		var row := _choice_row("Keep on this headset", "photo_originals_mb", original_limit(settings_provider.call().get("photo_originals_mb") if settings_provider.is_valid() else null),
+			ORIGINAL_LIMITS.map(func(megabytes): return {"value": megabytes, "label": "Off" if megabytes == 0 else "%d GB" % (megabytes / 1024)}))
+		row.info = ORIGINALS_TIP
+		entries.append(row)
 	if PlatformMethods.supports(platform, "subtitle_storage_bytes") and _cache_usage is Vector2i:
 		var bytes := int(_cache_result.get("subtitle_bytes", 0))
 		if bytes != 0:
@@ -3489,7 +3541,8 @@ func _storage_cache_rows() -> Array:
 func _cache_clear_row(category: String, title: String) -> Dictionary:
 	var armed := _confirm == "clear_cache/" + category
 	var size := ""
-	if category != "all" and _cache_usage is Vector2i:
+	if category == "originals" and _cache_usage is Vector2i: size = _bytes(int(_cache_result.get("original_bytes", 0)))
+	elif category != "all" and _cache_usage is Vector2i:
 		size = _bytes(_cache_result[category].y)
 	return {"title": I18n.t(title), "detail": size, "icon": "check" if armed else "trash",
 		"selected": armed, "clear_cache": category}
@@ -3542,6 +3595,7 @@ func _read_cache_usage(clear_subtitles := false) -> Dictionary:
 		if photo_usage is Dictionary:
 			var reading := Vector2i(maxi(0, int(photo_usage.get("reading_files", 0))), maxi(0, int(photo_usage.get("reading_bytes", 0))))
 			usage.reading = reading
+			usage.original_bytes = maxi(0, int(photo_usage.get("original_bytes", 0)))
 			usage.photos += Vector2i(maxi(0, int(photo_usage.get("files", 0))), maxi(0, int(photo_usage.get("bytes", 0)))) - reading
 	if is_instance_valid(platform) and PlatformMethods.supports(platform, "media_server_cache_usage"):
 		var posters: Variant = JSON.parse_string(str(platform.media_server_cache_usage()))
@@ -3565,6 +3619,8 @@ func _clear_storage_cache(category: String) -> void:
 		platform.clear_photo_preview_cache()
 	elif category == "reading" and PlatformMethods.supports(platform, "clear_reading_cache"):
 		platform.clear_reading_cache()
+	elif category == "originals" and PlatformMethods.supports(platform, "clear_photo_originals"):
+		platform.clear_photo_originals()
 
 ## Video state changes arrive several times a second: redraw only when the Alpha profiles
 ## (current, compiling, cold) shown on the Alpha tab change.
@@ -3599,7 +3655,7 @@ func _activate(target: int) -> void:
 	if _subtitle_task_buttons.has(target):
 		setting_changed.emit("subtitle_task_command", _subtitle_task_buttons[target].duplicate()); return
 	if _subtitle_home() and translation_settings.home.action(target): return
-	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.action(target): return
+	if section == Section.TOOLBOX and not archives.browsing and (translation_settings.form.action(target) or translation_settings.computer.action(target)): return
 	if danmaku_form.action(target) or name_page.action(target): return
 	if _audio_preview_rows.has(target):
 		var row: Dictionary = _audio_preview_rows[target]
@@ -3976,8 +4032,7 @@ func navigate_back() -> bool:
 	if pc_setup and account_panel.view == "web": account_panel.action(AccountPanel.BASE); return true
 	if pc_setup: pc_setup._back(); return true
 	if translation_settings.opened and section == Section.TOOLBOX and not archives.browsing:
-		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
-		return translation_settings.back()
+		return choices.back() or translation_settings.back()
 	if subtitle_queue_open and section == Section.SETTINGS and tab == VIDEO_TAB:
 		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
 		subtitle_queue_open = false
@@ -4006,7 +4061,7 @@ func navigate_back() -> bool:
 	if web_browser.library.back(): return true
 	if collections.active(): collections.close(); return true
 	if section == Section.SETTINGS and not settings_page.is_empty() and not account_panel.active() and file_actions.modal.is_empty():
-		if not choices.opened.is_empty(): choices.reset(); refresh(); return true
+		if choices.back(): return true
 		if ears_page.back() or file_actions.return_from_settings() or close_settings_page(): return true
 	if collections.has_selection(): collections.selection.clear(); refresh(); return true
 	if has_pointer_capture() or not server_browser.gallery.capture.is_empty():
@@ -4060,7 +4115,7 @@ func _go_back() -> void:
 	if pc_setup and account_panel.view == "web": account_panel.action(AccountPanel.BASE); return
 	if pc_setup: pc_setup._back(); return
 	if archives.browsing: archives.back(); return
-	if section == Section.TOOLBOX and translation_settings.back(): return
+	if section == Section.TOOLBOX and (choices.back() or translation_settings.back()): return
 	if cloud_pagination.opened:
 		cloud_pagination.action(CloudPagination.CLOSE); return
 	if section == Section.SETTINGS: navigate_back(); return
@@ -4585,6 +4640,9 @@ func _draw_compact_rows() -> void:
 		var thumb := span.y * float(_lines()) / _line_count()
 		_bar_thumb = _decoration(Vector2(0.01, thumb), Vector2(0.55, span.x - thumb * 0.5), MUTED)
 		_bar_thumb.material_override.render_priority = 13
+	elif _waits_for_deletion():
+		var wait := _label(I18n.t(CLOUD_DELETION_WAIT), Vector3(0, 0, 0.004), 16)
+		_fit_label(wait, 1.0)
 	elif rows.is_empty() and status.is_empty():
 		_label("—", Vector3(0, 0, 0.004), 26).modulate = MUTED
 	_place_list()
@@ -5046,7 +5104,12 @@ func speech_page() -> bool:
 func _draw_speech() -> void:
 	choices.begin("speech")
 	var state: Dictionary = settings_provider.call().get("subtitle_defaults", {}) if settings_provider.is_valid() else {}
-	preload("res://scripts/modern_ui/speech_picker.gd").draw(self, _row_x() - _row_width() * 0.5, _row_x() + _row_width() * 0.5, 0.36, state.get("listening_speech", {}))
+	var picker := preload("res://scripts/modern_ui/speech_picker.gd")
+	var speech: Dictionary = state.get("listening_speech", {})
+	picker.draw(self, _row_x() - _row_width() * 0.5, _row_x() + _row_width() * 0.5, 0.36, speech)
+	if section == Section.TOOLBOX and not translation_settings.notice.is_empty():
+		# What testing the viewer's computer has just said.
+		_label(_fit_title(translation_settings.notice, "", _row_width(), TEXT_BODY), Vector3(_row_x(), 0.36 - picker.height(speech, _row_width(), choices.page) - 0.05, 0.006), TEXT_BODY).modulate = ACCENT
 
 ## The reading voice's downloads, one under the other.
 func _draw_voices() -> void:
@@ -5065,7 +5128,7 @@ func _draw_rows() -> void:
 	if local_library.listing(): server_browser.prune_home_waits()
 	if speech_page(): _draw_speech(); return
 	if _subtitle_home(): translation_settings.home.draw(); return
-	if section == Section.TOOLBOX and not archives.browsing and translation_settings.form.draw(): return
+	if section == Section.TOOLBOX and not archives.browsing and (translation_settings.form.draw() or translation_settings.computer.draw()): return
 	if cloud_error.opened: cloud_error.draw_rows(); return
 	if cloud_error.shows_notice(): cloud_error.draw_notice(); return
 	if compact:
@@ -5095,10 +5158,9 @@ func _draw_rows() -> void:
 			for side in [-1, 1]:
 				var rail := _quad(Vector2(0.065, 0.0015), Vector3(side * 0.085, 0, 0), Color(ACCENT, 0.25), 12)
 				_settings_scroll_hint.add_child(rail)
-	elif rows.is_empty() and status.is_empty():
+	else:
 		# In the list, so a file-type switch that empties it redraws only the list.
-		var empty := _draw_empty()
-		empty.modulate = MUTED
+		_draw_list_note()
 	_place_list()
 	choices.finish()
 
@@ -5599,6 +5661,10 @@ func _file_browsing_settings_rows(settings: Dictionary) -> Array[Dictionary]:
 	var management_hint := "Delete or rename files in supported library sections. Managing files is easier in list view. Available actions depend on the source and permissions."
 	entries.append(_choice_row("Allow file management", "file_editing", file_actions.enabled,
 		[{"value": false, "label": "Off", "hint": management_hint}, {"value": true, "label": "On", "hint": management_hint}]))
+	if settings.get("external_videos") != null:
+		var videos_hint := "Thru3D is on the list when another app opens or shares a video. Turn this off to leave those videos to the headset's own player."
+		entries.append(_choice_row("Open videos from other apps", "external_videos", bool(settings.external_videos),
+			[{"value": false, "label": "Off", "hint": videos_hint}, {"value": true, "label": "On", "hint": videos_hint}], false, videos_hint))
 	entries.append_array(file_actions.settings_rows())
 	entries.append(_choice_row("Restore folder position", "library_restore_position", restore_directory_position,
 		[{"value": false, "label": "Off", "hint": BROWSE_POSITION_HINT}, {"value": true, "label": "On", "hint": BROWSE_POSITION_HINT}], false, BROWSE_POSITION_HINT))
@@ -5618,6 +5684,9 @@ func _record_cleanup_rows() -> Array[Dictionary]:
 			"selected": armed, "setting": action[0]})
 	return entries
 
+## The PC edition lists cloud folders itself and does not pass these pictures on yet.
+func _cloud_previews_offered() -> bool: return true
+
 func _thumbnail_prefetch_rows() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var toggles := [{"value": false, "label": "Off"}, {"value": true, "label": "On"}]
@@ -5627,6 +5696,8 @@ func _thumbnail_prefetch_rows() -> Array[Dictionary]:
 	smb_row.info = "Prefetch from SMB shares. Use matching cover images first, then try capturing a frame for videos without a preview."
 	var dlna_row := _choice_row("DLNA", "library_thumbnail_dlna", thumbnail_prefetch.dlna_enabled, toggles)
 	dlna_row.info = "Use DLNA server covers first and try capturing a frame to fill in missing video previews."
+	var cloud_row := _choice_row("Cloud drives", "library_thumbnail_cloud", thumbnail_prefetch.cloud_enabled, toggles)
+	cloud_row.info = "Show the small pictures a cloud drive already has of its videos and photos. Quark and PikPak for now."
 	var protection_row := _choice_row("Low frame rate protection during prefetch", "library_thumbnail_frame_protection", thumbnail_prefetch.budget.protect_preview_frames, toggles)
 	protection_row.info = "When reading previews slows this headset down, read them one at a time with pauses. Reading goes on."
 	var amounts := ThumbnailPrefetch.LIMITS.map(func(count): return {"value": count,
@@ -5636,7 +5707,9 @@ func _thumbnail_prefetch_rows() -> Array[Dictionary]:
 	var shape_row := _choice_row("Preview shape", "library_thumbnail_fit", "whole" if Thumbnails.whole else "crop",
 		[{"value": "crop", "label": "Crop to fill"}, {"value": "whole", "label": "Whole picture"}])
 	shape_row.info = "Crop to fill: centred. Whole picture: never cropped. Applies to new previews; clear the library thumbnails to redo existing ones."
-	entries.append_array([local_row, smb_row, dlna_row, protection_row, amount_row, shape_row])
+	entries.append_array([local_row, smb_row, dlna_row])
+	if _cloud_previews_offered(): entries.append(cloud_row)
+	entries.append_array([protection_row, amount_row, shape_row])
 	return entries
 
 ## Report a problem, last in General (About links to it): upload the diagnostic log to the developer
@@ -5877,6 +5950,9 @@ func _video_depth_rows(settings: Dictionary) -> Array[Dictionary]:
 	entries.append(_choice_row("2D to 3D effect", "depth_render", str(settings.get("depth_render", "stretch")),
 		[{"value": "fill", "label": "Layered fill", "hint": "Fills the background behind moving edges"},
 		{"value": "stretch", "label": "Stretch edges", "hint": "Stretches edges, like spatial photos"}], true))
+	var eyes := DepthEyes.choice()
+	eyes.title = I18n.t(DepthEyes.TITLE); eyes.info = DepthEyes.INFO
+	entries.append(eyes)
 	var position_script := preload("res://scripts/depth_position.gd")
 	var position := position_script.row(settings.get("depth_position_default", 0), "depth_position_default")
 	position.title = I18n.t(position_script.TITLE); position.info = position.hint; position.erase("hint")
@@ -6081,6 +6157,23 @@ func _tile(target: int, row: Dictionary, centre: Vector2) -> void:
 			backing.material_override.set_shader_parameter("corner_radius", 0.008)
 			backing.material_override.set_shader_parameter("keep_opacity", true)
 			node.add_child(backing)
+			if browser_content(): button.thumbnail_badge = [badge, backing]
+
+## The film's definition is learned with its picture, after the card was drawn.
+func _refresh_badge(button: Dictionary) -> bool:
+	var parts: Array = button.get("thumbnail_badge", [])
+	if parts.is_empty() or not is_instance_valid(parts[0]) or not is_instance_valid(parts[1]): return false
+	var detail := str(Presentation.info(button.thumbnail_row, catalog, section == Section.RECENT).badge)
+	var badge: Label3D = parts[0]
+	if detail.is_empty() or badge.text == detail: return false
+	badge.text = detail
+	var width := text_width(detail, 13)
+	var backing: MeshInstance3D = parts[1]
+	var size := Vector2(width + 0.007, 0.019)
+	backing.mesh.size = size
+	backing.material_override.set_shader_parameter("surface_size", size)
+	backing.position.x = badge.position.x - width * 0.5 - 0.0005
+	return true
 
 ## A text book or a missing cover still has a recognisable spine. Never sample a text page.
 func _reading_jacket(row: Dictionary, parent: Node3D) -> MeshInstance3D:
@@ -6178,7 +6271,9 @@ func _update_thumbnail_buttons(loaded: String = "") -> void:
 		# The server refreshes its bindings when the real poster arrives.
 		var area: MeshInstance3D = button.thumbnail_area
 		if button.get("artwork", {}).get("surface") == area: continue
-		changed.append_array(_fill_thumbnail(_picture(row, false), button))
+		var filled := _fill_thumbnail(_picture(row, false), button)
+		if _refresh_badge(button) and filled.is_empty(): filled = [button.node]
+		changed.append_array(filled)
 	if not changed.is_empty(): _repainted(changed)
 
 ## Shared by playback thumbnails and local library covers, including late worker results.
@@ -6217,6 +6312,7 @@ func _picture(row: Dictionary, permit_request: bool = true, button: Dictionary =
 		var declared := Thumbnails.texture(str(row.get("folder_cover_key", "")))
 		return declared if declared else DirectoryArtwork.texture(row.folder_thumb_scope)
 	if row.has("thumbnail_key"): return Thumbnails.texture(str(row.thumbnail_key))
+	if Thumbnails.Chosen.has(str(row.get("uri", ""))): return Thumbnails.texture(str(row.uri))
 	if row.has("scene"):
 		var server_picture: Texture2D = server_browser.cover(row)
 		return server_picture if server_picture else Thumbnails.texture(str(row.get("uri", "")))

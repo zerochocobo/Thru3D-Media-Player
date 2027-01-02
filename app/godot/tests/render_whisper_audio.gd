@@ -65,18 +65,18 @@ func run() -> void:
 		if action == "depth": state.depth_requested = false)
 	for language in preload("res://scripts/i18n.gd").ids():
 		preload("res://scripts/i18n.gd").use(language)
-		for strength in [0.5, 1.0, 1.5, 2.0, 0.0]:
+		for strength in [0.5, 1.0, 2.0, 2.6, 0.0]:
 			state.depth_strength = strength; state.depth_requested = strength > 0
-			menu._depth_boost = strength > 1.0; menu.refresh()
+			menu._depth_boost = strength > 2.0; menu.refresh()
 			compact_button(menu, Menu.DEPTH_BOOST, 0.13)
 			for target in [Menu.DEPTH_BOOST, Menu.DEPTH, Menu.DEPTH_OFF]:
 				var button: Dictionary = menu._buttons.filter(func(b): return b.target == target)[0]
 				var point: Vector3 = button.node.to_global(Vector3(0, 0, 0.3))
 				if button.enabled: check(menu.ray_hit(point, -button.node.global_basis.z).get("target", -1) == target, "Video boost/rail/X ray target")
 			check(menu._depth_label.text == ("%d%%" % roundi(strength * 100) if strength > 0 else Menu.I18n.t("Off")), "Depth value and Off label")
-			check(menu._depth_label.modulate == (Menu.WARNING if strength > 1.0 else Color.WHITE), "Excess depth has the same orange style as sound")
+			check(menu._depth_label.modulate == (Menu.WARNING if strength > 2.0 else Color.WHITE), "Excess depth has the same orange style as sound")
 			await snapshot(viewport, output.path_join("depth-%s-%d.png" % [language, roundi(strength * 100)]))
-		state.depth_strength = 2.0; state.depth_requested = true; menu.refresh()
+		state.depth_strength = 2.6; state.depth_requested = true; menu.refresh()
 		var off: Dictionary = menu._buttons.filter(func(b): return b.target == Menu.DEPTH_OFF)[0]
 		check(off.rect.size.x >= 0.075 and off.base_color.a > 0.0 and is_equal_approx(float(off.node.material_override.get_shader_parameter("corner_radius")), off.rect.size.x / 2), "3D Off is a prominent filled round button")
 		check(off.node.get_child(1).material_override.albedo_texture == menu.Icons.texture("power"), "3D Off uses power rather than a popup-close X")
@@ -90,10 +90,10 @@ func run() -> void:
 		await snapshot(viewport, output.path_join("depth-%s-tooltip.png" % language))
 		menu.press_pointer("left", off_point, off_direction, true)
 		menu.release_pointer("left", off_point, off_direction, true)
-		check(not state.depth_requested and state.depth_strength == 2.0 and not menu._depth_open and menu._depth_label == null, "X really closes 3D and its rail without losing 200%")
+		check(not state.depth_requested and state.depth_strength == 2.6 and not menu._depth_open and menu._depth_label == null, "X really closes 3D and its rail without losing 260%")
 		await snapshot(viewport, output.path_join("depth-%s-closed.png" % language))
 		menu._activate(112)
-		check(state.depth_requested and state.depth_strength == 2.0 and menu._depth_open, "Single icon click restores boosted 3D and opens its rail")
+		check(state.depth_requested and state.depth_strength == 2.6 and menu._depth_open, "Single icon click restores boosted 3D and opens its rail")
 	menu.free()
 	var photo := PhotoMenu.new(); camera.add_child(photo); photo.position.y = -0.30
 	state.has_image = true; state.depth_available = true; state.layout = 0; state.count = 1; state.title = "Photo"

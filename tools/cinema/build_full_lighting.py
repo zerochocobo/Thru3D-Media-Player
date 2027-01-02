@@ -17,6 +17,7 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
@@ -42,15 +43,40 @@ SOURCE = HERE / 'full_hall'
 
 # Linear reflectance multipliers for the production scans only. Neutral
 # charcoal panels and carpet take their colour from the house lights or
-# picture. Keep the existing darker panel/step ratios and warm wood trim.
+# picture. Keep the existing darker panel/step ratios. The walnut scan is
+# turned into ash stained black: orange boards made the hall look old.
 FINISH_TINTS = {
-    'Fabric': (.54, .64, .80),
-    'FabricDeep': (.54, .64, .80),
-    'Cloud': (.36, .33, .30),
+    'Fabric': (.56, .66, .82),
+    'FabricDeep': (.56, .66, .82),
+    'Velvet': (.62, .70, .66),
+    'Cloud': (.34, .34, .36),
     'Carpet': (.47, .60, .79),
     'Tread': (.59, .72, .88),
     'Riser': (.59, .72, .88),
+    'Wood': (.34, .47, .64),
+    'Door': (.42, .60, .80),
 }
+# Neutral white, about 4000 K, in everything that goes out for the film; the lamps under the steps and
+# the exits keep their colour. Each entry: emitted colour, strength, colour seen.
+WHITE = (1.0, .91, .80)
+SEEN = tuple(c ** .6 for c in WHITE)
+GRAND_GLOWS = {
+    'Sconce': (WHITE, 9.0, SEEN),
+    'Star': (WHITE, 3.0, tuple(.95 * c for c in SEEN)),
+    'StageGlow': (WHITE, .6, (.050, .045, .038)),
+    'RowLetter': (WHITE, 1.7, (.90, .84, .76)),
+}
+HOUSE = tuple(c ** .9 for c in WHITE)   # the area lamps of the bake
+FOLD_WATTS, LIP_WATTS = 34, 5           # a metre
+# The hall's map is stored this much dimmer than it is lit; HOUSE_LIFT in cinema_halls.gd puts it back with
+# the house lights fully up only. A film watched with a little house light stays as dark as it was.
+HOUSE_STORED = .58
+# With the house lights out only the stairs stay lit: the lamps under the steps, and a little of the line of
+# light between them, or the middle of these broad steps is black (2027-01-02: as bright as the studio hall's).
+# The line is part of the finish 'Star', which is otherwise overhead; STEP_LINE is its own name while baking.
+STEP_LINE = 'StepLine'
+STEP_LINE_BELOW = 18.
+DARK_GLOWS = {'StepLed': 66., STEP_LINE: 6.5}
 
 
 def sha(path):
@@ -213,15 +239,64 @@ def look(folder, h, near, far, views, samples=48):
         bpy.ops.render.render(write_still=True)
 
 
+def glow(key):
+    """The strength of a finish that gives light, or None where the hall has none of it."""
+    material = bpy.data.materials.get(key)
+    return next(n for n in material.node_tree.nodes if n.type == 'EMISSION').inputs['Strength'] if material else None
+
+
+def split_step_line(fixtures):
+    line = fixtures.data.materials['Star'].copy(); line.name = STEP_LINE
+    star = fixtures.data.materials.find('Star'); fixtures.data.materials.append(line)
+    steps = [face for face in fixtures.data.polygons if face.material_index == star and face.center.z < STEP_LINE_BELOW]
+    assert len(steps) == 144, ('Expected a line of light on every step', len(steps))
+    for face in steps: face.material_index = len(fixtures.data.materials) - 1
+
+
+def join_step_line(fixtures):
+    """One finish again, as the app knows it (step_line in cinema_loader.gd)."""
+    line = fixtures.data.materials.find(STEP_LINE); star = fixtures.data.materials.find('Star')
+    for face in fixtures.data.polygons:
+        if face.material_index == line: face.material_index = star
+    assert line == len(fixtures.data.materials) - 1
+    fixtures.data.materials.pop(index=line)
+
+
 def lighting(h, mode):
-    enabled = mode == 'on'
+    """on: the hall with its house lights. seats: as the chairs, the mirrored room and the film's glow on the
+    walls were approved, before the front of the hall got more light (2027-01-02). off: all out."""
+    enabled = mode != 'off'
     for obj in bpy.context.scene.objects:
         if obj.type == 'LIGHT' and obj.get('house_watts') is not None:
-            obj.data.energy = obj['house_watts'] if enabled else 0
+            obj.data.energy = obj['seat_watts' if mode == 'seats' else 'house_watts'] if enabled else 0
     for key in ['Sconce', 'Star', 'StageGlow']:
-        material = bpy.data.materials[key]
-        node = next(n for n in material.node_tree.nodes if n.type == 'EMISSION')
-        node.inputs['Strength'].default_value = hall.GLOWS[key][1] if enabled else 0
+        glow(key).default_value = hall.GLOWS[key][1] if enabled else 0
+    if glow(STEP_LINE):     # the giant hall alone; build_modern_halls.py leaves its step lamps as they are
+        for key, strength in DARK_GLOWS.items():
+            glow(key).default_value = hall.GLOWS['Star' if key == STEP_LINE else key][1] if enabled else strength
+
+
+def house_lamp(name, place, target, watts, width, depth, colour=HOUSE, seats=None):
+    obj = study.area(name, place, target, watts, width, colour, depth)
+    obj['house_watts'] = watts; obj['seat_watts'] = watts if seats is None else seats
+    return obj
+
+
+def lip_lights(h, colour):
+    """The lamp hidden under the capping of either balustrade, washing the boards below it."""
+    a, b = h.stair_start + .1, h.stair_end - .1
+    run = math.hypot(b - a, (b - a) * h.riser / h.pitch)
+    middle = (a + b) / 2
+    y = h.nosing_line(middle) + hall.BALUSTRADE - .037
+    for side in (-1, 1):
+        x = side * (h.aisle - .019)
+        down = Vector((side * .35, -h.pitch, h.riser)).normalized()
+        obj = house_lamp('HouseLip', (x, y, middle), (x + down.x, y + down.y, middle + down.z), LIP_WATTS * run, .012, run, colour)
+        # Its long side must lie exactly along the slope, or the middle of it crosses the capping.
+        along = (hall.G(0, h.riser, h.pitch) - hall.G(0, 0, 0)).normalized()
+        back = -(hall.G(*down) - hall.G(0, 0, 0)).normalized()
+        obj.rotation_euler = Matrix((along.cross(back), along, back)).transposed().to_euler()
+        obj.data.spread = math.radians(165)
 
 
 def add_lights(h):
@@ -233,65 +308,77 @@ def add_lights(h):
         obj = study.area('ScreenZone%d' % zone, (x, h.screen_y, h.screen_z + .1), (x, h.screen_y, h.screen_z + 20),
                          0, width, (1, 1, 1), h.screen_h)
         obj['screen_zone'] = zone
-    # A broad, shielded bounce on the felt shows the suspended shapes when
-    # entering. Like the aisle wash it is absent from off and film-zone bakes.
     for x, z, half_width, drop in h.ceiling_panels():
         y = h.ceiling(z) - drop
-        watts = 300 * half_width
-        light = study.area('HouseFelt', (x, y - 3.4, z), (x, y, z),
-                           watts, 2.1 * half_width, (1., .81, .63), 5.0)
-        light.data.spread = math.radians(110)
-        light['house_watts'] = watts
-    # Light spilling over the rafts onto the roof lifts it out of pure black.
-    for x, z, half_width, drop in h.ceiling_panels():
-        y = h.ceiling(z) - drop + .42
-        light = study.area('HouseHalo', (x, y, z), (x, y + 5, z), 26 * half_width, 1.75 * half_width, (1., .80, .60), 4.1)
-        light['house_watts'] = 26 * half_width
-    # Repeated ceiling bays use the reviewed study's warm, broad house lighting.
+        # A broad, shielded bounce shows the underside of the rafts.
+        house_lamp('HouseFelt', (x, y - 3.4, z), (x, y, z), 210 * half_width, 2.1 * half_width, 5.0, seats=105 * half_width).data.spread = math.radians(110)
+        # Light spilling over them onto the roof lifts it out of pure black.
+        house_lamp('HouseHalo', (x, y + .42, z), (x, y + 5.42, z), 42 * half_width, 1.75 * half_width, 4.1)
     for row in [2, 5, 8, 11, 14]:
         floor = h.level(row - 1)
         z = h.first_edge + (row - .5) * h.pitch
         for x in [-10.4, 0, 10.4]:
-            obj = study.area('HouseCeiling', (x, min(h.ceiling(z) - 1.3, floor + 5.6), z),
-                             (x, floor, z), 600, 4, (1, .84, .68), 4)
-            obj['house_watts'] = 600
+            house_lamp('HouseCeiling', (x, min(h.ceiling(z) - 1.3, floor + 5.6), z), (x, floor, z), 510, 4, 4)
         for side in [-1, 1]:
-            obj = study.area('HouseAisle', (side*12.5, floor+4.6, z), (side*12.5, floor, z), 300, 1.6, (1, .82, .62), 1.6)
-            obj['house_watts'] = 300
-    # A wash falling down either wall from above, so the panels read in one soft fade.
-    # A lamp aimed at a side wall has its first side along the hall, the second across it.
-    # End to end along the visible housing, or each length would print its own arch on the wall.
+            house_lamp('HouseAisle', (side*12.5, floor+4.6, z), (side*12.5, floor, z), 210, 1.6, 1.6)
+    # A faint wash down either wall, end to end, so the cloth between the lit folds does not go black.
     off_wall, drop, a, b = h.washer
     lengths = 6
     for i in range(lengths):
         z = a + (b - a) * (i + .5) / lengths
         for side in [-1, 1]:
             top = h.ceiling(z) - drop - .05
-            obj = study.area('HouseWall', (side*off_wall, top, z), (side*(h.W-.1), top-8.5, z), 560, (b - a) / lengths, (1, .78, .57), .5)
-            obj['house_watts'] = 560
+            house_lamp('HouseWall', (side*off_wall, top, z), (side*(h.W-.1), top-8.5, z), 336, (b - a) / lengths, .5, seats=168)
+    # The same wash on beside the screen. Without it a third of what a seated viewer sees was black.
+    # It starts well off the screen wall: closer, it drew a bright patch on both ends of the header.
+    for z0, z1 in ((h.screen_z + 2.3, h.screen_z + 5.2), (h.screen_z + 5.2, a)):
+        z = (z0 + z1) / 2; top = h.ceiling(z) - drop - .05
+        for side in [-1, 1]:
+            house_lamp('HouseProscenium', (side*off_wall, top, z), (side*(h.W-.1), top-8.5, z), 370, z1 - z0, .5, seats=0)
+    # The lines of light in the folds, each washing the panel behind it. Their long side stands upright.
+    for x, z, y0, y1, side in h.slots:
+        middle = (y0 + y1) / 2
+        obj = house_lamp('HouseFold', (x, middle, z), (x + side * .25, middle, z + 1.), FOLD_WATTS * (y1 - y0), .05, y1 - y0)
+        obj.rotation_euler = (hall.G(x + side * .25, 0, z + 1.) - hall.G(x, 0, z)).to_track_quat('-Z', 'Y').to_euler()
+        obj.data.spread = math.radians(150)
+    lip_lights(h, HOUSE)
     # The tall dark front of the seating block and the floor before it.
     for x in [-7.5, -2.5, 2.5, 7.5]:
-        obj = study.area('HouseFront', (x, 7.2, -2.2), (x, 1.0, h.first_edge), 640, 4.0, (1, .82, .62), 1.6)
-        obj['house_watts'] = 640
+        house_lamp('HouseFront', (x, 7.2, -2.2), (x, 1.0, h.first_edge), 640, 4.0, 1.6)
     # A little of the house light reaches the drapery over the screen and the roof before it.
     # Without any, the empty screen hangs in a black hole.
     for x in [-9.5, 0, 9.5]:
         z = h.screen_z + 7.0
-        obj = study.area('HouseHeader', (x, h.ceiling(z) - 5.5, z), (x, h.ceiling(h.screen_z) - 1.5, h.screen_z + .6), 300, 4.5, (1, .82, .62), 2.0)
-        obj['house_watts'] = 300
+        house_lamp('HouseHeader', (x, h.ceiling(z) - 5.5, z), (x, h.ceiling(h.screen_z) - 1.5, h.screen_z + .6), 1800, 4.5, 2.0, seats=450)
     # The foyer in front of the block, by the exits.
     for side in [-1, 1]:
-        obj = study.area('HouseFoyer', (side*13.2, 6.2, -.6), (side*13.6, 0, .4), 900, 2.6, (1, .82, .62), 2.6)
-        obj['house_watts'] = 900
-    # Every wall lamp throws one pool up and one down from its own column. The
-    # long wash above the balustrade comes from the lit trough itself.
-    for z, y in h.sconces():
-        for side in [-1, 1]:
-            for up in [-1, 1]:
-                x = side * (h.W - .15)
-                obj = study.area('HouseSconce', (x - side * .12, y + up * .40, z), (x + side * .12, y + up * 2.0, z), 15, .14, (1, .66, .36), .14)
-                obj.data.spread = math.radians(165)
-                obj['house_watts'] = 15
+        house_lamp('HouseFoyer', (side*13.2, 6.2, -.6), (side*13.6, 0, .4), 900, 2.6, 2.6)
+
+
+def denoised(image):
+    """Open Image Denoise over a baked float image, by way of the compositor of an empty scene."""
+    size = image.size[0]
+    values = np.empty(size * size * 4, np.float32); image.pixels.foreach_get(values)
+    path = OUT / 'clean.exr'
+    scene = bpy.data.scenes.new('Clean'); scene.render.engine = 'CYCLES'; scene.cycles.samples = 1
+    camera = bpy.data.objects.new('CleanCamera', bpy.data.cameras.new('CleanCamera'))
+    scene.collection.objects.link(camera); scene.camera = camera
+    scene.render.resolution_x = scene.render.resolution_y = size; scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = 'OPEN_EXR'; scene.render.image_settings.color_depth = '32'
+    scene.view_settings.view_transform = 'Standard'
+    tree = bpy.data.node_groups.new('Clean', 'CompositorNodeTree'); scene.compositing_node_group = tree
+    tree.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    source, clean, out = (tree.nodes.new(kind) for kind in ('CompositorNodeImage', 'CompositorNodeDenoise', 'NodeGroupOutput'))
+    source.image = image
+    tree.links.new(source.outputs[0], clean.inputs[0]); tree.links.new(clean.outputs[0], out.inputs[0])
+    scene.render.filepath = str(path); scene.render.use_compositing = True
+    bpy.ops.render.render(write_still=True, scene=scene.name)
+    result = bpy.data.images.load(str(path), check_existing=False); result.colorspace_settings.name = 'Non-Color'
+    after = np.empty(size * size * 4, np.float32); result.pixels.foreach_get(after)
+    after = np.maximum(after.reshape(-1, 4), 0); after[:, 3] = 1
+    print('FULL_HALL_DENOISED mean %.4f -> %.4f' % (values.reshape(-1, 4)[:, :3].mean(), after[:, :3].mean()), flush=True)
+    image.pixels.foreach_set(after.ravel())
+    bpy.data.scenes.remove(scene); bpy.data.node_groups.remove(tree); bpy.data.images.remove(result); path.unlink()
 
 
 def unwrap_hall(obj):
@@ -306,7 +393,7 @@ def unwrap_hall(obj):
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def bake_hall(obj, size, mode):
+def bake_hall(obj, size, mode, clean=False):
     obj.data.uv_layers.active = obj.data.uv_layers['Bake']
     image = bpy.data.images.new('Hall_' + mode, size, size, alpha=False, float_buffer=True)
     image.colorspace_settings.name = 'Non-Color'
@@ -315,9 +402,10 @@ def bake_hall(obj, size, mode):
         material.node_tree.nodes.active = node
     hall.select_only(obj)
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=12, use_clear=True)
+    if clean: denoised(image)
+    hall.LIGHT_SCALE = LIGHT_SCALE / HOUSE_STORED if mode == 'on' else LIGHT_SCALE
+    hall.encode_light(image, str(OUT / {'on': 'cinema_light.jpg', 'off': 'cinema_light_off.jpg', 'seats': 'cinema_glow_light.jpg'}[mode]))
     hall.LIGHT_SCALE = LIGHT_SCALE
-    name = 'cinema_light.jpg' if mode == 'on' else 'cinema_light_off.jpg'
-    hall.encode_light(image, str(OUT / name))
     print('FULL_HALL_BAKED', mode, flush=True)
 
 
@@ -379,13 +467,13 @@ def drop_merged():
         bpy.data.objects.remove(obj, do_unlink=True); bpy.data.meshes.remove(mesh)
 
 
-def bake_screen_zones(architecture, near, far, size, fine=None):
+def bake_screen_zones(architecture, near, far, size, fine=None, clean=False):
     """Each zone alone, everything else dark: house lights, sconces, safety and step glows."""
     lighting(None, 'off')
     glows = {}
-    for key in hall.GLOWS:
-        node = next(n for n in bpy.data.materials[key].node_tree.nodes if n.type == 'EMISSION')
-        glows[key] = node.inputs['Strength'].default_value; node.inputs['Strength'].default_value = 0
+    for key in [*hall.GLOWS, STEP_LINE]:
+        if not glow(key): continue
+        glows[key] = glow(key).default_value; glow(key).default_value = 0
     zones = [obj for obj in bpy.context.scene.objects if obj.type == 'LIGHT' and obj.get('screen_zone') is not None]
     channels = []
     for zone in range(SCREEN_ZONES):
@@ -398,11 +486,11 @@ def bake_screen_zones(architecture, near, far, size, fine=None):
         bake_chairs(near, far, 'zone%d' % zone); bake_chairs(far, near, 'zone%d' % zone)
         if fine: fine.bake('zone%d' % zone)
     for obj in zones: obj.data.energy = 0
-    for key, value in glows.items():
-        next(n for n in bpy.data.materials[key].node_tree.nodes if n.type == 'EMISSION').inputs['Strength'].default_value = value
+    for key, value in glows.items(): glow(key).default_value = value
     packed = bpy.data.images.new('ScreenZones', size, size, alpha=False, float_buffer=True)
     rgba = np.ones((size, size, 4), dtype=np.float32); rgba[..., :3] = np.stack(channels, axis=-1)
     packed.pixels.foreach_set(rgba.ravel())
+    if clean: denoised(packed)
     hall.LIGHT_SCALE = SCREEN_LIGHT_SCALE
     hall.encode_light(packed, str(OUT / 'cinema_screen_light.jpg'))
     hall.LIGHT_SCALE = LIGHT_SCALE
@@ -495,40 +583,6 @@ def projection_ports(mesh, slots):
     bm.free()
 
 
-def pack_panel_fill(architecture):
-    """Broad house-only fill on Grand's felt, including its individual bevels.
-
-    Use the same exported attribute name as the chairs but store per corner.
-    The bevel and the underside share positions, not light. Keep the original
-    Cycles bakes untouched: all three viewing levels still use them as-is.
-    """
-    mesh = architecture.data
-    slot = next(i for i, mat in enumerate(mesh.materials) if mat.name.split('.')[0] == 'HallCloud')
-    colors = mesh.color_attributes.new('DualLight', 'BYTE_COLOR', 'CORNER')
-    mesh.color_attributes.active_color = colors
-    # Other architecture keeps its unmodified white vertex colour.
-    values = np.ones((len(mesh.loops), 4), dtype=np.float32)
-    panels = [p for p in mesh.polygons if p.material_index == slot]
-    faces = [p for p in panels if p.loop_total == 8]
-    assert len(faces) == 15 and len(panels) == 15 * 9
-    underside = faces[0].normal.copy()
-    # Raking light from the rear favours the lip facing the seated viewer.
-    key = hall.G(-.30, 0., 1.)
-    for poly in panels:
-        if poly.loop_total == 8:
-            fill = 1.0
-        else:
-            facing = (poly.normal - underside).dot(key)
-            fill = min(1.9, max(.16, .62 + 1.85 * facing))
-        # Linear irradiance in half units. Leave a little headroom for the
-        # brightest bevel and a subtle distinction between the higher centre
-        # and the two lower rows of lamps.
-        strength = fill * (.46 if abs(poly.center.x) < 6 else .5)
-        values[poly.loop_start:poly.loop_start + poly.loop_total, :3] = (
-            strength, strength * .84, strength * .69)
-    colors.data.foreach_set('color', values.ravel())
-
-
 def export_glb(fixtures, image_quality=75):
     # Blender 5.2 reads export_image_quality. Keep Grand's previous effective
     # quality, and let the dark leather in the modern rooms opt in to 96.
@@ -554,6 +608,17 @@ def install_detail(style, folder, destination):
     shutil.copyfile(folder / 'seat_normal.png', destination)
 
 
+def install(destination, only=()):
+    from light_atlas import install_light_maps, place
+    if only: return install_light_maps(OUT, destination, only=only)
+    import far_chairs, rail_light
+    rail_light.steady(OUT / 'cinema.glb')
+    install_light_maps(OUT, destination)
+    far_chairs.redraw(OUT / 'cinema.glb', 'grand')
+    for name in ['cinema.glb', 'cinema_seat_detail.png'] + near_chair.FILES: place(OUT / name, destination / name)
+    print('CINEMA_INSTALLED', destination, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--samples', type=int, default=256)
@@ -561,33 +626,42 @@ def main():
     parser.add_argument('--look', default='', help='Only render stills of the geometry into this folder')
     parser.add_argument('--views', default='')
     parser.add_argument('--install', action='store_true', help='Copy the model and finished light maps to the app')
+    parser.add_argument('--house-only', action='store_true', help='Bake only the map of the lit hall; everything a film shows stays as it is')
+    parser.add_argument('--dark-only', action='store_true', help='Bake only the map of the dark hall, where the stairs alone are lit')
+    parser.add_argument('--install-only', action='store_true', help='Copy what the last run baked, without baking')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
     started = time.time(); OUT.mkdir(parents=True, exist_ok=True); SOURCE.mkdir(exist_ok=True)
     manifest_path = ROOT / 'app/godot/environments/grand_cinema/manifest.json'
     manifest = json.loads(manifest_path.read_text())
+    single = 'on' if args.house_only else 'off' if args.dark_only else ''
+    made = {'on': 'cinema_light.jpg', 'off': 'cinema_light_off.jpg'}.get(single)
+    if args.install_only: return install(manifest_path.parent, [made] if made else ())
     global SCREEN_LIGHT_SCALE
     SCREEN_LIGHT_SCALE = manifest['screen_light_scale']
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene; hall.setup_cycles(args.samples)
     scene.cycles.max_bounces = 7; scene.cycles.diffuse_bounces = 5; scene.cycles.glossy_bounces = 2
     scene.cycles.seed = 23
+    # Mirrored light from the lamps in the folds would only print hard blots on the walls.
+    scene.cycles.caustics_reflective = scene.cycles.caustics_refractive = False
     scene.view_settings.view_transform = 'Standard'; scene.view_settings.look = 'None'
     scene.view_settings.exposure = 0; scene.view_settings.gamma = 1
+    hall.GLOWS.update(GRAND_GLOWS)
     hall_materials = setup_materials()
     maps = chair_maps('grand')
     albedo = bake_albedo('grand', maps)
     h = hall.Hall(manifest); h.build()
     # Hidden under their nosings the lamps left warm blots on the treads that looked like stains.
     warm, strength, seen = hall.GLOWS['StepLed']
-    hall.GLOWS['StepLed'] = (tuple(.5 * c + .5 * .78 for c in warm), strength * .5, seen)
+    # Seen, they match the line of light between them; in a film they stay as dim as ever (cinema_loader.gd).
+    hall.GLOWS['StepLed'] = (tuple(.5 * c + .5 * .78 for c in warm), strength * .5, hall.GLOWS['Star'][2])
     architecture = h.hall.to_object(hall_materials)
     fixtures = h.fix.to_object({**{k: hall._emitter(k,c,e) for k,(c,e,_) in hall.GLOWS.items()},
                               **{k: hall._principled(k,c,1) for k,c in hall.FIXED.items()}})
+    split_step_line(fixtures)
     diffuser_clearances = verify_safety_diffusers(architecture, fixtures)
     (OUT / 'speakers.json').write_text(json.dumps(h.speakers, indent=2))
     near, far = seat_sets(manifest, 'grand', albedo)
-    coarse = len(near[0].data.vertices) // len([k for k in manifest['seats'] if k['row'] == 1][:hall.SEATS_PER_CHUNK])
-    fine = near_chair.NearChair(sys.modules[__name__], hall, seats, manifest, 'grand', albedo, near, far)
     add_lights(h)
     if args.look:
         half, last = h.platform, h.d['room_back']
@@ -599,10 +673,13 @@ def main():
             ('pit', stand(3, -2.6, 0), (2, 8, 14), 85), ('foyer', stand(15.2, -2.4, 0), (12.6, 2.6, 6), 80),
             ('cross', stand(-10.4, 3.6, h.front_level), (3, 6, 9), 85), ('aisle', stand(12.4, 12, h.level(4) - .1), (12.6, 14.5, 26), 80),
             ('aisle_down', stand(12.4, 25, h.level(11)), (13.4, 4, 4), 80), ('rear', stand(-12, 31, h.top), (4, 9, -4), 88),
-            ('wall', stand(6, 14.5, h.level(5)), (17, 11, 12), 75), ('front_row', (0, 4.92, 5.7), (0, 3, -4), 95)]
+            ('wall', stand(6, 14.5, h.level(5)), (17, 11, 12), 75), ('front_row', (0, 4.92, 5.7), (0, 3, -4), 95),
+            ('rail', (-12.6, 8.84, 13.), (-13.7, 7.8, 11.6), 62), ('rail_foot', stand(-12.3, -3.2, 0), (-13.2, 2.6, 1.5), 62)]
         wanted = [v for v in args.views.split(',') if v]
         look(args.look, h, near, far, [v for v in views if not wanted or v[0] in wanted])
         return
+    coarse = len(near[0].data.vertices) // len([k for k in manifest['seats'] if k['row'] == 1][:hall.SEATS_PER_CHUNK])
+    fine = near_chair.NearChair(sys.modules[__name__], hall, seats, manifest, 'grand', albedo, near, far)
     unwrap_hall(architecture)
     for obj in far: obj.hide_render = True
     scene['dual_light_scale'] = LIGHT_SCALE
@@ -610,14 +687,24 @@ def main():
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / 'study.blend'))
     bpy.ops.file.make_paths_relative(); bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / 'study.blend'))
-    for mode in ['on', 'off']:
+    for mode in [single] if single else ['on', 'off']:
         lighting(h, mode)
         for obj in near: obj.hide_render = False
         for obj in far: obj.hide_render = True
-        bake_hall(architecture, args.atlas, mode)
+        bake_hall(architecture, args.atlas, mode, clean=True)
+        if single:
+            record = json.loads((SOURCE / 'build.json').read_text(encoding='utf-8'))
+            record['house_stored'] = HOUSE_STORED; record['dark_glows'] = DARK_GLOWS
+            record['files'][made] = {'bytes': (OUT / made).stat().st_size, 'sha256': sha(OUT / made)}
+            (SOURCE / 'build.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+            if args.install: install(manifest_path.parent, [made])
+            return print('HOUSE_LIGHT_COMPLETE', round(time.time() - started), 's', flush=True)
+        if mode == 'on':
+            lighting(h, 'seats')
+            bake_hall(architecture, args.atlas // 2, 'seats', clean=True)
         bake_chairs(near, far, mode); bake_chairs(far, near, mode); fine.bake(mode)
         if mode == 'on': fine.surroundings(OUT / 'cinema_surroundings.png')
-    bake_screen_zones(architecture, near, far, args.atlas // 2, fine)
+    bake_screen_zones(architecture, near, far, args.atlas // 2, fine, clean=True)
     drop_merged()
     fine.export(OUT, fine.gains(coarse))
     # Shared base color; no second copy of geometry and no per-seat light textures.
@@ -628,6 +715,7 @@ def main():
         obj.hide_render = False; pack_chair_light(obj)
         obj.data.materials.clear(); obj.data.materials.append(seat_material)
         for poly in obj.data.polygons: poly.material_index = 0
+    join_step_line(fixtures)
     images = {}
     for i, material in enumerate(architecture.data.materials):
         key = material.name.split('.')[0]
@@ -639,7 +727,7 @@ def main():
         if obj.type == 'LIGHT': bpy.data.objects.remove(obj, do_unlink=True)
     # Re-exportable checkpoint is disposable; editable source/inputs stay in tools/.
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'export.blend'))
-    pack_panel_fill(architecture)
+    hall.rail_normals(architecture)
     export_glb(fixtures)
     raw = (OUT/'cinema.glb').read_bytes()
     document = json.loads(raw[20:20+struct.unpack_from('<I',raw,12)[0]])
@@ -649,18 +737,13 @@ def main():
         assert document['accessors'][primitive['attributes']['COLOR_0']]['type'] == 'VEC4', 'Off-blue channel omitted'
         assert 'TEXCOORD_1' in primitive['attributes'], 'Off red/green channels omitted'
         assert 'TEXCOORD_2' in primitive['attributes'] and 'TEXCOORD_3' in primitive['attributes'], 'Screen zone channels omitted'
-    result = {'samples': args.samples, 'atlas': args.atlas, 'light_scale': LIGHT_SCALE, 'seconds':time.time()-started,
+    result = {'samples': args.samples, 'atlas': args.atlas, 'light_scale': LIGHT_SCALE, 'house_stored': HOUSE_STORED, 'dark_glows': DARK_GLOWS, 'seconds':time.time()-started,
               'safety_diffusers': diffuser_clearances,
               'manifest_sha256':sha(manifest_path), 'triangles':sum(triangle_count(o) for o in [architecture,fixtures]+near+far),
               'chair_encoding':'COLOR_0.rgb=sqrt(on/8); TEXCOORD_1.rg,COLOR_0.a=sqrt(off/8); opaque custom shader',
-              'lighting':'Independent Cycles direct+indirect solves; fixed screen and safety lights; warm house area lights on/off',
+              'lighting':'Independent Cycles direct+indirect solves; fixed screen and safety lights; neutral house area lights on/off',
               'files':{name: {'bytes':(OUT/name).stat().st_size,'sha256':sha(OUT/name)} for name in ['cinema.glb','cinema_light.jpg','cinema_light_off.jpg','cinema_screen_light.jpg','cinema_seat_detail.png']}}
-    if args.install:
-        from light_atlas import install_light_maps, place
-        install_light_maps(OUT, manifest_path.parent)
-        import far_chairs
-        far_chairs.redraw(OUT / 'cinema.glb', 'grand')
-        for name in ['cinema.glb', 'cinema_seat_detail.png'] + near_chair.FILES: place(OUT / name, manifest_path.parent / name)
+    if args.install: install(manifest_path.parent)
     (SOURCE/'build.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     print('CINEMA_FULL_LIGHTING_OK',json.dumps(result),flush=True)
 

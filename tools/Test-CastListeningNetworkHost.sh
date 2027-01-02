@@ -8,7 +8,7 @@ mkdir -p "$output/include"
 jni="${LISTENING_JNI_HEADER:-$repo/build/output/live-interpretation/reader/include/jni.h}"
 cp "$jni" "$output/include/jni.h"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -ffunction-sections -fdata-sections \
-    -I"$output/include" -I"$repo/third_party/moonshine" -I"$headers" \
+    -I"$output/include" -I"$headers" \
     "$repo/tests/native/cast_listening_network_host.cpp" \
     -L"$ffmpeg/libavformat" -L"$ffmpeg/libavcodec" -L"$ffmpeg/libavutil" -L"$ffmpeg/libswresample" \
     -lavformat -lavcodec -lavutil -lswresample -Wl,--gc-sections -pthread \

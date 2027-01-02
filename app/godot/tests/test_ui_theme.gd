@@ -72,7 +72,7 @@ func tap(menu: Node3D, target: int) -> void:
 
 func _run() -> void:
 	Palette.use("default")
-	check(Palette.OPTIONS.size() == 6 and Palette.SCHEMES.size() == 5, "Original plus five named schemes")
+	check(Palette.OPTIONS.size() == 8 and Palette.SCHEMES.size() == 7, "Original plus seven named schemes")
 	check(Palette.color("panel") == Color(0.065, 0.075, 0.095, 0.98), "Original panel float values are unchanged")
 	check(Palette.palette("default").tile == Color(0.105, 0.12, 0.15, 1.0), "Original button float values are unchanged")
 	check(Palette.color("tile") != Palette.ORIGINAL.tile and Color(Palette.color("selected"), 1).is_equal_approx(Color(Palette.color("panel").lerp(Palette.color("accent"), Palette.SELECTED_TINT), 1)),
@@ -277,7 +277,7 @@ func _run() -> void:
 		elif item.get("key") == "watch_color":
 			watch_targets += 1
 			check(item.kind == "choose" and library._tips[key].contains(library.I18n.t(WatchPalette.USAGE)), "Watch color tooltip explains video hand-tracking left wrist use")
-	check(theme_targets == 7 and watch_targets == 5 and target >= 0, "All built-in/custom/watch swatches are reachable at initial scroll position")
+	check(theme_targets == 9 and watch_targets == 5 and target >= 0, "All built-in/custom/watch swatches are reachable at initial scroll position")
 	check(library._tips.get(Library.ROW_BASE + 1) == library.I18n.t(WatchPalette.USAGE), "Watch title also explains its purpose on hover")
 	if target >= 0:
 		await tap(library, target)

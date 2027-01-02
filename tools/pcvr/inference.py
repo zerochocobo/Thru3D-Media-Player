@@ -6,38 +6,40 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import urllib.request
 import zipfile
 import uuid
 
 from isolation import ROOT, safe
+sys.path.insert(1, str(ROOT / "tools/environment"))
 import narration
+import portrait
+import prepare_speech_features as speech_features
 import voices
 
 CACHE = ROOT / "tmp/pcvr-ai"
 BASE = ROOT / "build/pcvr/inference"
 ORT = "microsoft.ml.onnxruntime.directml.1.24.4.nupkg"
 DML = "microsoft.ai.directml.1.15.4.nupkg"
-VOICE = "moonshine_voice-0.1.5-py3-none-win_amd64.whl"
 NU = "https://api.nuget.org/v3-flatcontainer/"
 ARCHIVES = {
     ORT: ("57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681",
           NU + "microsoft.ml.onnxruntime.directml/1.24.4/" + ORT),
     DML: ("4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9",
           NU + "microsoft.ai.directml/1.15.4/" + DML),
-    VOICE: ("7fc9a84e827360ddb85c2735f44a1502c5575c27dcb476a2555646cd20a70e9d",
-            "https://files.pythonhosted.org/packages/ea/05/ad3457baa56170a13829c98327598a4d99d6cd4bdff8ae59df4c47ebdd11/moonshine_voice-0.1.5-py3-none-win_amd64.whl"),
 }
 MEMBERS = {
     ORT: {"pcvr-ort.dll": "runtimes/win-x64/native/onnxruntime.dll",
           "onnxruntime_providers_shared.dll": "runtimes/win-x64/native/onnxruntime_providers_shared.dll",
           "ORT-LICENSE.txt": "LICENSE", "ORT-NOTICE.txt": "ThirdPartyNotices.txt"},
     DML: {"DirectML.dll": "bin/x64-win/DirectML.dll", "DirectML-LICENSE.txt": "LICENSE.txt",
-          "DirectML-NOTICE.txt": "ThirdPartyNotices.txt"},
-    VOICE: {"moonshine.dll": "moonshine_voice/moonshine.dll", "onnxruntime.dll": "moonshine_voice/onnxruntime.dll",
-            "Moonshine-LICENSE.txt": "moonshine_voice-0.1.5.dist-info/licenses/LICENSE"}
+          "DirectML-NOTICE.txt": "ThirdPartyNotices.txt"}
 }
-MOON = ROOT / "third_party/moonshine"
+TINY = ROOT / "third_party/tinyasr"
+FEATURES = ROOT / "third_party/speech-features"
+# English, Russian and Ukrainian share a model. The other languages are downloads.
+BUNDLED = ("en-ru-uk", "ja", "zh")
 SOURCE = ROOT / "app/pcvr/inference"
 ZIP = "models/source/depth/nightfall-edgepad-20261008/"
 MODELS = {
@@ -60,14 +62,12 @@ MODELS = {
     "pcvr-depth-thru3d.onnx": ("models/source/depth/thru3d/thru3d_memory_512x288.onnx", "36b3427c0c23b8c60a0526957ba3aee8b95c05e76d474a9c9b41560105964897"),
     "ZipDepth-LICENSE.txt": (ZIP + "LICENSE.txt", "1d4389fc42eef7a0c0feec87235720c7e1c0a9efc70f68ccdcB2715d451c37c3".lower())
 }
-for lang, model in json.loads((MOON / "model.json").read_text())["models"].items():
-    if lang not in ("en", "ja", "zh"):
-        continue
-    for name, info in model["files"].items():
+for model in BUNDLED:
+    for name, info in json.loads((TINY / "model.json").read_text(encoding="utf-8"))["models"][model]["files"].items():
         if Path(name).name != name:
             raise ValueError("Unexpected model file")
-        MODELS["moon-" + lang + "-" + name] = ("models/listening/" + lang + "/" + name, info["sha256"])
-EXPECTED = narration.EXPECTED | voices.EXPECTED | set(MODELS) | {"Thru3D-Inference.exe", "Thru3D-Film.exe", "Thru3D-Scene.exe", "Moonshine-Dependencies.zip"} | set().union(*MEMBERS.values())
+        MODELS[f"asr-{model}-{name}"] = (f"models/live-captions/{model}/{name}", info["sha256"])
+EXPECTED = narration.EXPECTED | voices.EXPECTED | portrait.EXPECTED | set(MODELS) | {"Thru3D-Inference.exe", "Thru3D-Film.exe", "Thru3D-Scene.exe", "Inference-Notices.zip"} | set().union(*MEMBERS.values())
 
 
 def verified(path, expected):
@@ -78,29 +78,16 @@ def verified(path, expected):
 
 
 def feature_deps(download=False):
-    # Prefer an isolated PC cache. An existing matching, read-only checkout is OK too.
-    dest = safe(CACHE / "third-party")
-    shared = safe(ROOT / "tmp/moonshine-runtime-source/core/third-party")
-    if not dest.exists() and shared.is_dir():
-        return shared
-    if download:
-        revision = json.loads((MOON / "model.json").read_text())["revision"]
-        base = f"https://raw.githubusercontent.com/moonshine-ai/moonshine/{revision}/core/third-party/"
-        names = ["kissfft/" + name for name in
-                 ("kiss_fft.c", "kiss_fftr.c", "_kiss_fft_guts.h", "kiss_fft_log.h", "kiss_fft.h", "kiss_fftr.h")]
-        for unit in ("feature-fbank feature-functions feature-mfcc feature-raw-audio-samples feature-window "
-                     "istft kaldi-math log mel-computations online-feature rfft stft whisper-feature").split():
-            names.extend("kaldi-native-fbank/csrc/" + unit + ext for ext in (".cc", ".h"))
-        for name in names:
-            path = safe(dest / name)
-            if path.exists():
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with urllib.request.urlopen(base+name, timeout=90) as response:
-                content = response.read()
-            with path.open("xb") as f:
-                f.write(content)
-    return dest
+    """The pinned kaldi-native-fbank and kissfft sources: an isolated PC cache, or the headset build's copy, which is only read."""
+    pins = json.loads((FEATURES / "source.json").read_text(encoding="utf-8"))["files"]
+    own = safe(CACHE / "speech-features")
+    for folder in (own, safe(ROOT / "tmp/speech-features")):
+        if all(speech_features.matches(folder / name, sha) for name, sha in pins.items()):
+            return folder
+    if not download:
+        raise ValueError("First run python -B tools/pcvr/inference.py --download to prepare the speech feature sources")
+    speech_features.prepare(own)
+    return own
 
 
 def prepare(download=False):
@@ -117,30 +104,35 @@ def prepare(download=False):
                 shutil.copyfileobj(response, f)
             verified(temp, sha).rename(dest)
         verified(dest, sha)
-    if download:
-        feature_deps(True)
+    feature_deps(download)
     for source, sha in MODELS.values():
         verified(ROOT / source, sha)
 
 
 def speech_sources(work):
     # Generate only MSVC path type adaptations in the private object directory.
-    # No writes to the Android build inputs, shared sources or Moonshine checkout.
+    # No writes to the Android build inputs or shared sources.
     deps = feature_deps()
-    files = [p for d in ("kissfft", "kaldi-native-fbank/csrc") for p in (deps/d).glob("*")
-             if p.suffix in (".h", ".cc", ".c")]
-    digest = hashlib.sha256(b"".join(p.name.encode() + safe(p).read_bytes().replace(b"\r\n", b"\n")
-                                     for p in sorted(files))).hexdigest()
-    if digest != "e79e05d38380243640e52dbcd56445cfd10ab71652680b78a6eca991fa173222":
-        raise ValueError("Expected the pinned Moonshine Kaldi/KissFFT source checkout")
+    files = [deps / name for name in json.loads((FEATURES / "source.json").read_text(encoding="utf-8"))["files"]]
     for name in ("sense_voice.h", "speech_segmenter.h", "voice_vad.h", "ort_environment.h"):
         header = (ROOT / "native/narration" / name).read_text(encoding="utf-8")
         header = header.replace("const char* path", "const wchar_t* path")
         header = header.replace("const std::string& model,const std::string& tokenFile",
                                 "const std::filesystem::path& model,const std::filesystem::path& tokenFile")
         (work / name).write_text(header, encoding="utf-8")
+    # The three bundled models lie flat beside the program, so a folder is whatever comes before the file's name.
+    header = (ROOT / "native/narration/transducer.h").read_text(encoding="utf-8")
+    for before, after in (("load(const std::string& path,", "load(const std::filesystem::path& path,"),
+                          ("Transducer(const std::string& folder,", "Transducer(const std::filesystem::path& folder,"),
+                          ('folder+"/encoder.onnx"', 'folder.wstring()+L"encoder.onnx"'),
+                          ('folder+"/decoder.onnx"', 'folder.wstring()+L"decoder.onnx"'),
+                          ('folder+"/joiner."+code+".onnx"', 'folder.wstring()+L"joiner."+std::wstring(code.begin(),code.end())+L".onnx"')):
+        if header.count(before) != 1:
+            raise ValueError("Review changes to the shared recognizer: " + before)
+        header = header.replace(before, after)
+    (work / "transducer.h").write_text(header.replace("#include <algorithm>", "#include <algorithm>\n#include <filesystem>", 1), encoding="utf-8")
     return ["/I" + str(deps), "/I" + str(deps/"kissfft"), "/D_USE_MATH_DEFINES",
-            *[str(p) for p in files if p.suffix in (".cc", ".c") and p.stem not in ("stft","istft")]]
+            *[str(p) for p in files if p.suffix in (".cc", ".c")]]
 
 
 def shared_clip(work):
@@ -187,19 +179,22 @@ def shared_look(work):
     (work / "pc_look.h").write_text(src.replace(marks[0], ""), encoding="utf8")
 
 
-def compile_worker(work, out):
-    shared_clip(work)
-    shared_look(work)
+def surroundings(work):
+    """The environment the compiler needs."""
     compiler = Path(shutil.which("cl.exe"))
     vc = compiler.parents[3]
     sdk = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10"
     ver = max((p.name for p in (sdk / "Include").glob("10.*")), key=lambda v: tuple(map(int, v.split("."))))
-    env = dict(os.environ, INCLUDE=";".join([str(vc / "include")] +
+    return dict(os.environ, INCLUDE=";".join([str(vc / "include")] +
                [str(sdk / "Include" / ver / k) for k in ("ucrt", "shared", "um", "winrt")]),
                LIB=";".join([str(vc / "lib/x64")] + [str(sdk / "Lib" / ver / k / "x64") for k in ("um","ucrt")]),
                TMP=str(work), TEMP=str(work))
-    hdr = (MOON / "moonshine-c-api.h").read_text(encoding="utf-8")
-    (work / "moonshine-c-api.h").write_text(hdr.replace("__declspec(dllexport)", ""), encoding="utf-8")
+
+
+def compile_worker(work, out):
+    shared_clip(work)
+    shared_look(work)
+    compiler, env = Path(shutil.which("cl.exe")), surroundings(work)
     from decoder import build_path
     base = build_path()
     if base is None:
@@ -212,6 +207,7 @@ def compile_worker(work, out):
     shutil.copyfile(ROOT / "native/narration/sound_field.h", work / "sound_field.h")  # also for voices.py
     narration.compile_worker(work, out, env, cc, verified)
     voices.compile_worker(work, out, env, cc, (ffmpeg, [safe(lib/(name+".lib")) for name in ("avformat-60", "avcodec-60", "avutil-58", "swresample-4")]), verified)
+    portrait.compile_worker(work, out, env, cc)
     unity = ROOT / "native/unity-scene"
     (work / "unity").mkdir()
     subprocess.run([*cc, *[str(unity / name) for name in ("unity_scene_tool.cpp","unity_scene.cpp","etc2_encoder.cpp","scene_light.cpp")],
@@ -247,10 +243,11 @@ def build(out):
                 for hdr in bundle.namelist():
                     if hdr.startswith("build/native/include/") and hdr.endswith(".h"):
                         (work / Path(hdr).name).write_bytes(bundle.read(hdr))
-    with zipfile.ZipFile(out / "Moonshine-Dependencies.zip", "x", zipfile.ZIP_DEFLATED) as z:
-        for path in sorted((MOON / "dependency-notices").glob("*.txt")):
+    with zipfile.ZipFile(out / "Inference-Notices.zip", "x", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(FEATURES.glob("*.txt")):
             z.write(safe(path), path.name)
-        z.write(MOON / "model.json", "model.json")
+        for name in ("LICENSE", "NOTICE.txt", "model.json"):
+            z.write(TINY / name, "TinyASR-" + name)
         z.write(ROOT / "third_party/narration/SILERO_LICENSE.txt", "SILERO_LICENSE.txt")
         for name in ("sensevoice.txt", "rvm.txt", "thru3d-depth.txt", "zipdepth.txt", "depth.txt", "da360.txt"):
             z.write(ROOT / "third_party/player-licenses" / name, name)
@@ -269,8 +266,6 @@ def build(out):
                    "Code MIT (da360.txt), weights Apache-2.0 (text in depth.txt).\n"
                    "Silero VAD uses SILERO_LICENSE.txt. Optional SenseVoice uses sensevoice.txt.\n\n"
                    + "".join(f"{key}  {value[1]}\n" for key,value in sorted(MODELS.items())))
-        z.writestr("NOTICE.txt", "Moonshine Voice 0.1.5 Windows x64, PyPI binary. Tiny Streaming models: en, ja, zh.\n"
-                   "https://github.com/moonshine-ai/moonshine\nSee model.json for individual sources and digests.\n")
     compile_worker(work, out)
     for name, (src, sha) in MODELS.items():
         shutil.copyfile(ROOT / src, out / name)

@@ -108,15 +108,17 @@ func check_external_seek(main: Node3D, host: RefCounted) -> void:
 	main.hand_pointers.right_hand.source = "hand"
 	for source in ["key", "dpad", "axis"]:
 		for direction in [1, -1]:
-			reset(main, host); main.display.preview = false
-			main.video._layer_session = false # HDR conversion and software decode wait for release.
-			external_step(main, source, direction, true)
-			check(main.seek_feedback.phase == "preview" and host.revisions.is_empty(), "%s starts a deferred seek with optical hands" % source)
-			external_step(main, source, direction, false)
-			check(host.revisions == [[7, 30000 + direction * 10000, false]] and host.forwards == [direction > 0],
-				"%s release commits one 10 s step in direction %d" % [source, direction])
+			for waits in [false, true]: # Alpha waits for the release; HDR conversion and software decode do not.
+				reset(main, host); main.display.preview = false
+				main.video._layer_session = false; main.video.alpha_requested = waits
+				external_step(main, source, direction, true)
+				check(main.seek_feedback.phase == "preview" and host.revisions.is_empty() == waits, "%s starts a seek with optical hands, deferred %s" % [source, waits])
+				external_step(main, source, direction, false)
+				check(host.revisions == [[7, 30000 + direction * 10000, false]] and host.forwards == [direction > 0],
+					"%s commits one 10 s step in direction %d, deferred %s" % [source, direction, waits])
+				main.video.alpha_requested = false
 	main.hand_pointers.erase("right_hand")
-	reset(main, host); main.display.preview = false; main.video._layer_session = false
+	reset(main, host); main.display.preview = false; main.video._layer_session = false; main.video.alpha_requested = true
 	tracker.set_input("primary", Vector2.RIGHT)
 	tick(main, Vector2.ZERO, main._stick(controller))
 	check(main.seek_feedback.phase == "preview", "A tracked VR stick starts a preview")
@@ -133,6 +135,7 @@ func check_external_seek(main: Node3D, host: RefCounted) -> void:
 		if cancel == "reset": main._release_external()
 		external_step(main, "axis", 1, false)
 		check(host.revisions == ([[7, 50000, false]] if cancel == "none" else []), "Only a deliberate external release submits the hold: " + cancel)
+	main.video.alpha_requested = false
 	XRServer.remove_tracker(tracker); origin.free(); main.right_controller = null
 	main.display.preview = true
 
@@ -433,7 +436,7 @@ func run() -> void:
 			"listening": video.listening.enabled = true
 			"disc": video.disc.uri = video.local_uri; video.disc.playing = 0
 		# Fragile or costly seeks keep the single request on release; a disc only loses the scrub.
-		var deferred: bool = blocker in ["narration", "listening", "eye_buffer"]
+		var deferred: bool = blocker in ["narration", "listening"]
 		tick(main, Vector2.ZERO, Vector2(1, 0))
 		check(host.revisions.size() == (0 if deferred else 1), "The push " + ("waits" if deferred else "jumps") + " with " + blocker)
 		if not deferred: present(main, host, 39000)
@@ -449,6 +452,21 @@ func run() -> void:
 		video.set(effect, true)
 		check(not video.scrub_live(), "A held stick does not scrub with " + effect)
 		video.set(effect, false)
+	# HDR to SDR, software decoding, picture-in-picture (the eye buffers) and 2D to 3D jump on the push as well.
+	for effect in ["", "depth_requested", "alpha_requested"]:
+		reset(main, host); video.local_uri = "file:///fixture/movie.mp4"; video._layer_session = false; host.revision_id = 8
+		if not effect.is_empty(): video.set(effect, true)
+		var push: bool = effect != "alpha_requested"
+		check(video.scrub_push() == push and not video.scrub_live(), "Push without live steps off the layer: " + effect)
+		tick(main, Vector2.ZERO, Vector2(1, 0))
+		check(host.revisions.size() == (1 if push else 0), "The push " + ("jumps" if push else "waits") + " in the eye buffers: " + effect)
+		if push: present(main, host, 39000)
+		tick(main, Vector2.ZERO, Vector2.ZERO)
+		check(host.revisions.size() == 1 and host.revisions[0][1] == 40000, "A tap stays one seek in the eye buffers: " + effect)
+		if not effect.is_empty(): video.set(effect, false)
+	reset(main, host); video.cast_token = 5
+	check(not video.scrub_push(), "A cast source keeps its one seek on release")
+	video.cast_token = 0
 	reset(main, host); video.local_uri = "file:///fixture/movie.mp4"; video._layer_session = true; host.revision_id = 8; host.playing.clear()
 	tick(main, Vector2.ZERO, Vector2(1, 0)); present(main, host, 39000)
 	main.stick_controls.suspend(); main._update_seek_feedback(0)

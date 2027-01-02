@@ -33,6 +33,15 @@ class BackgroundResourceBudgetTest {
         assertFalse(BackgroundResourceBudget.snapshot(null).retain)
     }
 
+    @Test fun aPictureIsReadAheadInTheHeatButNotWithoutMemory() {
+        for (thermal in -1..3) assertTrue("thermal $thermal", sample(thermal = thermal).ahead)
+        for (thermal in 4..6) assertFalse("thermal $thermal", sample(thermal = thermal).ahead)
+        assertFalse(sample(low = true).ahead); assertFalse(sample(available = 128 * mib).ahead)
+        assertTrue("The Java heap holds none of its pixels", sample(heapUsed = 510 * mib).ahead)
+        assertEquals(3, sample(thermal = 3).thermal)
+        assertFalse(BackgroundResourceBudget.snapshot(null).ahead)
+    }
+
     @Test fun photoPeakScalesWithWorkPixelsAndBoundsExtremeDimensions() {
         assertEquals(512 * mib + 640L * 480 * 48, BackgroundResourceBudget.photoPeak(640, 480))
         assertEquals(Long.MAX_VALUE, BackgroundResourceBudget.photoPeak(0, 100))

@@ -149,6 +149,18 @@ func films() -> void:
 	var plain := shot.get_pixel(shot.get_width()/2,shot.get_height()/2) if shot else color
 	print("PCVR_COVERS shot=",plain," size=",shot.get_size() if shot else null)
 	check(shot!=null and not plain.is_equal_approx(color),"A film without one shows a moment of it")
+	# The user's own choice, paused on another moment: it stands before the automatic one, here and after a clean-up.
+	var uri: String = video.local_uri
+	video.pause_playback()
+	video.seek_absolute(int(video.control.duration_ms*0.8),"exact")
+	await wait(func(): return not video.control.in_flight and video.preview_ready(),6000)
+	check(video.preview_needs().is_empty() and video.preview_ready(),"The picture on show can be taken "+video.preview_needs())
+	app._execute_shortcut("set_preview")
+	check(await wait(func(): return Thumbnails.Chosen.has(uri),4000),"It is kept")
+	var mine := Image.load_from_file(Thumbnails.Chosen.path_of(uri.sha1_text())) if Thumbnails.Chosen.has(uri) else null
+	print("PCVR_COVERS chosen=",mine.get_size() if mine else null," automatic=",Thumbnails.has_played_picture(uri))
+	check(mine!=null and mine.get_size()==shot.get_size() and mine.get_data()!=shot.get_data(),"And is the moment on show")
+	check(video.restore_preview()=="Automatic preview restored" and not Thumbnails.Chosen.has(uri),"The automatic one comes back")
 	video.close_video()
 	app.queue_free()
 	for i in 3: await process_frame

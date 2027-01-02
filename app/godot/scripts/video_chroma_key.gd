@@ -25,6 +25,14 @@ var preset := Memory.DEFAULT_PRESET
 var similarity := Memory.DEFAULT_SIMILARITY
 var smoothness := Memory.DEFAULT_SMOOTHNESS
 var despill := Memory.DEFAULT_DESPILL
+## The eyedropper's colour, as the film holds it (display-encoded, before the picture settings).
+var picked := Color.BLACK
+var has_picked := false
+## The sliders of the kinds of colour left behind, until the film closes (Memory.kind).
+var _left := {}
+## The eyedropper is out: what to go back to, and whether the film shows whole so its backdrop can be seen.
+var _before_pick := {}
+var raw := false
 
 var bound_uri := ""
 var bound_session_id := 0
@@ -38,6 +46,7 @@ var _chroma_material: ShaderMaterial
 var _rgba_shader: Shader
 var _oes_shader: Shader
 var _overlay_shaders := {}
+var _pick_shaders := {}
 var _surface_front_only := false
 
 func wanted() -> bool:
@@ -46,23 +55,85 @@ func wanted() -> bool:
 func is_active() -> bool:
 	return requested and active
 
+## The shader's: green, blue, or the colour in key_color().
 func preset_index() -> int:
-	return 1 if preset == "blue" else 0
+	return 2 if Memory.kind(preset) != "screen" else 1 if preset == "blue" else 0
+
+func key_color() -> Color:
+	return picked if preset == "picked" else Color.BLACK
 
 func snapshot() -> Dictionary:
-	return {
+	var now := {
 		"preset": preset,
 		"similarity": similarity,
 		"smoothness": smoothness,
 		"despill": despill,
 	}
+	if preset == "picked": now["color"] = picked.to_html(false)
+	return now
 
-func reset_parameters() -> void:
-	var from: Dictionary = start if not start.is_empty() else Memory.defaults()
+func _take(from: Dictionary) -> void:
 	preset = from.preset
 	similarity = from.similarity
 	smoothness = from.smoothness
 	despill = from.despill
+	if preset == "picked":
+		picked = Color.html(str(from.get("color", "000000")))
+		has_picked = true
+
+func reset_parameters() -> void:
+	_left.clear()
+	_before_pick.clear()
+	raw = false
+	has_picked = false
+	_take(start if not start.is_empty() else Memory.defaults())
+
+## Where the present colour's sliders start, for their reset buttons.
+func default_values() -> Dictionary:
+	return Memory.values_for(preset, picked)
+
+func picking() -> bool:
+	return not _before_pick.is_empty()
+
+## The eyedropper comes out over the whole film.
+func begin_pick() -> void:
+	_before_pick = {"now": snapshot(), "left": _left.duplicate(true), "picked": picked, "has_picked": has_picked}
+	raw = true
+
+## Keys with the colour under the eyedropper; [spread]: how far the pixels read there stray from it.
+func try_pick(color: Color, spread: float) -> void:
+	_change_kind("picked")
+	picked = color
+	has_picked = true
+	var from := Memory.values_for("picked", color)
+	var limits := Memory.similarity_limits("picked")
+	similarity = clampf(snappedf(maxf(from.similarity, minf(spread * 2.0, 0.5)), 0.005), limits.x, limits.y)
+	raw = false
+
+## Nothing under the eyedropper: the whole film again.
+func show_whole() -> void:
+	raw = picking()
+
+func end_pick(keep: bool) -> void:
+	if not picking(): return
+	raw = false
+	if keep: user_changed = true
+	else:
+		_take(_before_pick.now)
+		_left = _before_pick.left
+		picked = _before_pick.picked
+		has_picked = _before_pick.has_picked
+	_before_pick = {}
+
+func _change_kind(value: String) -> void:
+	var now := snapshot()
+	if Memory.kind(value) != Memory.kind(preset):
+		_left[Memory.kind(preset)] = now
+		var next: Dictionary = _left.get(Memory.kind(value), Memory.values_for(value, picked))
+		similarity = next.similarity
+		smoothness = next.smoothness
+		despill = next.despill
+	preset = value
 
 ## True when that is news to keep.
 func keep_start() -> bool:
@@ -77,10 +148,16 @@ func apply_saved(entry: Dictionary) -> void:
 		active = false
 		reset_parameters()
 		return
+	_left.clear()
+	_before_pick.clear()
+	raw = false
 	preset = str(entry.get("preset", Memory.DEFAULT_PRESET))
 	if not preset in Memory.PRESETS:
 		preset = Memory.DEFAULT_PRESET
-	similarity = clampf(float(entry.get("similarity", Memory.DEFAULT_SIMILARITY)), Memory.SIMILARITY_LIMITS.x, Memory.SIMILARITY_LIMITS.y)
+	has_picked = preset == "picked"
+	if has_picked: picked = Color.html(str(entry.get("color", "000000")))
+	var limits := Memory.similarity_limits(preset)
+	similarity = clampf(float(entry.get("similarity", Memory.DEFAULT_SIMILARITY)), limits.x, limits.y)
 	smoothness = clampf(float(entry.get("smoothness", Memory.DEFAULT_SMOOTHNESS)), Memory.SMOOTHNESS_LIMITS.x, Memory.SMOOTHNESS_LIMITS.y)
 	despill = clampf(float(entry.get("despill", Memory.DEFAULT_DESPILL)), Memory.DESPILL_LIMITS.x, Memory.DESPILL_LIMITS.y)
 	requested = true
@@ -98,9 +175,9 @@ func accepts_frame(uri: String, session_id: int) -> bool:
 func set_preset(value: String) -> bool:
 	if not value in Memory.PRESETS:
 		return false
-	if preset == value:
+	if preset == value or (value == "picked" and not has_picked):
 		return false
-	preset = value
+	_change_kind(value)
 	user_changed = true
 	return true
 
@@ -110,7 +187,7 @@ func set_parameter(key: String, value: float) -> bool:
 	var limits: Vector2
 	match key:
 		"chroma_similarity", "similarity":
-			limits = Memory.SIMILARITY_LIMITS
+			limits = Memory.similarity_limits(preset)
 			var clamped := clampf(snappedf(value, 0.005), limits.x, limits.y)
 			if is_equal_approx(similarity, clamped): return false
 			similarity = clamped
@@ -143,9 +220,12 @@ func layer_params(fisheye: bool, layout: int, half_eyes: bool, fov: float, span:
 		uv_scale.x,
 		uv_scale.y,
 		float(preset_index()),
-		similarity,
+		-1.0 if raw else similarity,
 		smoothness,
-		despill,
+		0.0 if raw else despill,
+		key_color().r,
+		key_color().g,
+		key_color().b,
 	])
 
 func material_or_null() -> ShaderMaterial:
@@ -184,10 +264,14 @@ func create_standalone_material(scene_overlay: bool = false) -> ShaderMaterial:
 func apply_uniforms(target: ShaderMaterial) -> void:
 	if not target:
 		return
-	target.set_shader_parameter("chroma_preset", preset_index())
-	target.set_shader_parameter("chroma_similarity", similarity)
-	target.set_shader_parameter("chroma_smoothness", smoothness)
-	target.set_shader_parameter("chroma_despill", despill)
+	var values := uniforms()
+	for name in values: target.set_shader_parameter(name, values[name])
+
+## Below 0 no distance counts as the backdrop, so the whole film shows.
+func uniforms() -> Dictionary:
+	var key := key_color()
+	return {"chroma_preset": preset_index(), "chroma_similarity": -1.0 if raw else similarity, "chroma_smoothness": smoothness,
+		"chroma_despill": 0.0 if raw else despill, "chroma_key": Vector3(key.r, key.g, key.b)}
 
 func sync_subtitles(base_material: ShaderMaterial) -> void:
 	if not _chroma_material or not base_material:
@@ -212,14 +296,29 @@ func sync_eye_buffer(panel: MeshInstance3D, binding: RefCounted, base_material: 
 	var parameters: Dictionary = binding.shared_parameters()
 	for name in SUBTITLE_UNIFORMS:
 		parameters[name] = base_material.get_shader_parameter(name)
-	parameters["chroma_preset"] = preset_index()
-	parameters["chroma_similarity"] = similarity
-	parameters["chroma_smoothness"] = smoothness
-	parameters["chroma_despill"] = despill
+	parameters.merge(uniforms(), true)
 	binding.share_with(_chroma_material, parameters, false, chosen)
 	_chroma_material.render_priority = cutout_priority if (scene_overlay and geometry != 0) else 0
 	panel.material_override = _chroma_material
 	active = true
+	return true
+
+## The same picture at the same place, unkeyed and ungraded: what the eyedropper reads (KEY_PICK).
+func pick_shader(oes: bool) -> Shader:
+	var base := _ensure_shader(oes, false)
+	if base and not _pick_shaders.has(base):
+		var shader := Shader.new()
+		shader.code = base.code.replace("#include \"res://shaders/video_chroma.gdshaderinc\"", "#define KEY_PICK\n#include \"res://shaders/video_chroma.gdshaderinc\"")
+		_pick_shaders[base] = shader
+	return _pick_shaders.get(base)
+
+## Binds [target] to the frame on show; false when there is none to read. Ends with binding.unshare(target).
+func share_pick(target: ShaderMaterial, binding: RefCounted) -> bool:
+	if not binding or not binding.material or binding.layer or not binding.color_texture().is_valid(): return false
+	var canonical := PairBinding.source_shader(binding.material.shader)
+	var shader := pick_shader(canonical == PairBinding.DECODER_SHADER and not bool(binding.get("_enhanced")))
+	if not shader: return false
+	binding.share_with(target, binding.shared_parameters(), false, shader)
 	return true
 
 func detach_eye_buffer(panel: MeshInstance3D, binding: RefCounted, base_material: ShaderMaterial) -> void:
@@ -230,6 +329,7 @@ func detach_eye_buffer(panel: MeshInstance3D, binding: RefCounted, base_material
 			panel.material_override = base_material
 
 func abort_and_restore(panel: MeshInstance3D, binding: RefCounted, base_material: ShaderMaterial) -> void:
+	end_pick(false)
 	requested = false
 	active = false
 	dirty_preview = false

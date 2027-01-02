@@ -511,7 +511,9 @@ struct Depth final {
             char least[PROP_VALUE_MAX] = {};
             stabilizer->set_floor(!own ? 0.f : __system_property_get("debug.vrpp.depth.floor", least) > 0 ? std::strtof(least, nullptr) : kOwnFloor);
             char far_ease[PROP_VALUE_MAX] = {};
-            stabilizer->set_far_ease(own && !(__system_property_get("debug.vrpp.depth.far", far_ease) > 0 && far_ease[0] == '0'));
+            const bool asked = __system_property_get("debug.vrpp.depth.far", far_ease) > 0;
+            // 2: without the exception for wide shots. Only the model with a memory has that one; the single-frame one stays as it was.
+            stabilizer->set_far_ease(own && !(asked && far_ease[0] == '0'), memory != nullptr && !(asked && far_ease[0] == '2'));
             // A/B: adb shell setprop debug.vrpp.depth.grow 1 | 0. Otherwise only with the model that has a memory: the two were measured together.
             char grow[PROP_VALUE_MAX] = {};
             if (__system_property_get("debug.vrpp.depth.grow", grow) > 0) grow_forced = grow[0] == '1' ? 1 : 0;
@@ -781,7 +783,7 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_processPanorama(JNIEnv* env, jcl
  * Returns the time taken in microseconds. */
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_vrpassthroughplayer_plugin_DepthNative_panoStereo(JNIEnv* env, jclass, jobject rgba, jint width, jint height,
-                                                         jobject near, jint nw, jint nh, jfloat strength, jobject pair) {
+                                                         jobject near, jint nw, jint nh, jfloat strength, jint eyes, jobject pair) {
     try {
         require(width >= 2 && height >= 2 && width <= 8192 && height <= 4096 && nw >= 2 && nh >= 2 && nw <= 2048 && nh <= 1024,
                 "Panorama stereo size invalid");
@@ -793,27 +795,27 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_panoStereo(JNIEnv* env, jclass, 
         require(colour && out, "Panorama buffers inaccessible");
         const float* map = direct(env, near, static_cast<size_t>(nw) * nh);
         const auto started = std::chrono::steady_clock::now();
-        quest::pano_ods_pair(colour, width, height, map, nw, nh, strength, out);
+        quest::pano_ods_pair(colour, width, height, map, nw, nh, strength, out, 0, eyes);
         return std::max<jlong>(1, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
     } catch (const std::exception& error) { fail(env, error.what()); return 0; }
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_org_vrpassthroughplayer_plugin_DepthNative_panoTileMargin(JNIEnv* env, jclass, jint w, jint h, jint top, jint rows, jfloat strength) {
+Java_org_vrpassthroughplayer_plugin_DepthNative_panoTileMargin(JNIEnv* env, jclass, jint w, jint h, jint top, jint rows, jfloat strength, jint eyes) {
     try {
         require(w > 0 && w <= 65535 && h > 0 && h <= 65535 && rows > 0 && rows <= 1028 && top >= 0 && top <= h - rows &&
                 std::isfinite(strength) && strength >= 0 && strength <= 2, "Invalid panorama tile");
-        return quest::pano_tile_margin(w, h, top, rows, strength);
+        return quest::pano_tile_margin(w, h, top, rows, strength, eyes);
     } catch (const std::exception& error) { fail(env, error.what()); return 0; }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_vrpassthroughplayer_plugin_DepthNative_panoTile(JNIEnv* env, jclass, jintArray argb, jint w, jint h, jint x, jint y,
-        jint width, jint height, jint margin, jobject near, jfloat strength, jobject rgba) {
+        jint width, jint height, jint margin, jobject near, jfloat strength, jint eyes, jobject rgba) {
     try {
         require(w > 0 && w <= 65535 && h > 0 && h <= 65535 && width > 0 && width <= 1028 && height > 0 && height <= 1028 &&
                 x >= 0 && x <= w - width && y >= 0 && y <= h - height && std::isfinite(strength) && strength >= 0 && strength <= 2 &&
-                margin == quest::pano_tile_margin(w, h, y, height, strength), "Invalid panorama tile region");
+                margin == quest::pano_tile_margin(w, h, y, height, strength, eyes), "Invalid panorama tile region");
         const int count = (width + 2 * margin) * height;
         require(argb && env->GetArrayLength(argb) >= count && rgba && env->GetDirectBufferCapacity(rgba) >= 8LL * width * height,
                 "Invalid panorama tile buffers");
@@ -825,7 +827,7 @@ Java_org_vrpassthroughplayer_plugin_DepthNative_panoTile(JNIEnv* env, jclass, ji
         if (env->ExceptionCheck()) return;
         // Android getPixels gives straight-alpha ARGB. The transfer file contains RGBA bytes.
         for (auto& p : strip) p = (p & 0xff00ff00u) | ((p & 0xffu) << 16) | ((p >> 16) & 0xffu);
-        quest::pano_ods_tile(strip.data(), w, h, x, y, width, height, margin, map, 1036, 518, strength, out);
+        quest::pano_ods_tile(strip.data(), w, h, x, y, width, height, margin, map, 1036, 518, strength, out, eyes);
     } catch (const std::exception& error) { fail(env, error.what()); }
 }
 

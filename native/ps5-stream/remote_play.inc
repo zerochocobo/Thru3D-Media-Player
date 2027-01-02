@@ -5,11 +5,13 @@
 #include <chiaki/opusdecoder.h>
 #include <array>
 #include <condition_variable>
+#include <cstdio>
 #include <sys/system_properties.h>
 #include "ps5_audio.h"
 #include "ps5_echo.h"
 #include "ps5_loss.h"
-#include "ps5_motion.h"
+#include "ps5_sensors.h"
+#include "ps5_shake.h"
 #define PS(name) Java_org_vrpassthroughplayer_plugin_Ps5Native_##name
 
 namespace {
@@ -72,6 +74,9 @@ std::atomic<int> psShakeNow{0};
 std::atomic<int64_t> psShakeAt{0};
 std::atomic<int> psRumble{0};        // heavy motor << 8 | light motor, held until the console changes it
 std::atomic<int64_t> psRumbleAt{0};
+PadWave psPadWave;                   // the same wave for a gamepad connected to the headset
+std::atomic<int> psIntensity{1};     // vibration strength set on the console, see PadWave::scaled
+std::atomic<int> psLight{-1};        // colour of the light bar, -1 until the console names one
 
 // Consume the refresh request on the video thread: the receiver and its
 // current sequence number are only valid here, never on the JNI/UI thread.
@@ -134,6 +139,15 @@ void psEvent(ChiakiEvent* event, void*) {
     }
     // The game takes the way the pad is held right now as its new middle, as many do on aiming.
     if (event->type == CHIAKI_EVENT_MOTION_RESET) { ++psRecentres; return; }
+    if (event->type == CHIAKI_EVENT_HAPTIC_INTENSITY) {
+        const int strength = static_cast<int>(event->intensity);
+        psIntensity = strength >= 0 && strength <= 3 ? strength : 1;
+        return;
+    }
+    if (event->type == CHIAKI_EVENT_LED_COLOR) {
+        psLight = event->led_state[0] << 16 | event->led_state[1] << 8 | event->led_state[2];
+        return;
+    }
     if (event->type == CHIAKI_EVENT_CONNECTED) psActive = true;
     if (event->type == CHIAKI_EVENT_LOGIN_PIN_REQUEST) {
         if (pendingPin.size() == 4 && !event->login_pin_request.pin_incorrect) {
@@ -158,8 +172,12 @@ void psEvent(ChiakiEvent* event, void*) {
 
 ChiakiControllerState physical{};
 ChiakiControllerState touchControllers{};
-PadMotion psMotion; // the right VR controller, only when the player asked for it
-ChiakiControllerState rowPad{};  // the row under the picture, with a finger on the touchpad
+PadMotion psMotion; // the right VR controller or the gamepad's own sensors, only when the player asked for it
+PadSensors psSensors;
+ChiakiControllerState rowPad{};  // the row under the picture, and every finger on the touchpad
+int rowFinger = -1;              // the one from the row
+int padFingers[2] = {-1, -1};    // those on the gamepad's own touchpad
+bool padPressed = false;
 uint8_t xrLeft = 0, xrRight = 0;
 
 // Preserve the attached gamepad, including its analog triggers. All input
@@ -167,12 +185,25 @@ uint8_t xrLeft = 0, xrRight = 0;
 int psPublishPad() {
     ChiakiControllerState pad{};
     chiaki_controller_state_or(&pad, &physical, &touchControllers);
-    pad.buttons |= rowPad.buttons;
+    pad.buttons |= rowPad.buttons | (padPressed ? CHIAKI_CONTROLLER_BUTTON_TOUCHPAD : 0);
     std::copy(std::begin(rowPad.touches), std::end(rowPad.touches), std::begin(pad.touches));
     pad.l2_state = std::max(pad.l2_state, xrLeft);
     pad.r2_state = std::max(pad.r2_state, xrRight);
     psMotion.put(pad);
     return chiaki_session_set_controller_state(&psSession, &pad);
+}
+
+// All fingers share one state, so each new one gets a number of its own. [x] and [y] are in the
+// touchpad's 1920 by 1079 points, [x] below zero lifts the finger.
+void psFinger(int& finger, int x, int y) {
+    if (x < 0) {
+        if (finger >= 0) chiaki_controller_state_stop_touch(&rowPad, finger);
+        finger = -1;
+        return;
+    }
+    const auto across = static_cast<uint16_t>(std::min(x, 1919)), down = static_cast<uint16_t>(std::clamp(y, 0, 1078));
+    if (finger < 0) finger = chiaki_controller_state_start_touch(&rowPad, across, down);
+    else chiaki_controller_state_set_touch_pos(&rowPad, finger, across, down);
 }
 
 // The session is open seconds before the console answers. PcGamepad.NOT_YET: ask again, nothing failed.
@@ -227,6 +258,7 @@ extern "C" void thru3d_vibration_packet(ChiakiTakionAVPacket* packet) {
     const unsigned unit = chiaki_takion_av_packet_audio_unit_size(packet);
     if (!unit || packet->data_size < unit || unit < 4) return;
     ++psTrail.waves;
+    psPadWave.packet(packet->data, unit, nowMs());
     int64_t sum[2]{};
     const unsigned samples = unit / 4;
     for (unsigned i = 0; i < samples; ++i) for (int side = 0; side < 2; ++side) {
@@ -254,6 +286,64 @@ API jint JNICALL PS(rumble)(JNIEnv*, jobject) {
         if (wave) return 1 << 16 | wave;
     }
     return now - psRumbleAt < 5000 ? psRumble.load() : 0;
+}
+
+// How PadWave turns a wave into a strength. To try others while somebody plays:
+// setprop debug.vrpp.ps5.shake "2,15,100" (percent left out, exponent in tenths, percent of the result).
+PadWave::Curve psCurve(int64_t now) {
+    static PadWave::Curve curve;
+    static int64_t next = 0;
+    if (now < next) return curve;
+    next = now + 1000;
+    char value[PROP_VALUE_MAX]{};
+    __system_property_get("debug.vrpp.ps5.shake", value);
+    PadWave::Curve asked;
+    if (sscanf(value, "%d,%d,%d", &asked.quiet, &asked.bend, &asked.gain) != 3 || asked.quiet < 0 || asked.quiet > 50 ||
+        asked.bend < 5 || asked.bend > 40 || asked.gain < 0 || asked.gain > 400) asked = {};
+    return curve = asked;
+}
+
+// The same for a gamepad connected to the headset: an even strength instead of the strongest moment, and
+// as strong as the console's settings say. The VR controllers keep theirs, which the player is used to.
+// Bits 16 to 23 keep how strong the wave itself was, for the record.
+API jint JNICALL PS(padRumble)(JNIEnv*, jobject) {
+    if (!psActive) return 0;
+    const auto now = nowMs();
+    const int look = psPadWave.look(now, psCurve(now)), wave = look & 0xffff;
+    return (look & 0xff0000) |
+        PadWave::both(wave ? wave : now - psRumbleAt < 5000 ? psRumble.load() : 0, psIntensity);
+}
+
+// What the console wants of the gamepad itself: the light bar's colour in the low 24 bits, valid with bit
+// 24 set, and the vibration strength from bit 28 on.
+API jint JNICALL PS(pad)(JNIEnv*, jobject) {
+    const int light = psLight;
+    return psIntensity << 28 | (light < 0 ? 0 : 1 << 24 | light);
+}
+
+// The sensors inside the gamepad: six numbers, see PadSensors. Any other count switches them off.
+API void JNICALL PS(sensors)(JNIEnv* env, jobject, jfloatArray numbers, jlong us) {
+    std::lock_guard<std::mutex> guard(psMutex);
+    if (!psOpen || !psActive) return;
+    std::array<float, 6> read{};
+    if (numbers && env->GetArrayLength(numbers) == static_cast<jsize>(read.size())) {
+        env->GetFloatArrayRegion(numbers, 0, read.size(), read.data());
+        psSensors.put(read.data(), static_cast<uint32_t>(us), psRecentres, psMotion);
+    } else {
+        psSensors.stop();
+        psMotion.on = false;
+    }
+    psPublishPad();
+}
+
+// The gamepad's own touchpad: whether it is pressed, and up to two fingers.
+API void JNICALL PS(touchpad)(JNIEnv*, jobject, jboolean pressed, jint x, jint y, jint x2, jint y2) {
+    std::lock_guard<std::mutex> guard(psMutex);
+    if (!psOpen || !psActive) return;
+    padPressed = pressed;
+    psFinger(padFingers[0], x, y);
+    psFinger(padFingers[1], x2, y2);
+    psPublishPad();
 }
 
 API void JNICALL PS(refreshVideo)(JNIEnv*, jobject) {
@@ -292,14 +382,7 @@ API void JNICALL PS(special)(JNIEnv*, jobject, jint keys, jint x, jint y) {
     std::lock_guard<std::mutex> guard(psMutex);
     if (!psOpen || !psActive) return;
     rowPad.buttons = keys & 0xf0f0;
-    const int finger = rowPad.touches[0].id;
-    if (x < 0) {
-        if (finger >= 0) chiaki_controller_state_stop_touch(&rowPad, finger);
-    } else {
-        const auto across = static_cast<uint16_t>(std::min(x, 1919)), down = static_cast<uint16_t>(std::clamp(y, 0, 1078));
-        if (finger < 0) chiaki_controller_state_start_touch(&rowPad, across, down);
-        else chiaki_controller_state_set_touch_pos(&rowPad, finger, across, down);
-    }
+    psFinger(rowFinger, x, y);
     psPublishPad();
 }
 
@@ -360,6 +443,9 @@ API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys
     psTrail.order.reset();
     psPackets.reset();
     psShake = psShakeNow = 0;
+    psPadWave.reset();
+    psIntensity = 1;
+    psLight = -1;
     xrLeft = xrRight = 0;
     {
         std::lock_guard<std::mutex> snapshot(effectsLock);
@@ -404,7 +490,10 @@ API jboolean JNICALL PS(start)(JNIEnv* env, jobject, jstring ip, jbyteArray keys
     chiaki_controller_state_set_idle(&physical);
     chiaki_controller_state_set_idle(&touchControllers);
     psMotion.on = false;
+    psSensors.stop();
     chiaki_controller_state_set_idle(&rowPad);
+    rowFinger = padFingers[0] = padFingers[1] = -1;
+    padPressed = false;
     Utf passcode(env, login);
     pendingPin = passcode.p;
     psOpen = chiaki_session_start(&psSession) == CHIAKI_ERR_SUCCESS;

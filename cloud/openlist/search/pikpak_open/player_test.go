@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
@@ -85,7 +86,7 @@ func TestPlayerPikPakListingAndPlayback(t *testing.T) {
 				// Three rows in one native batch, then a further native page.
 				w.Write([]byte(`{"files":[{"id":"d1","kind":"drive#folder","name":"Movies"},` +
 					`{"id":"x1","kind":"drive#file","name":"..","size":"5"},` +
-					`{"id":"f0","kind":"drive#file","name":"top.mkv","size":"7","modified_time":"2026-12-01T10:00:00Z"}],"next_page_token":"p2"}`))
+					`{"id":"f0","kind":"drive#file","name":"top.mkv","size":"7","thumbnail_link":"https://pictures.example/f0","modified_time":"2026-12-01T10:00:00Z"}],"next_page_token":"p2"}`))
 			case query.Get("parent_id") == "" && query.Get("page_token") == "p2":
 				w.Write([]byte(`{"files":[{"id":"f9","kind":"drive#file","name":"last.mp4","size":"3"}],"next_page_token":""}`))
 			case query.Get("parent_id") == "d1":
@@ -126,9 +127,15 @@ func TestPlayerPikPakListingAndPlayback(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].GetID() != "f0" || rows[0].GetSize() != 7 || rows[0].ModTime().IsZero() {
 		t.Fatalf("second page %v %q %v", rows, next, err)
 	}
+	if picture, _ := model.GetThumb(rows[0]); picture != "https://pictures.example/f0" {
+		t.Fatalf("listed picture %q", picture)
+	}
 	rows, next, _, err = d.PlayerPageSized(context.Background(), root, next, "source", 1)
 	if err != nil || next != "" || len(rows) != 1 || rows[0].GetID() != "f9" {
 		t.Fatalf("third page %v %q %v", rows, next, err)
+	}
+	if picture, _ := model.GetThumb(rows[0]); picture != "" {
+		t.Fatalf("no picture was listed, got %q", picture)
 	}
 	if _, _, _, err := d.PlayerPageSized(context.Background(), root, "not base64!", "source", 1); err == nil {
 		t.Fatal("bad cursor accepted")
@@ -206,7 +213,8 @@ func TestPlayerPikPakNamesComeInNumberOrder(t *testing.T) {
 		start, _ := strconv.Atoi(r.URL.Query().Get("page_token"))
 		var files []map[string]any
 		for i := start; i < min(start+100, 201); i++ {
-			files = append(files, map[string]any{"id": fmt.Sprintf("f%d", i), "kind": "drive#file", "name": fmt.Sprintf("%d.mp4", i*80%201+1), "size": "1"})
+			files = append(files, map[string]any{"id": fmt.Sprintf("f%d", i), "kind": "drive#file", "name": fmt.Sprintf("%d.mp4", i*80%201+1), "size": "1",
+				"modified_time": time.Date(2026, 1, 1, 0, i*80%201, 0, 0, time.UTC).Format(time.RFC3339)})
 		}
 		next := ""
 		if start+100 < 201 {
@@ -220,7 +228,7 @@ func TestPlayerPikPakNamesComeInNumberOrder(t *testing.T) {
 	}
 	dir := &model.Object{ID: "numbered", IsFolder: true}
 	for _, size := range []int{48, 100} {
-		for _, order := range []string{"name_asc", "name_desc"} {
+		for _, order := range []string{"name_asc", "name_desc", "modified_asc", "modified_desc"} {
 			var names []string
 			for cursor := ""; ; {
 				rows, next, _, err := d.PlayerPageSized(context.Background(), dir, cursor, order, size)
@@ -239,7 +247,7 @@ func TestPlayerPikPakNamesComeInNumberOrder(t *testing.T) {
 			}
 			for i, name := range names {
 				number := i + 1
-				if order == "name_desc" {
+				if strings.HasSuffix(order, "_desc") {
 					number = 201 - i
 				}
 				if name != fmt.Sprintf("%d.mp4", number) {
@@ -251,7 +259,7 @@ func TestPlayerPikPakNamesComeInNumberOrder(t *testing.T) {
 	if asked != 3 {
 		t.Fatal("the list and the play queue should share one reading", asked)
 	}
-	if _, _, _, err := d.PlayerPageSized(context.Background(), dir, "", "modified_desc", 48); err == nil {
+	if _, _, _, err := d.PlayerPageSized(context.Background(), dir, "", "size_desc", 48); err == nil {
 		t.Fatal("an order PikPak cannot give was accepted")
 	}
 }

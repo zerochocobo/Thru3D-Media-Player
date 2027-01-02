@@ -5,12 +5,15 @@ extends Node
 ## scene on every headset pays the same on its first entry after an install or update.
 ##
 ## A covered scene stays out of every camera and shadow pass until it is visible. Then a veil in
-## the eye buffer (the runtime keeps showing it, steady in the room, while the app stalls) shows
-## progress while the scene's materials are drawn a few groups per frame, each group with culling
-## widened so nothing out of view is left for later. Most scenes reuse a build/GPU signature.
+## the eye buffer (the runtime keeps showing it, steady in the room, while the app stalls) covers
+## the view while the scene's materials are drawn a few groups per frame, each group with culling
+## widened so nothing out of view is left for later. It says nothing: viewers found the words about
+## shaders worse than a moment of black (2027-01-02). A long one gets a ring, and at launch the logo
+## stays in front of it (startup_logo.gd). Most scenes reuse a build/GPU signature.
 ## Scenes with dynamic materials can request a fresh draw on each new scene instance.
 
-const I18n := preload("res://scripts/i18n.gd")
+const BusyRing := preload("res://scripts/ui_busy_ring.gd")
+const LaunchProgress := preload("res://scripts/launch_progress.gd")
 const SECTION := "shader_warm"
 ## Each step's frame is timed; a step without compiles costs one ordinary frame, so the batch grows
 ## while steps stay cheap and falls back to one group after a compile.
@@ -19,9 +22,15 @@ const SLOW_MS := 120.0
 const MAX_BATCH := 64
 const WIDE_MARGIN := 16384.0
 const FADE_SECONDS := .18
+## A scene that still stops the picture once it is ready has something the warm-up missed: its log says so.
+const AFTER_MS := 4000
+const AFTER_SLOW_MS := 150
 ## The veil sits inside every scene: drawn last, without depth, over all eye-buffer content.
 const VEIL_RADIUS := 1.2
 const VEIL_PRIORITY := 126
+## A veil that is soon gone stays plain black.
+const RING_AFTER_MS := 1000
+const RING_COLOR := Color(1, 1, 1, .85)
 
 static var instance = null
 
@@ -35,13 +44,25 @@ var probe := false
 ## one, so the first 2D to 3D or AI passthrough does not stop the picture. A headset without such a scene is left alone.
 var playback_samples := Callable()
 const PLAYBACK_KEY := "playback"
+const ROOM_SHARE := 0.7
 
 var _sessions: Array[Dictionary] = []
 var _step: Dictionary = {}
 var _veil: MeshInstance3D
 var _veil_material: StandardMaterial3D
-var _label: Label3D
+var _ring: MeshInstance3D
+var _ring_shown := false
+var _covered_ms := 0
+## The startup logo is in front, with a ring of its own. The view stays black from its first frame until it
+## leaves, so nobody sees the room being put together.
+var behind_logo := false:
+	set(value):
+		if behind_logo == value: return
+		behind_logo = value
+		if value: _fade(1.0, FADE_SECONDS)
+		set_process(true)
 var _alpha := 0.0
+var _after := {}
 var _primed := 0
 
 ## always_draw also primes one-shot child render targets such as the beach's two shadow maps.
@@ -76,9 +97,7 @@ func _exit_tree() -> void:
 
 ## What the engine's shader cache depends on: a new build or GPU driver may compile everything again.
 static func signature() -> String:
-	return "%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""),
-		str(Engine.get_version_info().get("hash", "")), RenderingServer.get_video_adapter_name(),
-		RenderingServer.get_video_adapter_api_version()]
+	return LaunchProgress.build()
 
 func warmed(key: String) -> bool:
 	return settings != null and str(settings.get_value(SECTION, key, "")) == signature()
@@ -86,6 +105,19 @@ func warmed(key: String) -> bool:
 ## Frames are being spent on compiles: the veil is up or a step is drawing.
 func busy() -> bool:
 	return not _step.is_empty() or _alpha > 0.0
+
+## A scene on show still has shaders to compile.
+func pending() -> bool:
+	return not _step.is_empty() or _changing_hall or not _visible_session().is_empty()
+
+## How much of the scene on show is compiled, 0 to 1; -1 while none is.
+func progress() -> float:
+	var session := _visible_session()
+	if session.is_empty(): return -1.0
+	var part := float(session.done) / maxi(1, session.order.size())
+	# The player's own materials follow behind the same veil, few but slow ones.
+	if session.key == PLAYBACK_KEY: return lerpf(ROOM_SHARE, 1.0, part)
+	return part * (ROOM_SHARE if _playback_due() else 1.0)
 
 func forget_all() -> void:
 	if settings != null and settings.has_section(SECTION):
@@ -168,24 +200,24 @@ var _changing_hall := false
 func changing_hall(value: bool) -> void:
 	if _changing_hall == value: return
 	_changing_hall = value
-	if value:
-		if _label: _label.text = ""
-		_fade(1.0, FADE_SECONDS)
+	if value: _fade(1.0, FADE_SECONDS)
 	set_process(true)
 
 func _process(delta: float) -> void:
+	if not _after.is_empty(): _watch_after()
 	if _primed > 0:
 		_primed -= 1
 		if _primed == 0 and _alpha <= 0.0: _veil.visible = false
+	_show_ring()
 	if not _step.is_empty(): _finish_step()
 	var session: Dictionary = _visible_session()
 	if not session.is_empty() and session.order.is_empty() and not session.extra:
 		_complete(session)
 		return
 	if session.is_empty():
-		if _changing_hall: return
-		_fade(0.0, delta)
-		if _sessions.is_empty() and _alpha <= 0.0 and _primed == 0: set_process(false)
+		if _changing_hall or behind_logo: return
+		_fade(0.0, minf(delta, .05)) # a long frame, such as the first library, does not swallow the fade
+		if _sessions.is_empty() and _alpha <= 0.0 and _primed == 0 and _after.is_empty(): set_process(false)
 		return
 	if _alpha < 1.0:
 		_fade(1.0, delta)
@@ -241,9 +273,6 @@ func _begin_step(session: Dictionary) -> void:
 		session.extra = bool(session.root.call("shader_warm_step"))
 		offscreen = session.extra
 	_step = {"offscreen": offscreen, "session": session, "groups": groups, "items": items, "parents": parents, "multis": multis, "start_us": Time.get_ticks_usec()}
-	var before := int(session.get("before", 0))
-	var after := 2 if session.key != PLAYBACK_KEY and _playback_due() else 0
-	_show_progress(float(before + int(session.done)) / maxf(1.0, before + session.order.size() + after))
 
 ## The step's frame has been drawn (with its compiles): put culling back and size the next step.
 func _finish_step() -> void:
@@ -276,21 +305,33 @@ func _complete(session: Dictionary) -> void:
 	DiagnosticLog.record("shader_warm", {"key": session.key, "ms": snappedf(total, 1.0), "groups": session.order.size(),
 		"steps": session.times.size(), "probe": probe, "slowest": slow.slice(0, 16), "unseen": session.unseen})
 	_sessions.erase(session)
+	# The player's materials follow a room behind the same veil: what comes after them is still that room's.
+	var shown: String = _after.key if session.key == PLAYBACK_KEY and not _after.is_empty() else session.key
+	_after = {"key": shown, "from": Time.get_ticks_msec(), "last": Time.get_ticks_msec(), "slow": []}
 	if session.key == PLAYBACK_KEY: session.root.queue_free()
-	elif _playback_due(): _cover_playback(session.order.size())
+	elif _playback_due(): _cover_playback()
+
+## Long frames in the first seconds of a finished scene: when each ended and how long it took.
+func _watch_after() -> void:
+	var now := Time.get_ticks_msec()
+	var ms := now - int(_after.last)
+	_after.last = now
+	if ms >= AFTER_SLOW_MS and _step.is_empty() and _after.slow.size() < 16: _after.slow.append([now - int(_after.from), ms])
+	if now - int(_after.from) < AFTER_MS: return
+	if not _after.slow.is_empty(): DiagnosticLog.record("shader_warm_after", {"key": _after.key, "slow": _after.slow})
+	_after = {}
 
 func _playback_due() -> bool:
 	return playback_samples.is_valid() and camera != null and not warmed(PLAYBACK_KEY)
 
 ## The scene's veil stays up: the samples are the next visible session, a metre ahead and inside the veil.
-func _cover_playback(before: int) -> void:
+func _cover_playback() -> void:
 	for session in _sessions:
 		if session.key == PLAYBACK_KEY: return
 	var samples: Node3D = playback_samples.call()
 	samples.position = Vector3(0, 0, -1.0)
 	camera.add_child(samples)
 	_cover(samples, PLAYBACK_KEY)
-	_sessions.back()["before"] = before
 
 ## A scene that went away or was freed mid-warm gives its geometry back as it was.
 func _release(session: Dictionary, restore_all: bool) -> void:
@@ -346,23 +387,15 @@ func _build_veil() -> void:
 	_veil_material.no_depth_test = true
 	_veil_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_veil_material.render_priority = VEIL_PRIORITY
-	_veil_material.albedo_color = Color(.02, .025, .03, 0.0)
+	_veil_material.albedo_color = Color(0, 0, 0, 0)
 	_veil.material_override = _veil_material
 	_veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_veil.extra_cull_margin = WIDE_MARGIN
-	_label = Label3D.new()
-	_label.name = "ShaderWarmText"
-	_label.position = Vector3(0, 0, -VEIL_RADIUS * .8)
-	_label.pixel_size = .0012
-	_label.font_size = 40
-	_label.outline_size = 0
-	_label.no_depth_test = true
-	_label.render_priority = VEIL_PRIORITY + 1
-	_label.shaded = false
-	_label.double_sided = false
-	_label.modulate = Color(1, 1, 1, 0)
-	_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_veil.add_child(_label)
+	_ring = BusyRing.create(_veil, .06, Color(RING_COLOR, 0.0), true)
+	_ring.name = "ShaderWarmRing"
+	_ring.position = Vector3(0, 0, -VEIL_RADIUS * .8)
+	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ring.show()
 	camera.add_child(_veil)
 	# Drawn invisibly for the first frames so the veil's own shaders are ready before they are needed.
 	_veil.visible = true
@@ -376,8 +409,12 @@ func _fade(target: float, delta: float) -> void:
 	_alpha = move_toward(_alpha, target, delta / FADE_SECONDS)
 	_veil.visible = _alpha > 0.0 or _primed > 0
 	_veil_material.albedo_color.a = _alpha
-	_label.modulate.a = _alpha
 
-func _show_progress(fraction: float) -> void:
-	if _label == null: return
-	_label.text = I18n.t("Preparing scene shaders for first use") + "\n%d%%" % clampi(roundi(fraction * 100.0), 0, 100)
+func _show_ring() -> void:
+	if _ring == null: return
+	if _alpha < 1.0: _covered_ms = 0
+	elif _covered_ms == 0: _covered_ms = Time.get_ticks_msec()
+	var shown := _covered_ms > 0 and not behind_logo and Time.get_ticks_msec() - _covered_ms >= RING_AFTER_MS
+	if shown == _ring_shown: return
+	_ring_shown = shown
+	(_ring.material_override as ShaderMaterial).set_shader_parameter("tint", RING_COLOR if shown else Color(RING_COLOR, 0.0))

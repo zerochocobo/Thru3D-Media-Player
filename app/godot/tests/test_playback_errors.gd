@@ -621,7 +621,8 @@ func _run() -> void:
 	# A 115 answer the core could not use and an empty file of the right size.
 	# A 7z called .mp4 and a missing USB drive.
 	for reason in ["cloud_answer_unusable", "media_blank", "archive_file", "usb_absent", "smb_full", "dlna_server_missing",
-			"usb_denied", "volume_absent", "drive_read_error", "smb_other_network", "cloud_same_name"]:
+			"usb_denied", "volume_absent", "drive_read_error", "smb_other_network", "cloud_same_name",
+			"smb_no_answer", "smb_share_missing", "smb_file_denied", "server_rate_limited"]:
 		var named := Errors.clean({"code": "MPV_LOCAL_SOURCE_FAILED", "reason": reason, "stage": "parsing", "mpv_code": -17})
 		check(Errors.message(named) == Errors.REASONS[reason] and Errors.report_category(named) == "files_network", "Its own message: " + reason)
 		for locale in I18n.translated_ids(): check(I18n.translations[locale].has(Errors.REASONS[reason]), "Translated: %s %s" % [reason, locale])

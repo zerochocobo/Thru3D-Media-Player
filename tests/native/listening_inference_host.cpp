@@ -1,15 +1,10 @@
-// Same production audio reader, step logic, models and C ABI on desktop Linux.
-// Does not establish Android/headset throughput.
-#include "../../native/narration/listening_jni.cpp"
-#include <iostream>
+// Same production audio reader, step logic and models on desktop Linux.
+#include "listening_host.h"
 int main(int argc,char** argv){
-    if(argc!=6&&argc!=7)return 2;
+    if(argc!=7){std::cerr<<"model_dir code silero.onnx media track start\n";return 2;}
     try{
-        auto e=std::make_shared<Engine>();std::string language=argv[2];
-        e->model=listeningLoadModel(argv[1],language,argc==7?argv[6]:"0.65");ok(e->model);
-        e->reader=std::make_unique<AudioReader>(&e->cancelled);
-        e->offset=std::stod(argv[5]);e->reader->open(argv[3],"",std::stoi(argv[4]),e->offset,false,-1);
-        e->stream=moonshine_create_stream(e->model,0);ok(e->stream);ok(moonshine_start_stream(e->model,e->stream));
+        auto e=listening_engine(argv[1],argv[2],argv[3]);
+        listening_open(*e,argv[4],std::stoi(argv[5]),std::stod(argv[6]));
         for(int i=0;!e->stopped&&i<180;++i)std::cout<<listening_step(e)<<std::endl;
         if(!e->stopped)return 3;
         e->cancelled=true;bool cancelled=false;try{listening_step(e);}catch(const std::exception&){cancelled=true;}

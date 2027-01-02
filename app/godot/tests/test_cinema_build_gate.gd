@@ -38,14 +38,14 @@ func _check_room(host: CinemaHost, id: String) -> void:
 		"screen_texture":"cinema_screen_light.jpg"}
 	for entry in host._light_materials:
 		var mat: ShaderMaterial = entry.material
-		if mat.shader not in [Loader.SURFACE_SHADER, Loader.SEAT_SHADER, Loader.VHS_PROP_SHADER, Loader.NEAR_PROP_SHADER]: continue
+		if mat.shader not in [Loader.SURFACE_SHADER, Loader.METAL_SHADER, Loader.SEAT_SHADER, Loader.VHS_PROP_SHADER, Loader.NEAR_PROP_SHADER]: continue
 		# Walls keep screen light on the hall's own finer scale; chairs and props on the common one.
-		var gain: float = float(host._manifest.get("screen_light_scale", host.LIGHT_SCALE)) / host.LIGHT_SCALE if mat.shader == Loader.SURFACE_SHADER else 1.0
+		var gain: float = float(host._manifest.get("screen_light_scale", host.LIGHT_SCALE)) / host.LIGHT_SCALE if mat.shader in [Loader.SURFACE_SHADER, Loader.METAL_SHADER] else 1.0
 		gain *= host.FILM_SHARE.get(id, 1.0)
 		check((mat.get_shader_parameter("film_center") as Vector3).is_equal_approx(Vector3(.2,.3,.4) * gain), "Held film light on " + id)
-		var scan := mat.get_shader_parameter("surface_texture") as Texture2D
+		var scan := mat.get_shader_parameter("surroundings" if mat.shader == Loader.METAL_SHADER else "surface_texture") as Texture2D
 		if scan: textures[scan.resource_path] = true
-		if mat.shader != Loader.SURFACE_SHADER: continue
+		if mat.shader not in [Loader.SURFACE_SHADER, Loader.METAL_SHADER]: continue
 		for key in lights:
 			var texture := mat.get_shader_parameter(key) as Texture2D
 			check(texture != null and texture.resource_path == Halls.path(id, lights[key]), "%s binds its own %s" % [id, key])

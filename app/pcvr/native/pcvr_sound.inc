@@ -42,6 +42,41 @@ static bool pcvr_field(const AVChannelLayout &from, std::vector<double> &to) {
     return true;
 }
 
+// The film's own channels for the loudspeakers Windows has, in Windows' order: front, middle and bass, back, side.
+// With six of them the third pair is the only one behind the listener, whatever Windows calls it.
+static void pcvr_loud(const AVChannelLayout &from, const float *rows, int tracks, int count, int wide, std::vector<float> &to) {
+    to.assign(size_t(pcvr::SpeakerLine::kWide) * count, 0.f);
+    const auto has = [&](AVChannel id) { return av_channel_layout_index_from_channel(&from, id) >= 0; };
+    const bool both = has(AV_CHAN_SIDE_LEFT) && has(AV_CHAN_BACK_LEFT);
+    const int side = wide == 8 ? 6 : 4, back = wide == 8 && !both ? 6 : 4; // one pair of 7.1 stands beside the listener
+    const float half = .70710678f, folded = wide == 8 || !both ? 1.f : half;
+    for (int track = 0; track < tracks; ++track) {
+        const auto add = [&](int speaker, float gain) {
+            float *row = to.data() + size_t(speaker) * count;
+            const float *own = rows + size_t(track) * count;
+            for (int i = 0; i < count; ++i) row[i] += own[i] * gain;
+        };
+        switch (av_channel_layout_channel_from_index(&from, track)) {
+            case AV_CHAN_FRONT_LEFT: add(0, 1); break;
+            case AV_CHAN_FRONT_RIGHT: add(1, 1); break;
+            case AV_CHAN_FRONT_CENTER: add(2, 1); break;
+            case AV_CHAN_LOW_FREQUENCY: case AV_CHAN_LOW_FREQUENCY_2: add(3, 1); break;
+            case AV_CHAN_BACK_LEFT: add(back, folded); break;
+            case AV_CHAN_BACK_RIGHT: add(back + 1, folded); break;
+            case AV_CHAN_SIDE_LEFT: add(side, 1); break;
+            case AV_CHAN_SIDE_RIGHT: add(side + 1, 1); break;
+            case AV_CHAN_BACK_CENTER: add(4, half); add(5, half); break;
+            case AV_CHAN_FRONT_LEFT_OF_CENTER: case AV_CHAN_WIDE_LEFT: case AV_CHAN_TOP_FRONT_LEFT: add(0, half); break;
+            case AV_CHAN_FRONT_RIGHT_OF_CENTER: case AV_CHAN_WIDE_RIGHT: case AV_CHAN_TOP_FRONT_RIGHT: add(1, half); break;
+            case AV_CHAN_TOP_SIDE_LEFT: add(side, half); break;
+            case AV_CHAN_TOP_SIDE_RIGHT: add(side + 1, half); break;
+            case AV_CHAN_TOP_BACK_LEFT: add(4, half); break;
+            case AV_CHAN_TOP_BACK_RIGHT: add(5, half); break;
+            default: break;
+        }
+    }
+}
+
 // Names the channels, and brings every track to the one rate the rooms were measured at. The engine asks for the rate
 // once, before anything was decoded, and an AAC track or a broadcast may turn out to have another.
 AVFrame *VideoDecoder::_steady_sound(AVFrame *p_from) {
@@ -107,4 +142,7 @@ void VideoDecoder::_place_sound(const AVFrame *p_heard, const AVFrame *p_mixed, 
     packet_channels.clear();
     for (int track = 0; track < tracks; ++track) packet_channels.push_back(rows + size_t(track) * count);
     surround.apply(layout, packet_channels.data(), tracks, count, p_to);
+    if (!surround.speakers()) return;
+    AVChannelLayout ring = AV_CHANNEL_LAYOUT_7POINT1;
+    pcvr_loud(field.empty() ? p_heard->ch_layout : ring, rows, tracks, count, surround.speakers(), p_to.speakers);
 }

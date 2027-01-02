@@ -15,7 +15,7 @@ var _erasing := ""
 var _shown := ""
 var _loading := ""
 
-func _init(root: String) -> void: _setup(root, catalog)
+func _init(root: String) -> void: _setup(root, catalog, "MOSS-TTS-Nano_ONNX_INT8")
 
 func card(code: String) -> Dictionary:
 	var value := view(code)

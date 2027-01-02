@@ -92,4 +92,34 @@ class CloudPagingOptionsTest {
         client.page("/", 0, false)
         assertEquals(listOf(200, 48), sizes)
     }
+
+    @Test fun aListedPictureIsOnlyAFlagAndOnlyOnFiles() {
+        val items = JSONArray()
+        for ((name, folder, thumb) in listOf(Triple("a.mp4", false, true), Triple("b.mp4", false, false), Triple("c", true, true), Triple("d.srt", false, true)))
+            items.put(JSONObject().put("id", "id-$name").put("name", name).put("size", 9).put("is_dir", folder).put("modified_ms", 5).put("thumb", thumb))
+        val client = OpenListBackend.Client(mount, CloudDrive.QUARK) { _, _, _ ->
+            JSONObject().put("data", JSONObject().put("total", -1).put("next_offset", -1).put("content", items))
+        }
+        val files = client.sizedPage("/", 0, false, "name_asc", 100).files
+        assertEquals(listOf(true, false, false, true), files.map { it.thumb })
+        val rows = files.mapNotNull { CloudLibrary.directoryEntry("/account", it, client) }
+        assertEquals(listOf("a.mp4"), rows.filter { it.optBoolean("thumb") && it.getString("kind") == "video" }.map { it.getString("title") })
+        // An address here would end up in the picture's version and in the history.
+        assertTrue(rows.none { it.has("cover") || it.has("thumbnail_uri") })
+        assertFalse(CloudLibrary.directoryEntry("/account", files[3], client, subtitlesOnly = true)!!.has("thumb"))
+    }
+
+    @Test fun aSmallPictureIsAskedForByIdAndItsAnswerSaysWhatWasLearned() {
+        val file = CloudFile("a.mp4", false, 9, "/a.mp4", modified = 5, objectId = "id-a", thumb = true)
+        fun ask(data: JSONObject): ByteArray? = OpenListBackend.Client(mount, CloudDrive.PIKPAK) { method, route, body ->
+            assertEquals("POST /thumbnail", "$method $route")
+            assertEquals(setOf("mount", "id", "size", "modified_ms"), body!!.keys().asSequence().toSet())
+            assertEquals(listOf(mount, "id-a", 9L, 5L), listOf(body.getString("mount"), body.getString("id"), body.getLong("size"), body.getLong("modified_ms")))
+            JSONObject().put("code", 200).put("data", data)
+        }.thumbnail(file)
+        assertArrayEquals(byteArrayOf(1, 2, 3), ask(JSONObject().put("result", "ready").put("picture", "AQID")))
+        assertNull(ask(JSONObject().put("result", "none")))
+        for (result in listOf("expired", "limited", "failed"))
+            assertEquals(result, assertThrows(CloudThumbnailFailure::class.java) { ask(JSONObject().put("result", result)) }.result)
+    }
 }

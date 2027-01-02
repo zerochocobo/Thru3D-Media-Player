@@ -25,6 +25,16 @@ internal object Ps5Native {
     external fun triggers(left: Int, right: Int): ByteArray?
     /** 0..255 each: heavy motor << 8 | light motor, or with bit 16 set left hand << 8 | right hand. */
     external fun rumble(): Int
+    /** The same for a gamepad connected to the headset: how strong it is on average since the last look, by
+     * the vibration strength set on the console. Bits 16 to 23: how strong the game's own wave was. */
+    external fun padRumble(): Int
+    /** What the console wants of the gamepad: its light as RGB, valid with bit 24, and from bit 28 on the
+     * vibration strength: 1 strong, 2 medium, 3 weak, 0 off. */
+    external fun pad(): Int
+    /** The gamepad's own sensors: turning x y z (rad/s), pull x y z (g), at [us] of their clock; empty for none. */
+    external fun sensors(numbers: FloatArray, us: Long)
+    /** The gamepad's own touchpad: pressed, and two fingers as in [special]. */
+    external fun touchpad(pressed: Boolean, x: Int, y: Int, x2: Int, y2: Int)
     /** Turning x y z (rad/s), acceleration x y z (g), lying x y z w; empty for none. Returns the count of
      * the games' recentre requests, -1 without a console. */
     external fun motion(numbers: FloatArray): Int

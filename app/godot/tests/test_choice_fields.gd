@@ -92,7 +92,7 @@ func _run() -> void:
 	tap(menu, Library.BACK)
 	tap(menu, page_target(menu, "depth"))
 	check(setting_row(menu, "depth_render").compact
-			and menu.rows.filter(func(row): return row.has("key")).map(func(row): return row.key) == ["video_auto_3d", "depth_sweep", "depth_render", "depth_position_default", "depth_foreground_default", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"],
+			and menu.rows.filter(func(row): return row.has("key")).map(func(row): return row.key) == ["video_auto_3d", "depth_sweep", "depth_render", "depth_eyes", "depth_position_default", "depth_foreground_default", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"],
 			"2D to 3D leads with what changes the picture; edge treatment and where the model runs follow as advanced")
 	var sweep := setting_row(menu, "depth_sweep")
 	check(sweep.value == true and sweep.choices.map(func(o): return o.value) == [false, true] and not str(sweep.info).is_empty(),

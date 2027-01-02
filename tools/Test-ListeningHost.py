@@ -1,6 +1,6 @@
-"""Desktop integration check for the production reader and Moonshine step.
+"""Desktop integration check for the production reader and the speech recognizer's step.
 
-Build with Test-ListeningReaderHost.sh first. Requires numpy/soundfile, FFmpeg,
+Build with Test-ListeningReaderHost.sh and Build-ListeningHosts.sh first. Requires numpy/soundfile, FFmpeg,
 and the three earlier benchmark WAVs in --samples (zh.wav, en.wav, ja.wav).
 This is not a headset throughput benchmark or a human-labelled accuracy test.
 """
@@ -38,7 +38,8 @@ def native(name, *arguments):
 
 
 reads, inferences = [], []
-for language in ("zh", "en", "ja"):
+silero = root / "models/narration/silero-vad-be95df9152c0/silero_vad.onnx"
+for language, model, code in (("zh", "zh", "zh-Hans"), ("en", "en-ru-uk", "en"), ("ja", "ja", "ja")):
     audio, rate = sf.read(args.samples / (language + ".wav"), dtype="float32")
     assert rate == 16000 and audio.ndim == 1
     container = output / (language + ".mkv")
@@ -55,8 +56,8 @@ for language in ("zh", "en", "ja"):
         error = float(np.max(np.abs(actual - expected)))
         assert error < 1e-6
         reads.append(dict(language=language, start=start, samples=len(actual), max_error=error, native=result))
-        response, errors = native("inference-host", linux(root / "models/listening" / language),
-                                  language, linux(container), 0, start)
+        response, errors = native("../../listening-hosts/inference-host", linux(root / "models/live-captions" / model),
+                                  code, linux(silero), linux(container), 0, start)
         (output / f"inference-{language}-{start}.jsonl").write_text(response, encoding="utf-8")
         (output / f"inference-{language}-{start}.stderr").write_text(errors, encoding="utf-8")
         steps = [json.loads(line) for line in response.splitlines() if line.startswith("{")]

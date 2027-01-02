@@ -132,7 +132,7 @@ func tick(video: Node,pts: int) -> void:
 	var fresh: bool = pts!=presented or pair_serial!=video.vision.pair.serial
 	presented = pts
 	pair_serial = video.vision.pair.serial
-	if video.picture_interpolating():
+	if video.picture_interpolating() and not video.reverse.active:
 		if not between: between = Between.new()
 		fresh = between.tick(native,frame,size,int(eyes.x),pts,pair_serial,video.playback_speed,
 			video.requested_play and video.media.state=="playing",video.picture_interpolation_limit)

@@ -21,6 +21,7 @@ const SUBTITLE_SLOT := 1
 const MAGNIFIER_SLOT := 2
 const PIP_SLOT := 3
 const DETAIL_SLOT := 4 # to 7: the parts of a photo larger than one picture (photo_detail.gd)
+const SPARE_SLOT := 8 # the next photo, filled ahead; it trades places with PICTURE_SLOT
 ## Five persistent menu slots, passthrough and projection. Never let content consume their budget.
 var reserved_layers := 7
 var runtime_layers := 0

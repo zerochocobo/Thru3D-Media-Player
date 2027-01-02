@@ -157,9 +157,6 @@ func _depth_maximum() -> float:
 func _depth_boost_available() -> bool:
 	return false
 
-func _depth_recommended() -> float:
-	return -1.0
-
 func _depth_default() -> float:
 	return DepthStrength.PHOTO_DEFAULT
 
@@ -701,14 +698,18 @@ func _draw_photo_view_page() -> void:
 	var spatial: bool = not overview and _state.get("has_image", false) and not _state.get("loading", false) and _state.get("native_stereo", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees")
 	var feather := wall if overview else int(_state.get("layout", 0)) != Photo.Gallery.Layout.MAGAZINE
 	var mirror: bool = not overview and _state.get("can_mirror", false)
-	var count := 2 + int(not overview) + int(feather) + int(spatial) + int(mirror)
+	var push: bool = not overview and int(_state.get("geometry", 0)) == 0
+	var count := 2 + int(not overview) + int(push) + int(feather) + int(spatial) + int(mirror)
 	var y := _photo_page(Photo.Gallery.NAMES[int(_state.layout)] if overview else "Adjust image", 0.11 + count * PHOTO_PAGE_ROW + 0.03)
 	if overview:
 		_adjustment_row(450, "gallery_scale", "Image size", Vector3(Photo.Gallery.SCALE_LIMITS.x, Photo.Gallery.SCALE_LIMITS.y, 0.05), y)
 		_adjustment_row(451, "gallery_distance", "Distance", Vector3(Photo.Gallery.DISTANCE_LIMITS.x, Photo.Gallery.DISTANCE_LIMITS.y, 0.1), y - PHOTO_PAGE_ROW)
 	else:
 		_adjustment_row(450, "screen_distance", "Distance", Vector3(Photo.PHOTO_DISTANCE_LIMITS.x, Photo.PHOTO_DISTANCE_LIMITS.y, 0.1), y)
-		_adjustment_row(451, "screen_scale", "Image size", Vector3(Photo.PHOTO_SCALE_LIMITS.x, Photo.PHOTO_SCALE_LIMITS.y, 0.05), y - PHOTO_PAGE_ROW)
+		if push:
+			y -= PHOTO_PAGE_ROW
+			_draw_screen_push(y)
+		_adjustment_row(451, "screen_scale", "Image size", Vector3(Photo.PHOTO_SCALE_LIMITS.x, float(_state.get("screen_scale_limit", Photo.PHOTO_SCALE_LIMITS.y)), 0.05), y - PHOTO_PAGE_ROW)
 	y -= 2 * PHOTO_PAGE_ROW
 	if not overview:
 		_adjustment_row(452, "inspect_magnification", "Magnification", Vector3(Photo.INSPECT_LIMITS.x, Photo.INSPECT_LIMITS.y, 0.1), y)
@@ -802,6 +803,7 @@ func _refresh_adjustments() -> void:
 		return
 	_refresh_spatial_fov()
 	_refresh_mirror()
+	for button in _buttons: _mark_screen_push(button)
 	for row in _adjust_rows.values():
 		var fallback: float = _adjustment_default(row.key)
 		var wrap: String = row.key.trim_prefix("wrap_") if row.key.begins_with("wrap_") else ""
@@ -884,9 +886,11 @@ func _draw_panel() -> void:
 				[func(y: float) -> void: _photo_reason(cards.link(PHOTO_COMIC_VOICE, I18n.t("Voice"), y, "", "next", supported), "Comic reading unavailable"), 1]]
 		_: rows = _photo_picture_rows()
 	_draw_photo_tabs()
-	cards.flow(rows, _photo_page("", PHOTO_SETTINGS_HEIGHT))
-	cards.close()
+	var first := _photo_page("", PHOTO_SETTINGS_HEIGHT) + PHOTO_PAGE_ROW * 0.5
 	var bottom := PHOTO_PAGE_TOP - PHOTO_SETTINGS_HEIGHT
+	cards.pitch = cards.fit_pitch(rows, first - bottom - 0.045, PHOTO_PAGE_ROW) # every row above the status line
+	cards.flow(rows, first - cards.pitch * 0.5)
+	cards.close()
 	_status = _label(_photo_status(), Vector3(0, bottom + 0.027, 0.004), 15)
 	_status.modulate = MUTED
 	choices.bounds = Vector2(bottom + 0.01, PHOTO_PAGE_TOP - 0.01)
@@ -928,7 +932,7 @@ func _photo_choices(title: String, options: Array, width: float, y: float) -> vo
 	var end: float = cards.right - cards.PAD
 	for index in options.size():
 		var option: Array = options[index]
-		_button(option[0], I18n.t(option[1]), Vector2(end - width + (index + 0.5) * width / options.size(), y), Vector2(width / options.size() - 0.012, 0.075))
+		_button(option[0], I18n.t(option[1]), Vector2(end - width + (index + 0.5) * width / options.size(), y), Vector2(width / options.size() - 0.012, minf(0.075, cards.pitch)))
 		_fit_caption(_buttons.back(), TEXT_BODY)
 		if option[3]: _buttons.back().base_color = SELECTED
 		_tips[option[0]] = I18n.t(option[2])
@@ -950,6 +954,7 @@ func _photo_depth_rows() -> Array:
 		rows.append([func(y: float) -> void: _photo_choices("3D conversion", modes, 0.66, y), 1])
 	var fills := range(FILL_MODES.size()).map(func(index: int) -> Array: return [PHOTO_FILL_BASE + index, FILL_MODES[index][1], FILL_MODES[index][2], str(_state.get("fill_mode", "fill")) == FILL_MODES[index][0]])
 	rows.append([func(y: float) -> void: _photo_choices("2D to 3D effect", fills, 0.50, y), 1])
+	rows.append([func(y: float) -> void: cards.setting(I18n.t(DepthEyes.TITLE), DepthEyes.choice(), y), 1])
 	if str(_state.get("fill_mode", "fill")) == "stretch":
 		rows.append([func(y: float) -> void: _photo_switch(DepthEdgeSteady.TITLE, PHOTO_STEADY_ON, PHOTO_STEADY_OFF, bool(_state.get("edge_steady", DepthEdgeSteady.DEFAULT)), y, DepthEdgeSteady.HINT, DepthEdgeSteady.HINT), 1])
 	return rows
@@ -1123,6 +1128,10 @@ func _activate(target: int) -> void:
 		return
 	if _adjustment == "photo_view" and target in [MIRROR_HORIZONTAL, MIRROR_VERTICAL, MIRROR_RESET]:
 		_activate_mirror(target); refresh_values(); return
+	if _adjustment == "photo_view" and target in [SCREEN_PUSH, SCREEN_PUSH + 1]:
+		if (target == SCREEN_PUSH + 1) != bool(_state.get("screen_push_grows", false)):
+			setting_requested.emit("screen_push_grows", target == SCREEN_PUSH + 1)
+		refresh(); return
 	if target == PHOTO_AUTOPLAY: action_requested.emit("photo_autoplay"); refresh(); return
 	if target in [PHOTO_STEADY_ON, PHOTO_STEADY_OFF]:
 		setting_requested.emit("photo_edge_steady", target == PHOTO_STEADY_ON); refresh(); return
@@ -1377,9 +1386,10 @@ func _update_highlights() -> void:
 
 func _surface_color(button: Dictionary, color: Color) -> Color:
 	if button.has("card_row") and not button.enabled: return button.base_color
+	if button.enabled and highlighted_targets().has(button.target): return color
 	if button.target == PHOTO_AUTOPLAY and _state.get("autoplay_enabled", false): return SELECTED
 	if (button.target == PHOTO_INSPECT and _state.get("inspect", false)) or (button.target == PHOTO_DEPTH and (_state.get("depth_requested", false) or _state.get("native_stereo",false))):
 		return SELECTED
-	if button.target == PHOTO_PORTRAIT and button.enabled and _state.get("portrait_requested",false) and not highlighted_targets().has(button.target):
+	if button.target == PHOTO_PORTRAIT and button.enabled and _state.get("portrait_requested",false):
 		return UiTheme.color("selected")
 	return color

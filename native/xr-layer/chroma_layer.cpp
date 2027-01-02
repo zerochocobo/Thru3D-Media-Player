@@ -1,5 +1,5 @@
 // Standalone OpenXR picture-layer draw for ChromaKey passthrough.
-// Keeps normal video_layer.cpp shaders untouched while cutting green/blue screens out once per
+// Keeps normal video_layer.cpp shaders untouched while cutting the screen colour out once per
 // decoded frame into VideoLayer.PICTURE_SLOT with linear-light premultiplied alpha.
 #include "chroma_layer.h"
 #include "chroma_glsl.h"
@@ -142,17 +142,38 @@ GLuint get_program(bool fisheye, bool external) {
         "  vec3 c = texture(source, p * uv_scale).rgb;\n"
         "  return linear_source == 1 ? to_encoded(c) : c;\n"
         "}\n"
-        "vec4 shade_chroma(vec3 c) {\n"
-        "  float dist = chroma_distance(c, chroma_preset);\n"
-        "  float alpha = chroma_alpha_from_dist(dist, chroma_similarity, chroma_smoothness);\n"
-        "  if (alpha <= 0.0) return vec4(0.0);\n"
-        "  c = chroma_apply_despill(c, chroma_preset, dist, chroma_similarity, chroma_smoothness, chroma_despill);\n"
+        "vec4 shade_key(vec3 c, vec2 p, vec2 lo, vec2 hi);\n"
+        "vec4 finish(vec3 c, float alpha) {\n"
         "  c = grade(c);\n"
         "  if (alpha < 1.0) {\n"
         "    vec3 light = to_linear(c) * alpha;\n"
         "    return vec4(raw_output == 1 ? to_encoded(light) : light, alpha);\n"
         "  }\n"
         "  return raw_output == 1 ? vec4(c, 1.0) : vec4(to_linear(c), 1.0);\n"
+        "}\n"
+        "vec4 shade_chroma(vec2 p, vec2 lo, vec2 hi) {\n"
+        "  vec3 c = sample_encoded(p);\n"
+        "  if (chroma_preset == 2) return shade_key(c, p, lo, hi);\n"
+        "  float dist = chroma_distance(c, chroma_preset);\n"
+        "  float alpha = chroma_alpha_from_dist(dist, chroma_similarity, chroma_smoothness);\n"
+        "  if (alpha <= 0.0) return vec4(0.0);\n"
+        "  c = chroma_apply_despill(c, chroma_preset, dist, chroma_similarity, chroma_smoothness, chroma_despill);\n"
+        "  return finish(c, alpha);\n"
+        "}\n"
+        "float key_near(vec2 p, vec2 lo, vec2 hi) { return key_distance(sample_encoded(clamp(p, lo, hi))); }\n"
+        "vec4 shade_key(vec3 c, vec2 p, vec2 lo, vec2 hi) {\n"
+        "  float dist = key_distance(c);\n"
+        "  float alpha = chroma_alpha_from_dist(dist, chroma_similarity, chroma_smoothness);\n"
+        "  if (alpha <= 0.0) return vec4(0.0);\n"
+        "  if (chroma_despill > 0.001) {\n"
+        "    vec2 reach = vec2(key_reach(source_size.x * (frame_layout == 1 ? 0.5 : 1.0))) / source_size;\n"
+        "    vec4 around = vec4(key_near(p + reach, lo, hi), key_near(p - reach, lo, hi),\n"
+        "                       key_near(p + vec2(reach.x, -reach.y), lo, hi), key_near(p + vec2(-reach.x, reach.y), lo, hi));\n"
+        "    vec4 cut = key_outline(c, dist, min(min(around.x, around.y), min(around.z, around.w)),\n"
+        "                           max(dist, max(max(around.x, around.y), max(around.z, around.w))), alpha);\n"
+        "    c = cut.rgb; alpha = cut.a;\n"
+        "  }\n"
+        "  return finish(key_despill(c, dist), alpha);\n"
         "}\n";
 
     const std::string body = fisheye
@@ -171,18 +192,19 @@ GLuint get_program(bool fisheye, bool external) {
             "  vec2 axis = transverse > 0.000001 ? vec2(d.x, -d.y) / transverse : vec2(0.0);\n"
             "  vec2 eye_size = vec2(source_size.x * (frame_layout == 1 ? 0.5 : 1.0), source_size.y * (frame_layout == 2 ? 0.5 : 1.0));\n"
             "  vec2 p = half_eyes == 1 ? vec2(0.5) + 0.5 * radial * axis : vec2(0.5) + 0.5 * radial * axis * min(eye_size.x, eye_size.y) / eye_size;\n"
-            "  p = clamp(p, vec2(0.5) / eye_size, vec2(1.0) - vec2(0.5) / eye_size);\n"
-            "  if (frame_layout == 1) p.x = (p.x + eye) * 0.5;\n"
-            "  else if (frame_layout == 2) p.y = (p.y + eye) * 0.5;\n"
-            "  result = shade_chroma(sample_encoded(p));\n"
+            "  vec2 lo = vec2(0.5) / eye_size, hi = vec2(1.0) - lo;\n"
+            "  p = clamp(p, lo, hi);\n"
+            "  if (frame_layout == 1) { p.x = (p.x + eye) * 0.5; lo.x = (lo.x + eye) * 0.5; hi.x = (hi.x + eye) * 0.5; }\n"
+            "  else if (frame_layout == 2) { p.y = (p.y + eye) * 0.5; lo.y = (lo.y + eye) * 0.5; hi.y = (hi.y + eye) * 0.5; }\n"
+            "  result = shade_chroma(p, lo, hi);\n"
             "}\n")
         : std::string("void main() {\n"
             "  vec2 uv = gl_FragCoord.xy / target;\n"
             "  vec2 split = vec2(frame_layout == 1 ? 2.0 : 1.0, frame_layout == 2 ? 2.0 : 1.0);\n"
             "  vec2 low = floor(min(uv, vec2(0.99999)) * split) / split;\n"
             "  vec2 margin = vec2(0.5) / max(source_size, vec2(1.0));\n"
-            "  vec2 p = clamp(uv, low + margin, low + vec2(1.0) / split - margin);\n"
-            "  result = shade_chroma(sample_encoded(p));\n"
+            "  vec2 lo = low + margin, hi = low + vec2(1.0) / split - margin;\n"
+            "  result = shade_chroma(clamp(uv, lo, hi), lo, hi);\n"
             "}\n");
 
     const std::string fragment = common + body;
@@ -212,9 +234,9 @@ GLuint get_program(bool fisheye, bool external) {
 } // namespace
 
 bool draw(GLuint target_texture, int target_width, int target_height,
-          GLuint source_texture, bool external, const float params[14], const float* grade) {
+          GLuint source_texture, bool external, const float params[17], const float* grade) {
     if (!target_texture || target_width <= 0 || target_height <= 0 || !source_texture || !params) return false;
-    for (int i = 0; i < 14; ++i) {
+    for (int i = 0; i < 17; ++i) {
         if (!std::isfinite(params[i])) return false;
     }
     if (!glIsTexture(source_texture)) return false;
@@ -229,7 +251,7 @@ bool draw(GLuint target_texture, int target_width, int target_height,
     const float source_h = params[7];
     const float uv_scale_x = params[8];
     const float uv_scale_y = params[9];
-    const int preset = params[10] > 0.5f ? 1 : 0;
+    const int preset = params[10] > 1.5f ? 2 : params[10] > 0.5f ? 1 : 0;
     const float similarity = params[11];
     const float smoothness = params[12];
     const float despill = params[13];
@@ -300,6 +322,7 @@ bool draw(GLuint target_texture, int target_width, int target_height,
             glUniform1f(glGetUniformLocation(program, "chroma_similarity"), similarity);
             glUniform1f(glGetUniformLocation(program, "chroma_smoothness"), smoothness);
             glUniform1f(glGetUniformLocation(program, "chroma_despill"), despill);
+            glUniform3f(glGetUniformLocation(program, "chroma_key"), params[14], params[15], params[16]);
 
             if (fisheye) {
                 glUniform2f(glGetUniformLocation(program, "span"), span_x, span_y);

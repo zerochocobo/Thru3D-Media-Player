@@ -83,8 +83,12 @@ public:
     /** Off by default; needs set_floor. Less parallax for what is far, so that narrower gaps open beside faces far away: only
      * the far part of the near map is pressed together (kFarKnee; what is nearer keeps its place), and a whole shot shallower
      * than the floor loses its parallax in the same proportion once more. Applied to the output alone: nothing that is kept
-     * from frame to frame sees it. */
-    void set_far_ease(bool enabled) { far_ease_ = enabled; }
+     * from frame to frame sees it.
+     * wide: people who are small in the picture stand in that far part, and pressing it makes them flat. A shot that opens
+     * with little of its picture near is therefore pressed less, by up to kFarSpare; how much is decided on its first map and
+     * stays until the next cut, so somebody walking up still comes out of the screen. What is nearer than kFarKnee never
+     * changes with it. (research/depth_p0/restart/film_wide/) */
+    void set_far_ease(bool enabled, bool wide = true) { far_ease_ = enabled; far_wide_ = wide; }
     /** Off by default, for a model that remembers the frames before (depth_runtime_jni.cpp, Depth::Memory): one ruler for a whole
      * shot. Such a model keeps its own scale; fitting every frame to the shot's map or to the frame before then only adds
      * error (films with true depth, off within 2 s: 5.5 % alone, 9.8 % with the fits, 7.5 % with the ruler). The near band
@@ -122,6 +126,8 @@ public:
     static constexpr float kRulerDrift = 0.005f, kRulerWiden = 0.03f, kRulerMargin = 0.05f; // set_ruler: per source frame; share of the band
     static constexpr float kFarKnee = 0.6f;     // far ease: near values below this are pressed together, those above are left alone
     static constexpr float kFarPress = 0.6f;    // far ease: how much the farthest loses
+    static constexpr float kFarSpare = 0.75f;   // wide shot: how much of that press it is spared
+    static constexpr float kFarWide = 0.3f, kFarClose = 0.8f; // wide shot: a quarter of the picture is nearer than this, all of it at the first, none at the second
     static constexpr float kFarFollow = 0.01f;  // far ease: how fast a shot's gain follows its spread, per source frame (4 s at 24 fps)
     // Scene lock. Foundation S01E02 4:58-14:00, 12,996 frames, 4K px of disparity at strength 50%:
     // still 24 px tiles travelled 5.01 px within 2 s (worst 5% 16.7, 40% of them above 4 px) with the
@@ -197,10 +203,12 @@ private:
     uint64_t flat_frames_ = 0, anchor_fits_ = 0;
     int cx_ = 0, cy_ = 0, cw_ = 0, ch_ = 0; // content rectangle (cw_ 0: the whole map)
     float lo_ = 0, hi_ = 1, floor_ = 0;
-    bool far_ease_ = false, ruler_ = false;
+    bool far_ease_ = false, far_wide_ = true, ruler_ = false;
     int known_cut_ = -1;
     bool compared_ = false; // this frame's colours were compared with the shot's
     float depth_ = 0; // the scene's own spread, followed slowly (far ease)
+    float press_ = kFarPress; // how much the farthest loses in this shot
+    void open_far(const float* near);
     void ease_far(float* near) const;
     float range() const { return std::max(hi_ - lo_, floor_); } // what is brought to 0..1, from lo_ up
     std::vector<float> near_, base_cur_, base_prev_, base_warp_, tmp_, alpha_;

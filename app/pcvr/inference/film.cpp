@@ -404,11 +404,44 @@ public:
         // backdrop, file naming, persistence and invalidation.
         AVStream *video=fmt->streams[stream];
         const bool recording=attached_cover() || recording_cover();
-        if (!recording && duration>4 && video->time_base.num>0 && video->time_base.den>0 && std::abs(origin)<1e8) {
-            int64_t at=int64_t((origin+std::min(duration*0.1,30.0))/av_q2d(video->time_base));
-            if (av_seek_frame(fmt,stream,at,AVSEEK_FLAG_BACKWARD)>=0) avcodec_flush_buffers(codec);
+        const bool timed=!recording && duration>4 && video->time_base.num>0 && video->time_base.den>0 && std::abs(origin)<1e8;
+        auto go=[&](double seconds) {
+            if (av_seek_frame(fmt,stream,int64_t((origin+seconds)/av_q2d(video->time_base)),AVSEEK_FLAG_BACKWARD)<0) return false;
+            avcodec_flush_buffers(codec);
+            return true;
+        };
+        if (timed) go(std::min(duration*0.1,30.0));
+        require(recording || get_frame());
+        Bytes best=shown(video,recording);
+        // A black fade or a studio's name on a plain ground: a third of the way and the middle are looked at too,
+        // and the fullest stays. 0.25 as in video_thumbnail_core.h.
+        double most=timed?fullness(best):1;
+        for (double part:{0.35,0.5}) {
+            if (most>=0.25) break;
+            try {
+                av_packet_unref(packet);
+                flush=false;
+                if (!go(duration*part) || !get_frame()) break;
+                Bytes other=shown(video,false);
+                const double found=fullness(other);
+                if (found>most) { best=std::move(other); most=found; }
+            } catch (const std::exception&) { break; }
         }
-        require((recording || get_frame()) && frame->width>0 && frame->height>0);
+        return best;
+    }
+    // How much of a picture stands out from its commonest brightness: nothing of a black one.
+    static double fullness(const Bytes &picture) {
+        int counts[256]={}, all=0, together=0, commonest=0;
+        for (size_t at=16;at+3<picture.size();at+=4*7,++all) ++counts[(54*picture[at]+183*picture[at+1]+19*picture[at+2])>>8];
+        for (int v=0;v<256+12;++v) {
+            if (v<256) together+=counts[v];
+            if (v>24) together-=counts[v-25];
+            commonest=std::max(commonest,together);
+        }
+        return all?1.0-double(commonest)/all:0;
+    }
+    Bytes shown(const AVStream *video,bool recording) {
+        require(frame->width>0 && frame->height>0);
         double scale=std::min(1.0,510.0/std::max(frame->width,frame->height));
         int w=std::max(1,int(frame->width*scale+0.5)), h=std::max(1,int(frame->height*scale+0.5));
         Bytes result;
@@ -509,16 +542,12 @@ int wmain(int argc,wchar_t **argv) {
         require(n && n<std::size(exe) && argc>=2);
         home=fs::path(exe).parent_path();
         std::wstring mode(argv[1]);
-        bool sense=mode.rfind(L"sense-",0)==0;
-        if (sense) mode.erase(0,6);
-        std::string lang;
-        for (auto code:{"en","zh","ja","es","de","ar","ko","yue"})
-            if (mode==std::wstring(code,code+strlen(code))) lang=code;
+        const Spoken spoken(mode);
         bool preview=mode==L"thumbnail";
         bool shown=mode==L"shown";
         bool capture=mode==L"clip" || mode==L"picture" || shown;
         bool song=mode==L"music";
-        require(song || capture || preview || !lang.empty());
+        require(song || capture || preview || spoken);
         std::unique_ptr<Engine> asr;
         Movie movie;
         for (;;) {
@@ -547,8 +576,7 @@ int wmain(int argc,wchar_t **argv) {
             if (!asr) {
                 if (header[1]&4) movie.open_web(body,header[1]>>8);
                 else movie.open(body,header[1]>>8,false,false,(header[1]&2)!=0);
-                if (sense) asr=std::make_unique<Sense>(lang);
-                else asr=std::make_unique<Speech>(lang);
+                asr=spoken.listen();
             } else require(body.empty());
             auto data=movie.step(*asr);
             uint32_t reply[]={uint32_t(data.size()),1};

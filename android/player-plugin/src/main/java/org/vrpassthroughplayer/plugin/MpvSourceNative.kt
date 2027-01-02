@@ -111,6 +111,8 @@ internal object MpvSourceNative {
     /** Deferred unselected cloud companions; queued once after the first video frame. */
     @JvmStatic external fun addCompanions(handle: Long, audioFiles: Array<String>, subtitleFiles: Array<String>): Boolean
     @JvmStatic external fun subtitleFileStatus(handle: Long, request: Long): String
+    /** Width / height of one eye's picture in a full-size 3D film, for captions that come as pictures; 0 for any other film. */
+    @JvmStatic external fun setSubtitlePicture(handle: Long, eyeShape: Double): Boolean
     /** Positive seconds delay captions; shares the subtitle command fence. */
     @JvmStatic external fun setSubtitleDelay(handle: Long, seconds: Double): Long
     /** Positive seconds play the audio later: Alpha plan B holds layer frames until their masks. */

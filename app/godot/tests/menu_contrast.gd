@@ -27,11 +27,12 @@ static func faults(menu: Node3D, hovered := false, report := READABLE) -> Array[
 		var worst := INF; var worst_plate := {}
 		for point: Vector3 in ink.points:
 			for solid in [true, false]:
-				var result := _under(point, ink, plates, solid)
-				if result.is_empty(): continue
-				var ratio: float = UiTheme._contrast(Color(result.color.lerp(ink.color, ink.color.a), 1.0), result.color)
-				if ink.outline.a > 0.5: ratio = maxf(ratio, UiTheme._contrast(Color(ink.outline, 1.0), Color(ink.color, 1.0)))
-				if ratio < worst: worst = ratio; worst_plate = {"color": result.color, "solid": solid}
+				for room in [0.0, 1.0] if UiTheme.glass else [-1.0]:
+					var result := _under(point, ink, plates, solid, room)
+					if result.is_empty(): continue
+					var ratio: float = UiTheme._contrast(Color(result.color.lerp(ink.color, ink.color.a), 1.0), result.color)
+					if ink.outline.a > 0.5: ratio = maxf(ratio, UiTheme._contrast(Color(ink.outline, 1.0), Color(ink.color, 1.0)))
+					if ratio < worst: worst = ratio; worst_plate = {"color": result.color, "solid": solid}
 		if worst == INF: continue
 		var off := false
 		var node: Node = ink.node
@@ -44,8 +45,13 @@ static func faults(menu: Node3D, hovered := false, report := READABLE) -> Array[
 	menu._update_highlights()
 	return found
 
-static func _under(point: Vector3, ink: Dictionary, plates: Array[Dictionary], solid: bool) -> Dictionary:
-	var color := Color(UiTheme.color("panel"), 1.0)
+## Glass surfaces are measured before the darkest (room 0) and the brightest (1) scene, as the shader mixes them.
+static func _face(color: Color, glass: bool, room: float) -> Color:
+	if room < 0.0 or not glass or UiTheme._apart(color, UiTheme.color("panel")) > UiTheme.glass_reach() + 0.06: return color
+	return UiTheme.glass_face(color, room)
+
+static func _under(point: Vector3, ink: Dictionary, plates: Array[Dictionary], solid: bool, room := -1.0) -> Dictionary:
+	var color := Color(_face(UiTheme.color("panel"), true, room), 1.0)
 	var found := false
 	for plate in plates:
 		if plate.node == ink.node: continue
@@ -59,7 +65,7 @@ static func _under(point: Vector3, ink: Dictionary, plates: Array[Dictionary], s
 		if plate.unknown: found = false; continue
 		if plate.color.a <= 0.0: continue
 		var opacity: float = 1.0 if solid and not plate.keeps else plate.color.a
-		color = Color(color.lerp(plate.color, opacity), 1.0)
+		color = Color(color.lerp(_face(plate.color, plate.get("glass", false), room), opacity), 1.0)
 		if opacity > 0.9 or not found: found = true
 	return {"color": color} if found else {}
 
@@ -79,6 +85,7 @@ static func _collect(node: Node, plates: Array[Dictionary], inks: Array[Dictiona
 		if material is ShaderMaterial and material.get_shader_parameter("surface_color") is Color:
 			if material.shader.resource_path.ends_with("menu_outline.gdshader"): plate.half = Vector2.ZERO # Hollow: only its rim is drawn.
 			plate.color = material.get_shader_parameter("surface_color")
+			plate.glass = material.get_shader_parameter("glass") == true
 			plate.keeps = material.get_shader_parameter("keep_opacity") == true or node.has_meta("menu_eye_buffer")
 			plates.append(plate)
 		elif material is StandardMaterial3D and material.albedo_texture == null:

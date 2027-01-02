@@ -125,7 +125,7 @@ func run() -> void:
 				check(is_equal_approx(video.screen_scale, 1.0) and video.flat_pose.is_equal_approx(pose), "Left shrinks symmetrically without moving: " + label)
 				push(main, hand, Vector2(0, 1))
 				check(grid_visible(main), "Free screen grip depth shows the grid: " + label)
-				check(is_equal_approx(video.screen_distance, 3.15) and is_equal_approx(video.screen_scale, 1), "Forward still pushes away without scaling: " + label)
+				check(is_equal_approx(video.screen_distance, main.InterfaceMove.pushed(3.0, 0.15)) and is_equal_approx(video.screen_scale, 1), "Forward still pushes away without scaling: " + label)
 				push(main, hand, Vector2(0, -1))
 				check(is_equal_approx(video.screen_distance, 3) and video.flat_pose.is_equal_approx(pose), "Back still pulls closer without scaling: " + label)
 				for sample in [Vector2(0.1, 0), Vector2(0.8, 0.8), Vector2(NAN, 0), Vector2(INF, 0)]: push(main, hand, sample)

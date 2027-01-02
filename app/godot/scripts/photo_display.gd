@@ -120,6 +120,7 @@ var panorama_strength := DepthStrength.PANORAMA_DEFAULT
 
 func shown_depth_strength() -> float:
 	return panorama_strength if geometry == Geometry.Geometry.EQUIRECT_360 else depth_strength
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 const DepthPosition := preload("res://scripts/depth_position.gd")
 var depth_position := 0.0
 var depth_error := ""
@@ -209,6 +210,7 @@ const FILL_MODES := ["fill", "stretch"]
 var fill_mode := "fill"
 ## Steady edges for stills (photo/edge_steady), on by default like the video setting.
 var edge_steady := true
+var _depth_eyes_seen := DepthEyes.DEFAULT
 var _refine_request := 0
 var _refine_due := {"id":0, "at":0}
 var _blend_previous: Texture2D
@@ -313,6 +315,10 @@ var _full_image: Image # source of a later full texture while _texture is the pr
 var _texture_full := true
 var _upload := {} # {"key", "image", "data", "row", "channels"} while slices remain
 var _layer_key := "" # the picture in the layer swapchain: "color:<request>" or "stereo:<request>:<strength>"
+var _front_key := "" # what the shown swapchain really holds, also between two pictures
+var _spare_key := "" # the picture standing whole in the spare one: the next, or the one just left
+var _spare_failed := "" # not tried again and again
+var _spare_generation := 0
 var _depth_textures_pending := false # depth data kept for the shader, its textures made on demand
 var _hole: MeshInstance3D
 ## The magnifier's own hole: its window shows quad layers over the uploaded picture's crop.
@@ -351,12 +357,13 @@ func restore_view_settings(settings: ConfigFile) -> void:
 	reading_layout = int(settings.get_value("photo_screen", "reading_layout", -1))
 	if reading_layout not in [Gallery.Layout.SINGLE, Gallery.Layout.MAGAZINE]: reading_layout = -1
 	spatial_preferred = bool(settings.get_value("photo", "spatial_preferred", false))
+	set_push_grows(bool(settings.get_value("screen", "push_grows", false)))
 	var distance := float(settings.get_value("photo_screen", "distance", DEFAULT_DISTANCE))
 	var scale := float(settings.get_value("photo_screen", "scale", 1.0))
 	var zoom := float(settings.get_value("photo_screen", "magnification", DEFAULT_MAGNIFICATION))
 	var feather := float(settings.get_value("photo_screen", "edge_feather_strength", DEFAULT_EDGE_FEATHER))
 	screen_distance = clampf(distance, PHOTO_DISTANCE_LIMITS.x, PHOTO_DISTANCE_LIMITS.y) if is_finite(distance) else DEFAULT_DISTANCE
-	screen_scale = clampf(scale, PHOTO_SCALE_LIMITS.x, PHOTO_SCALE_LIMITS.y) if is_finite(scale) else 1.0
+	screen_scale = clampf(scale, PHOTO_SCALE_LIMITS.x, scale_limit) if is_finite(scale) else 1.0
 	restore_screen_curve(settings, "photo_screen", 0.35)
 	inspect_magnification = clampf(zoom, INSPECT_LIMITS.x, INSPECT_LIMITS.y) if is_finite(zoom) else DEFAULT_MAGNIFICATION
 	edge_feather_strength = clampf(feather, EDGE_FEATHER_LIMITS.x, EDGE_FEATHER_LIMITS.y) if is_finite(feather) else DEFAULT_EDGE_FEATHER
@@ -387,9 +394,23 @@ func set_screen_distance(value: float) -> void:
 
 func set_screen_scale(value: float) -> void:
 	if not is_finite(value): return
-	screen_scale = clampf(value, PHOTO_SCALE_LIMITS.x, PHOTO_SCALE_LIMITS.y)
+	screen_scale = clampf(value, PHOTO_SCALE_LIMITS.x, scale_limit)
 	_flat.size = _screen_base * screen_scale
 	_shape_screen()
+
+## "Gets larger" when pushed away: one choice for films and pictures (settings "screen/push_grows").
+const ScreenGrowth := preload("res://scripts/screen_growth.gd")
+var push_grows := false
+var _growth := ScreenGrowth.new()
+
+func set_push_grows(on: bool) -> void:
+	push_grows = on
+	if on: scale_limit = ScreenGrowth.SCALE_LIMIT
+	elif screen_scale <= PHOTO_SCALE_LIMITS.y: scale_limit = PHOTO_SCALE_LIMITS.y
+
+## The single picture now stands at another distance, and takes its size from it if that is the choice.
+func grow(before: float, after: float) -> void:
+	if push_grows and not is_equal_approx(before, after): _growth.resize(self, before, after)
 
 func _screen_dimensions(aspect: float) -> Vector2:
 	if slideshow.locked(): return slideshow.frame_size
@@ -875,7 +896,7 @@ func autoplay_ready() -> bool:
 	if portrait_requested and not _portrait_native and (not is_equal_approx(_portrait_strength, depth_strength) or not _portrait_pending_depth.is_empty()): return false
 	if spatial_requested and (not is_instance_valid(_spatial) or not _spatial.prepared or not _spatial.visible): return false
 	if not depth_enabled and panorama_tiles.active() and panorama_tiles.wanted.any(func(cell): return not panorama_tiles.tiles.has(cell)): return false
-	if not _upload.is_empty(): return false
+	if not _upload.is_empty() and not _filling_spare(): return false
 	if _layer_eligible() and _origin() != null and not layer_shown:
 		var source := _layer_source()
 		if not source.is_empty() and source.image != null: return false
@@ -930,9 +951,9 @@ func set_screen_rotation(value: float) -> void:
 	if not is_finite(value): return
 	if _rotation_preview and not is_equal_approx(value, screen_rotation):
 		# Keep native stereo generation at committed quarter turns, once on release.
-		depth_enabled = false; portrait_enabled = false; _hide_layer(); _upload = {}
+		depth_enabled = false; portrait_enabled = false; _hide_layer(); _stop_upload()
 	super.set_screen_rotation(value)
-	if screen_curve > 0.0 and absf(sin(_curve_rotation())) > 0.00001: _hide_layer(); _upload = {}
+	if screen_curve > 0.0 and absf(sin(_curve_rotation())) > 0.00001: _hide_layer(); _stop_upload()
 	_process_spatial()
 
 func _cancel_rotation_preview() -> void:
@@ -995,7 +1016,7 @@ func _refresh_rotated_depth() -> void:
 	if animation.depth_mode:
 		_apply_geometry(); return
 	if not depth_requested or spatial_requested or stereo_sbs or geometry != 0 or _rotation_matches(_display_depth_data): return
-	render_cache.cancel(); _hide_layer(); _upload = {}; _layer_key = ""
+	render_cache.cancel(); _hide_layer(); _stop_upload(); _layer_key = ""
 	# Keep raw depth for geometry/inference reuse, but never show an old-direction eye pair.
 	_display_depth_data = _display_depth_data.duplicate()
 	for key in ["stereo_image", "ready_stereo", "warming_texture", "portrait_data"]: _display_depth_data.erase(key)
@@ -1017,11 +1038,22 @@ func _refresh_rotated_depth() -> void:
 func _keep_depth(id: int, uri: String) -> void:
 	if Methods.supports(platform, "keep_photo_depth"): platform.keep_photo_depth(id, uri != ephemeral_uri and preload("res://scripts/media_privacy.gd").cache_allowed(uri))
 
+## The file itself may too, when it comes from a server (PhotoOriginals.kt). Said before every opening: the folder's
+## own size and date tell a kept file from one that has changed since.
+func _keep_original(item: Dictionary) -> void:
+	if not Methods.supports(platform, "keep_photo_original"): return
+	var uri := str(item.get("uri", ""))
+	var facts := [0, 0]
+	for i in 2:
+		var value: Variant = item.get(["size", "modified"][i])
+		if (value is int or value is float) and is_finite(value): facts[i] = maxi(0, int(value))
+	platform.keep_photo_original(uri, uri != ephemeral_uri and preload("res://scripts/media_privacy.gd").cache_allowed(uri), facts[0], facts[1])
+
 func select_image(target: int, direction: int = 0, turn_ms: int = -1) -> bool:
 	if target < 0 or target >= queue.size(): return false
 	if gallery.wrapping(): return wrap.jump(target)
 	# Manual switches use the chosen transition too; while autoplay runs they keep its window.
-	if not slideshow.begin(autoplay.effect, not autoplay.enabled): slideshow.clear(true)
+	if not slideshow.begin("cut" if _stays_until_ready(target) else autoplay.effect, not autoplay.enabled): slideshow.clear(true)
 	if spatial_requested: set_spatial(false, true)
 	if portrait_requested and target == index: return false
 	_stop_portrait_splat()
@@ -1049,6 +1081,12 @@ func select_image(target: int, direction: int = 0, turn_ms: int = -1) -> bool:
 	if was_focused:
 		gallery.synchronize(); gallery.activate(target)
 	return accepted
+
+## Nothing of an immersive picture can slide. Once the next file is here, or on its way, the old picture stays until
+## it can be shown, where the other effects would take the surroundings away for a flat card.
+func _stays_until_ready(target: int) -> bool:
+	return geometry != Geometry.Geometry.FLAT and not gallery.overview() \
+		and (_prefetched.get(target, {}).has("info") or _recent_files.get(target, {}).has("info") or _running_download(target) > 0)
 
 func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null, turn_ms: int = -1) -> bool:
 	if target < 0 or target >= queue.size(): return false
@@ -1109,7 +1147,8 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null, t
 	if cached.is_empty(): cached = _recent_files.get(target, {})
 	_promoted_depth_request = 0
 	_incoming_depth_result = {}
-	_pause_prefetch(int(cached.get("id", 0)) if cached.has("info") else 0)
+	var joining := _running_download(target)
+	_pause_prefetch(int(cached.get("id", 0)) if cached.has("info") or joining > 0 else 0)
 	# A complete GPU hit needs no decode/inference peak. Keep the other ready neighbours
 	# inside the measured resident budget so the second quick step remains a cache hit.
 	if not render_cache.ready(cached,target) or not resource_budget.policy.get("retain",false):
@@ -1166,12 +1205,20 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null, t
 				_start_decode_depth(job)
 		changed.emit()
 		return true
+	if joining > 0:
+		# _prefetch_request stays until it is here: another preload would end this one.
+		_prefetched.erase(target)
+		_request = joining; _joined_request = joining
+		if cached.has("metadata"): _on_metadata(joining, _serial, target, cached.metadata)
+		changed.emit()
+		return true
 	if not cached.is_empty():
 		_promoted_depth_request = 0
 		if _recent_files.has(target):
 			_release_photo(int(_recent_files[target].id), true); _recent_files.erase(target)
 		else: _drop_prefetch(target)
 	if reading_render.active(): _prune_prefetch(target)
+	_keep_original(item)
 	_request = platform.open_photo(str(item.uri)) if platform else _serial
 	if _request <= 0:
 		loading = false; error = "Image unavailable"; _restore_display(); changed.emit(); return false
@@ -1183,6 +1230,14 @@ func _select(target: int, direction: int = 0, outgoing: MeshInstance3D = null, t
 		_on_ready(_request, JSON.stringify({"state": "ready", "path": path}))
 	changed.emit()
 	return true
+
+## The next picture may be half here when it is turned to. Asked for anew it would start from its first byte again,
+## which is most of the wait of someone leafing through a server's folder.
+var _joined_request := 0
+func _running_download(target: int) -> int:
+	if not platform or not _keeps_ahead() or archive_mode or reading_render.active(): return 0
+	var entry: Dictionary = _prefetched.get(target, {})
+	return _prefetch_request if _prefetch_request > 0 and not entry.has("info") and int(entry.get("id", 0)) == _prefetch_request else 0
 
 func _on_ready(id: int, payload: String) -> void:
 	var info: Variant = JSON.parse_string(payload)
@@ -1196,6 +1251,18 @@ func _on_ready(id: int, payload: String) -> void:
 					_prefetched[target]["metadata"] = info
 					queue[target]["photo_info"] = info
 		return
+	if id == _joined_request and id != 0:
+		_joined_request = 0
+		if _prefetch_request == id: _prefetch_request = 0
+		# A preload gives only a preview of the largest files, and may end early: then it is opened as ever.
+		if id == _request and loading and (not info is Dictionary or info.get("state") != "ready" or info.get("preview_only", false) \
+			or not reading_render.activate(id, pending_index)):
+			_release_photo(id, true)
+			_request = platform.open_photo(str(queue[pending_index].uri))
+			if _request > 0:
+				_keep_depth(_request, str(queue[pending_index].uri))
+				return
+			id = _request
 	if id == _prefetch_request and id != 0:
 		_prefetch_request = 0
 		for target in _prefetched:
@@ -1564,7 +1631,8 @@ static func _decode(job: Dictionary) -> Dictionary:
 var _catalog_save_ms := 0
 func _process(delta: float) -> void:
 	animation.tick()
-	resource_budget.tick(self, delta, auto_depth and geometry == 0 and not stereo_sbs and index >= 0 and not _background_work_suspended \
+	if _keeps_ahead(): resource_budget.watch_memory(platform)
+	else: resource_budget.tick(self, delta, auto_depth and geometry == 0 and not stereo_sbs and index >= 0 and not _background_work_suspended \
 		and not spatial_requested and not animation.available())
 	_trim_depth_cache()
 	render_cache.diagnose()
@@ -1577,17 +1645,20 @@ func _process(delta: float) -> void:
 	if _catalog_save_ms > 0 and Time.get_ticks_msec() >= _catalog_save_ms and catalog:
 		_catalog_save_ms = 0
 		catalog.save()
+	_give_back_pixels()
 	_process_spatial()
 	_process_portrait()
 	if portrait_splat.requested or portrait_splat.worker: portrait_splat.tick(self)
 	if panorama_model.waiting: _tick_panorama_model()
 	if gallery.wrapping(): wrap.tick(delta)
 	else: _process_layer()
+	_resume_filled_turn()
 	if not _directory_result.is_empty() and not loading and not _thread: _replace_directory()
 	_process_depth_jobs()
 	_resume_merged_turn()
 	_pump_refine()
 	_process_depth_blend(delta)
+	if _depth_eyes_seen != DepthEyes.current: _follow_depth_eyes()
 	if _depth_rebuild_seconds > 0:
 		_depth_rebuild_seconds = maxf(0, _depth_rebuild_seconds - delta)
 		if _depth_rebuild_seconds == 0 and depth_requested:
@@ -1646,6 +1717,8 @@ func _process(delta: float) -> void:
 		if foreground: _decoding["metadata_ready"] = _on_metadata
 		if foreground: _next_decode = {}
 		else: _prefetch_decode = {}
+		# Once: a picture given up under pressure is not decoded over and over.
+		if _decoding.get("ahead", false) and _prefetched.has(int(_decoding.index)): _prefetched[int(_decoding.index)]["ahead"] = true
 		var decode_index := int(_decoding.index)
 		if archive_mode and foreground and decode_index == 0 and not preload("res://scripts/pdf_pages.gd").komga(archive_origin) and not archive_entry.has("cover_jpg") and preload("res://scripts/reading_covers.gd").wanted(archive_origin):
 			_decoding.container_cover = true
@@ -1755,7 +1828,9 @@ func _neighbors(position: int) -> Array[int]:
 		backward = magazine.target_from(backward, -_navigation_direction) if magazine.active() else backward - _navigation_direction
 		steps.append(forward); steps.append(backward)
 	for adjacent in steps:
-		var target: int = posmod(adjacent, queue.size()) if queue_complete and not reading_render.active() else adjacent
+		# Turning past the end goes round where navigate() does; elsewhere the far end is not a neighbour.
+		var around: bool = queue_complete and not reading_render.active() and (geometry == Geometry.Geometry.FLAT or gallery.mode != 0)
+		var target: int = posmod(adjacent, queue.size()) if around else adjacent
 		if target >= 0 and target < queue.size() and target not in result and target != position: result.append(target)
 	return result
 
@@ -1765,6 +1840,7 @@ func _drop_prefetch(target: int) -> void:
 	if int(render_cache.job.get("entry", {}).get("id", 0)) == id: render_cache.cancel()
 	if id == _prefetch_portrait_request: _cancel_portrait_prefetch()
 	reading_render.cleanup(_prefetched[target])
+	_leave_pixels(_prefetched[target])
 	_prefetched.erase(target)
 	if int(_prefetch_decode.get("id", 0)) == id: _prefetch_decode = {}
 	if _prefetch_request == id: _prefetch_request = 0
@@ -1786,18 +1862,19 @@ func _pause_prefetch(except_id: int = 0) -> void:
 	if _prefetch_request != 0 and _prefetch_request != except_id:
 		for target in _prefetched.keys():
 			if int(_prefetched[target].id) == _prefetch_request: _drop_prefetch(target)
+		_prefetch_request = 0 # also one that had been turned to, and is left again
 	_prefetch_decode = {}
 
 func _prune_prefetch(at: int = -1) -> void:
-	var wanted: Array = _neighbors(index if at < 0 else at) if geometry == Geometry.Geometry.FLAT and _cache_supported() else []
+	var wanted: Array = _neighbors(index if at < 0 else at) if _cache_supported() else []
 	if reading_render.active():
 		for failed in _prefetch_failed.keys():
 			if failed not in wanted: _prefetch_failed.erase(failed)
 	for target in _prefetched.keys():
 		if target not in wanted:
-			if geometry == Geometry.Geometry.FLAT and not reading_render.active(): _remember_files(target)
+			if _cache_supported() and not reading_render.active(): _remember_files(target)
 			else: _drop_prefetch(target)
-	if geometry != Geometry.Geometry.FLAT:
+	if not _cache_supported():
 		for entry in _recent_files.values(): _release_photo(int(entry.id), true)
 		_recent_files.clear()
 
@@ -1809,6 +1886,7 @@ func _remember_files(target: int) -> void:
 	if not entry.has("info") or bytes <= 0 or bytes > RECENT_FILE_BYTES or int(entry.id) == _prefetch_depth_request:
 		_drop_prefetch(target)
 		return
+	_leave_pixels(entry)
 	_prefetched.erase(target)
 	if int(_prefetch_decode.get("id", 0)) == int(entry.id): _prefetch_decode = {}
 	var info: Dictionary = entry.info.duplicate()
@@ -1845,10 +1923,48 @@ func _pump_prefetch() -> void:
 	if reading_render.active(): reading_render.pump(); return
 	_prune_prefetch()
 	if _depth_busy or _depth_thread: return # Current-page 3D owns the heavy-work slot.
-	if index < 0 or geometry != Geometry.Geometry.FLAT or not _cache_supported(): return
+	if index < 0 or not _cache_supported(): return
 	if _prefetch_depth_request != 0 or _prefetch_portrait_request != 0: return
 	for target in _neighbors(index):
 		_prefetch_colour(target)
+	if _keeps_ahead(): _decode_ahead()
+
+## Pictures shown as they are, immersive or flat: no 3D and no cutout is made here, so the next one can wait decoded.
+func _keeps_ahead() -> bool:
+	if index < 0 or _background_work_suspended or not _cache_supported(): return false
+	if geometry != Geometry.Geometry.FLAT: return true
+	return not reading_render.active() and not magazine.active() and not animation.available() and not auto_portrait and not portrait_requested \
+		and not spatial_requested and not spatial_preferred and not depth_requested and (not auto_depth or stereo_sbs)
+
+## These pictures are too large for CACHE_IMAGE_BYTES, so their neighbours keep only the file. The next one in the
+## turning direction keeps its pixels as well, out of memory nobody needs; the others make room for it.
+## The bytes they may take, or 0.
+func _ahead_bytes(target: int, entry: Dictionary) -> int:
+	var neighbors := _neighbors(pending_index if loading and pending_index >= 0 else index)
+	var info: Dictionary = entry.get("info", {})
+	if neighbors.is_empty() or neighbors[0] != target or info.is_empty() or entry.get("ahead", false) or entry.get("result", {}).has("image") \
+		or info.get("animated", false) or info.get("preview_only", false) or _requires_depth(target, info): return 0
+	var width := int(info.get("decoded_width", info.get("width", 0))); var height := int(info.get("decoded_height", info.get("height", 0)))
+	var bytes := ceili(width * height * 16.0 / 3.0) + 4096 # the smallest mipmaps round up
+	# Twice the picture is the decoder's peak (1.75: the plain copy while the one with mipmaps is made), and the one
+	# that stays is part of it. This is the next picture, not one more neighbour, so the whole of the spare memory may
+	# serve it: asking for four times as much left a Quest 3 with another app open without it.
+	if width <= 0 or height <= 0 or not resource_budget.can_read_ahead(bytes * 2): return 0
+	if not resource_budget.can_hold(render_cache.total_memory() + bytes):
+		for other in neighbors.slice(1):
+			if _prefetched.has(other): _prefetched[other].erase("result")
+		if not resource_budget.can_hold(render_cache.total_memory() + bytes): return 0
+	return bytes
+
+## For a neighbour that was decoded before there was room, or while it was not yet the next one.
+func _decode_ahead() -> void:
+	if _thread or not _next_decode.is_empty() or not _prefetch_decode.is_empty() or (not _upload.is_empty() and not _filling_spare()): return
+	var neighbors := _neighbors(index)
+	if neighbors.is_empty() or not _prefetched.get(neighbors[0], {}).get("decoded", false): return
+	var entry: Dictionary = _prefetched[neighbors[0]]
+	var bytes := _ahead_bytes(neighbors[0], entry)
+	if bytes <= 0: return
+	_prefetch_decode = {"id": entry.id, "index": neighbors[0], "info": entry.info, "prefetch": true, "epoch": _cache_epoch, "cache_image_limit": bytes, "ahead": true}
 
 func _prefetch_colour(target: int) -> void:
 	if not _prefetched.has(target) and _recent_files.has(target):
@@ -1859,10 +1975,14 @@ func _prefetch_colour(target: int) -> void:
 		if entry.has("info") and not entry.get("decoded", false) and _prefetch_decode.is_empty() \
 			and not (_decoding.get("prefetch", false) and int(_decoding.id) == int(entry.id)):
 			_prefetch_decode = {"id": entry.id, "index": target, "info": entry.info, "prefetch": true, "epoch": _cache_epoch}
+			# Kept from this first decoding. Thrown away and decoded again it cost the time and the heat twice.
+			var bytes := _ahead_bytes(target, entry) if _keeps_ahead() else 0
+			if bytes > 0: _prefetch_decode.merge({"cache_image_limit": maxi(bytes, CACHE_IMAGE_BYTES), "ahead": true})
 		return
 	if _prefetch_request != 0 or _prefetch_failed.has(target): return
 	var uri := str(queue[target].uri)
 	_prefetch_sequence += 1
+	_keep_original(queue[target])
 	var id: int = platform.preload_photo(uri) if platform else -_prefetch_sequence
 	if platform and id <= 0: _prefetch_failed[target] = true; return
 	_keep_depth(id, uri)
@@ -1925,7 +2045,13 @@ func _release_cache_for_foreground(except_id: int) -> void:
 	if resource_budget.policy.is_empty() or (resource_budget.policy.get("retain", false) \
 		and int(resource_budget.policy.get("spare_bytes", 0)) >= 1536 * 1024 * 1024): return
 	for at in _prefetched.keys():
-		if int(_prefetched[at].id) != except_id: _drop_prefetch(int(at))
+		if int(_prefetched[at].id) == except_id: continue
+		# Without 3D the files are most of what is kept, and they take no memory.
+		if geometry != Geometry.Geometry.FLAT: _prefetched[at].erase("result")
+		elif _keeps_ahead():
+			var image: Image = _prefetched[at].get("result", {}).get("image")
+			if image != null and image.get_data_size() > CACHE_IMAGE_BYTES: _prefetched[at].erase("result")
+		else: _drop_prefetch(int(at))
 
 func _pump_depth_prefetch() -> void:
 	if not auto_depth or geometry != 0 or stereo_sbs or (spatial_preferred and not auto_portrait) or animation.available() or not _cache_supported() \
@@ -2057,6 +2183,35 @@ func set_edge_steady(value: bool) -> void:
 	if depth_requested and not animation.depth_mode and Methods.supports(platform, "prepare_photo_3d"): _depth_rebuild_seconds = 0.15
 	changed.emit()
 
+## The eye that moves (DepthEyes), as the native side counts a picture's eyes: one shown flipped hands them over.
+func _depth_eyes(at: int = -1) -> int:
+	var flipped := active_mirror().x != 0
+	if at >= 0 and at != index and at < queue.size() and DepthEyes.mode() > 0:
+		flipped = bool(mirror_memory.lookup(str(queue[at].uri)).get("horizontal", false))
+	return DepthEyes.mode(flipped)
+
+func _send_depth_eyes(at: int = -1) -> void:
+	if Methods.supports(platform, "set_photo_depth_eyes"): platform.set_photo_depth_eyes(_depth_eyes(at))
+
+## The choice changed, or the picture was flipped while one eye moves: the pair and its cutout are made again
+## from the kept depth and person, as for a new strength.
+func _follow_depth_eyes() -> void:
+	_depth_eyes_seen = DepthEyes.current
+	for target in [material, _detail_material]:
+		if target: target.set_shader_parameter("depth_eyes", DepthEyes.shares())
+	render_cache.cancel()
+	for entry in _prefetched.values():
+		entry.erase("depth_failed"); entry.erase("portrait_failed")
+	if not depth_requested or animation.depth_mode: return
+	if spatial_requested: set_spatial(false, true)
+	if portrait_requested: _invalidate_portrait_mask()
+	if Methods.supports(platform, "prepare_photo_3d"): _depth_rebuild_seconds = 0.15
+	_spatial_auto_due = not portrait_requested and geometry == Geometry.Geometry.FLAT
+	changed.emit()
+
+func _eyes_match(data: Dictionary, at: int = -1) -> bool:
+	return int(data.get("eyes", 0)) == _depth_eyes(at)
+
 func _fill_matches(data: Dictionary) -> bool:
 	# Steady edges reach stretch pairs only (PhotoStereo.prepare).
 	return str(data.get("fill", "fill")) == fill_mode and bool(data.get("steady", false)) == (edge_steady and fill_mode == "stretch")
@@ -2085,6 +2240,7 @@ func _pump_refine() -> void:
 	# A sample never starts the quality model's first compile: the effects it invites to would wait behind it.
 	if experience_depth_active() and Methods.supports(platform, "photo_refine_ready") and not platform.photo_refine_ready(): return
 	_refine_request = id
+	_send_depth_eyes(_depth_index(id))
 	if not bool(platform.refine_photo_3d(id, depth_strength, DepthPosition.convergence(depth_position), _stereo_rotation(_depth_index(id)))):
 		DiagnosticLog.record("photo_depth_refine_rejected", {"request":id})
 
@@ -2102,7 +2258,7 @@ func _on_depth_refined(id: int, payload: String) -> void:
 func _finish_refined(id: int, data: Dictionary) -> void:
 	if data.is_empty() or id != _display_request or loading or str(_display_depth_data.get("model", "")) != "fast" or portrait_requested \
 		or not depth_enabled or not _rotation_matches(data, _depth_index(id)) or not is_equal_approx(float(data.get("strength", -1)), depth_strength) \
-		or not is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) or not _fill_matches(data): return
+		or not is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) or not _fill_matches(data) or not _eyes_match(data): return
 	data["source_id"] = id
 	var previous := _stereo_texture
 	_commit_depth_data(data)
@@ -2135,7 +2291,7 @@ func _valid_cached_portrait(mask: Dictionary, data: Dictionary) -> bool:
 	return pair != null and mask.get("image") is Image and mask.image.get_size() == pair.get_size() \
 		and int(mask.get("source_id", 0)) > 0 and int(mask.source_id) == int(data.get("source_id", 0)) \
 		and mask.get("mask") is PackedByteArray and mask.mask.size() == pair.get_width() * pair.get_height() \
-		and is_equal_approx(float(mask.get("strength", -1)), depth_strength) \
+		and is_equal_approx(float(mask.get("strength", -1)), depth_strength) and int(mask.get("eyes", 0)) == int(data.get("eyes", 0)) \
 		and int(mask.get("rotation", 0)) == int(data.get("rotation", 0))
 
 func _prepare_cached_portrait(entry: Dictionary) -> bool:
@@ -2149,6 +2305,7 @@ func _prepare_cached_portrait(entry: Dictionary) -> bool:
 	_prefetch_portrait_request = int(entry.id)
 	_prefetch_portrait_token += 1
 	var rotation := _stereo_rotation(_depth_index(int(entry.id)))
+	_send_depth_eyes(_depth_index(int(entry.id)))
 	var accepted: bool = platform.prepare_preloaded_photo_portrait_rotated(int(entry.id), _prefetch_portrait_token, depth_strength, rotation) \
 		if Methods.supports(platform, "prepare_preloaded_photo_portrait_rotated") else rotation == 0 and platform.prepare_preloaded_photo_portrait(int(entry.id), _prefetch_portrait_token, depth_strength)
 	if not accepted:
@@ -2251,6 +2408,7 @@ func _prepare_display(result: Dictionary, job: Dictionary) -> void:
 		_pending_display = {"result":result, "job":job, "serial":_serial, "merged":true}
 		return
 	if job.get("instant", false) or result.has("error") or result.get("depth_failed", false) or not _requires_depth(int(job.index), result.info):
+		if _fill_before_showing(result, job): return
 		_accept(result, job)
 		return
 	_pending_display = {"result": result, "job": job, "serial": _serial}
@@ -2271,6 +2429,21 @@ func _prepare_display(result: Dictionary, job: Dictionary) -> void:
 	elif job.get("depth_rejected", false) or not _prepare_depth(int(job.id)): _fail_pending_depth()
 	else: changed.emit()
 
+## A cut keeps the old picture on the layer, so the new one can go into the spare first: nothing stands in for it in
+## the eye buffers, and nothing changes again a moment later.
+func _fill_before_showing(result: Dictionary, job: Dictionary) -> bool:
+	if not slideshow.waiting or slideshow.effect != "cut" or not layer_shown or not result.has("image"): return false
+	var key := "color:%d" % int(job.id)
+	if _spare_key == key: return false
+	if not (_filling_spare() and str(_upload.key) == key) and not _fill_spare(int(job.index), key, result.image, result.info): return false
+	_pending_display = {"result": result, "job": job, "serial": _serial, "filling": key}
+	return true
+
+func _resume_filled_turn() -> void:
+	if not _pending_display.has("filling") or (_filling_spare() and str(_upload.key) == str(_pending_display.filling)): return
+	var pending := _pending_display; _pending_display = {}
+	if int(pending.serial) == _serial: _accept(pending.result, pending.job)
+
 func _fail_pending_depth() -> void:
 	_promoted_depth_request = 0; _incoming_depth_result = {}
 	# A conversion failure must not discard a successfully decoded colour image.
@@ -2285,6 +2458,21 @@ func _fail_pending_depth() -> void:
 	if _request != _display_request: _release_photo(_request, true)
 	_request = _display_request
 	changed.emit()
+
+## Freeing the 180 MB of an 8K picture takes 20 ms on Space Pro: a worker does it, not the frame that shows the next.
+var _left_pixels: Array = []
+var _giving_back := -1
+func _leave_pixels(entry: Dictionary) -> void:
+	var image: Image = entry.get("result", {}).get("image")
+	if image != null and image.get_data_size() > CACHE_IMAGE_BYTES and image not in _left_pixels: _left_pixels.append(image)
+
+func _give_back_pixels(finish: bool = false) -> void:
+	if _giving_back >= 0:
+		if not finish and not WorkerThreadPool.is_task_completed(_giving_back): return
+		WorkerThreadPool.wait_for_task_completion(_giving_back); _giving_back = -1
+	if _left_pixels.is_empty(): return
+	var pixels := _left_pixels; _left_pixels = []
+	if not finish: _giving_back = WorkerThreadPool.add_task(pixels.clear)
 
 var _accept_timing := {}
 func _mark(stage: String, since: int) -> int:
@@ -2319,6 +2507,8 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	var accept_started := Time.get_ticks_usec()
 	var mark := accept_started
 	loading = false
+	# To or from an immersive picture nothing of the old one can lie over the new: that is there whole, in one frame.
+	var cutting: bool = slideshow.waiting and slideshow.effect == "cut"
 	slideshow.cover()
 	_hide_layer() # before the departing copy of the material: it slides out whole, in the eye buffers
 	if result.has("error"):
@@ -2381,7 +2571,8 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	depth_failed=depth_failed and int(mode.geometry)==Geometry.Geometry.FLAT and not bool(mode.stereo_sbs) and not _metadata.get("native_stereo",false)
 	_cached_render_active = bool(job.get("render_ready", false))
 	_hide_layer()
-	_upload = {}
+	# The spare may be taking in exactly this picture: it goes on, and is shown when it is whole.
+	if str(_upload.get("key", "")) != "color:%d" % _display_request: _stop_upload()
 	_layer_key = ""
 	_depth_textures_pending = false
 	mark = _mark("before_texture", mark)
@@ -2403,7 +2594,8 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	_size = Vector2(result.image.get_width(), result.image.get_height())
 	_depth_texture = null; _stereo_texture = null; depth_requested = false; depth_enabled = false; _depth_busy = false; depth_error = ""
 	geometry = int(mode.geometry); stereo_sbs = bool(mode.stereo_sbs)
-	if geometry != Geometry.Geometry.FLAT: slideshow.clear()
+	if geometry != Geometry.Geometry.FLAT or slideshow.holding(): slideshow.clear()
+	cutting = cutting and not slideshow.waiting
 	screen_rotation = float(_image_rotations.get(local_uri, 0.0)) if geometry == 0 else 0.0
 	top_bottom = stereo_sbs and bool(mode.top_bottom); swap_eyes = bool(mode.swap_eyes); fisheye_fov = int(mode.fisheye_fov)
 	if _portrait_switching and (depth_failed or animation.available() or not can_portrait()):
@@ -2421,7 +2613,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	_display_result = result if cacheable and geometry == Geometry.Geometry.FLAT and result.image.get_data_size() <= image_limit else {}
 	comic.accept(result)
 	_prefetch_failed.erase(index)
-	if previous_flat and geometry == Geometry.Geometry.FLAT and previous_index in _neighbors(index) and _cache_supported() \
+	if (previous_flat or previous_sphere != Geometry.Geometry.FLAT) and previous_index in _neighbors(index) and _cache_supported() \
 		and not previous_info.is_empty() and previous_request != _display_request:
 		_drop_prefetch(previous_index)
 		_prefetched[previous_index] = {"id": previous_request, "info": previous_info, "result": previous_result, "decoded": not previous_result.is_empty()}
@@ -2434,6 +2626,7 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		_release_photo(previous_request)
 	_prune_prefetch()
 	if reading_render.active(): reading_render.trim()
+	mark = _mark("kept", mark)
 	_presentation_pending = slideshow.waiting or (not depth_failed and (_portrait_switching or _requires_depth(index, _metadata) or \
 		(spatial_preferred and bool(_metadata.get("native_stereo", false)) and geometry == Geometry.Geometry.FLAT \
 		and Methods.supports(platform, "prepare_photo_scene_depth"))))
@@ -2443,10 +2636,13 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		_keep_heading(previous_sphere)
 	else:
 		_reset_projection_view()
+	mark = _mark("heading", mark)
 	material.set_shader_parameter("photo_texture", _texture)
 	_detail_material.set_shader_parameter("sharpness", sharpness)
 	_detail_material.set_shader_parameter("photo_texture", _texture)
+	mark = _mark("state", mark)
 	_apply_geometry()
+	mark = _mark("shape", mark)
 	panel.visible = true
 	if slideshow.waiting:
 		_placeholder.visible = false
@@ -2463,9 +2659,12 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 		if _transition_active: _update_transition()
 		else: _placeholder.transform = panel.transform
 		if old_surface != null: old_surface.free()
-	elif job.get("instant", false):
+	elif cutting or job.get("instant", false):
 		finish_transition(); _placeholder.visible = false; _reveal_seconds = 0
 		if old_surface != null: old_surface.free()
+		if cutting and not _spare_ready():
+			_cut_texture = not _texture_full and geometry != Geometry.Geometry.FLAT
+			_ensure_full_texture()
 	elif had_placeholder:
 		# Keep the selection's slide in progress; a slow decode must not start a second slide.
 		if geometry == Geometry.Geometry.FLAT and placeholder_time < _slide_seconds:
@@ -2521,9 +2720,16 @@ func _accept(result: Dictionary, job: Dictionary) -> void:
 	_accept_timing["total"] = Time.get_ticks_usec() - accept_started
 	_accept_timing["decode_ms"] = result.get("decode_ms", 0.0)
 	_accept_timing["spread_encode_ms"] = result.get("spread_encode_ms", 0.0)
+	_accept_timing["wait_ms"] = Time.get_ticks_msec() - _loading_started_ms
+	_accept_timing["spare"] = _spare_ready()
 	DiagnosticLog.record("photo_accept_timing", _accept_timing)
 	_last_mode_dirty = reuse_last_mode
 	_remember_last_mode()
+	# In this very frame: one frame later the eye buffers would have shown a small stand-in.
+	if _spare_ready():
+		if geometry != Geometry.Geometry.FLAT: _center_on_view()
+		_process_layer()
+	elif slideshow.waiting and slideshow.effect == "cut" and _spare_key == "color:%d" % _display_request: _process_presentation()
 
 func _update_transition() -> void:
 	var fraction := clampf(_transition_time / _slide_seconds, 0.0, 1.0)
@@ -2589,8 +2795,12 @@ func _process_presentation() -> void:
 	var source := _layer_source()
 	# The layer path finishes only after upload AND successful submission, under the cover.
 	if _layer_eligible(true) and _origin() != null and not source.is_empty() and source.image != null: return
-	_ensure_full_texture()
+	# A flat cut whose picture already stands in the spare needs no stand-in: both showed the same picture, and the
+	# change from one to the other was the flash seen after it had become sharp.
+	var whole := slideshow.effect == "cut" and not source.is_empty() and _spare_key == str(source.key) and slideshow.layer_compatible()
+	if not whole: _ensure_full_texture()
 	_finish_presentation()
+	if whole: _process_layer()
 
 func set_flat_world_pose(pose: Transform3D) -> void:
 	_set_flat_world_pose(pose, true)
@@ -2620,7 +2830,8 @@ func _set_flat_world_pose(pose: Transform3D, remember_viewing: bool) -> void:
 
 func _apply_geometry() -> void:
 	if geometry != Geometry.Geometry.FLAT:
-		slideshow.clear(); finish_transition()
+		if not slideshow.holding(): slideshow.clear()
+		finish_transition()
 	var aspect := _size.x / maxf(_size.y, 1.0) * ((2.0 if top_bottom else 0.5) if stereo_sbs else 1.0)
 	slideshow.update_mapping(aspect)
 	super._apply_geometry()
@@ -2643,6 +2854,7 @@ func _apply_geometry() -> void:
 		target.set_shader_parameter("spatial_disparity", clampf(float(_metadata.get("spatial_disparity", 0)), -1.0, 1.0))
 		target.set_shader_parameter("photo_depth", depth_enabled and not _rotation_preview and not pair_pending and not stereo_sbs and geometry == Geometry.Geometry.FLAT)
 		target.set_shader_parameter("depth_strength", depth_strength)
+		target.set_shader_parameter("depth_eyes", DepthEyes.shares())
 		target.set_shader_parameter("depth_convergence", DepthPosition.convergence(depth_position))
 		target.set_shader_parameter("depth_texture", _depth_texture)
 		target.set_shader_parameter("depth_rect", _depth_rect)
@@ -2683,6 +2895,7 @@ func set_picture_mirror(axes: Vector2i) -> void:
 		mirror_memory.save()
 	_apply_geometry()
 	_process_spatial()
+	if DepthEyes.mode() > 0 and not _eyes_match(_display_depth_data): _follow_depth_eyes()
 	changed.emit()
 
 func set_projection(value: int) -> void:
@@ -3093,7 +3306,7 @@ func _pair_matches(data: Dictionary, at: int = -1) -> bool:
 	var panorama := bool(data.get("panorama", false))
 	if not is_equal_approx(float(data.get("strength", -1)), panorama_strength if panorama else depth_strength): return false
 	# A panorama pair only for the whole-sphere projection, a flat pair never there.
-	if bool(data.get("panorama", false)) != _panorama_target(at): return false
+	if bool(data.get("panorama", false)) != _panorama_target(at) or not _eyes_match(data, at): return false
 	if bool(data.get("panorama", false)): return true
 	return is_equal_approx(float(data.get("convergence", 0.35)), DepthPosition.convergence(depth_position)) and _fill_matches(data)
 
@@ -3167,6 +3380,7 @@ func _on_prefetch_depth(id: int, payload: String) -> void:
 
 func _prepare_depth(id: int, background: bool = false) -> bool:
 	if not _depth_source_allowed(id): return false
+	_send_depth_eyes(_depth_index(id))
 	if _panorama_target(_depth_index(id)):
 		# Foreground only: a panorama's own model, never prefetched or kept between pictures.
 		if background: return false
@@ -3371,7 +3585,7 @@ static func _read_depth(payload: String) -> Dictionary:
 			(Time.get_ticks_usec() - started - read_us - created_us) / 1000.0])
 		var rotation := int(result.get("stereo_rotation", 0))
 		if rotation not in [0, 90, 180, 270]: return {}
-		data.merge({"stereo_image":stereo, "strength":strength, "strategy":str(result.stereo_strategy), "rotation":rotation, "convergence":float(plane),
+		data.merge({"stereo_image":stereo, "strength":strength, "strategy":str(result.stereo_strategy), "rotation":rotation, "convergence":float(plane), "eyes":int(result.get("stereo_eyes", 0)),
 			"fill":"stretch" if str(result.get("stereo_fill", "fill")) == "stretch" else "fill",
 			"steady":bool(result.get("stereo_steady", false)), "gpu_pair":maxi(0, int(result.get("stereo_gpu_pair", 0))), "panorama":panorama})
 		if panorama and result.get("detail_source") is String:
@@ -3521,7 +3735,7 @@ func snapshot() -> Dictionary:
 		"can_next": wrap.can_step(1) if gallery.wrapping() else (position >= 0 and magazine.target(1) < queue.size()) if magazine.active() else queue.size() > 1 and (((geometry == Geometry.Geometry.FLAT or gallery.mode != 0) and queue_complete) or (position >= 0 and position < queue.size() - 1)),
 		"geometry": geometry, "stereo": stereo_sbs, "top_bottom": top_bottom, "swap_eyes": swap_eyes, "fisheye_fov": fisheye_fov, "mode_lock": mode_lock.duplicate(), "reuse_last_mode": reuse_last_mode,
 		"inspect": inspect, "zoom": magnification, "inspect_magnification": inspect_magnification,
-		"screen_distance": screen_distance, "screen_scale": screen_scale, "edge_feather_strength": edge_feather_strength,
+		"screen_distance": screen_distance, "screen_scale": screen_scale, "screen_scale_limit": scale_limit, "screen_push_grows": push_grows, "edge_feather_strength": edge_feather_strength,
 		"portrait_requested": portrait_requested, "portrait_enabled": portrait_enabled, "portrait_available": can_portrait(), "portrait_error": portrait_error,
 		"portrait_warmup": portrait_warmup_caption(),
 		"splat_available": can_photo_splat(), "splat_requested": portrait_splat.requested,
@@ -3621,7 +3835,7 @@ func can_spatial() -> bool:
 	# Plain 2D never starts a second conversion. Reuse the completed conversion at this strength.
 	return not stereo_sbs and depth_requested and depth_enabled and _display_depth_data.has("image") \
 		and (not Methods.supports(platform,"prepare_photo_3d") or (_display_depth_data.has("stereo_image") \
-		and is_equal_approx(float(_display_depth_data.get("strength",-1)),depth_strength) and _fill_matches(_display_depth_data)))
+		and is_equal_approx(float(_display_depth_data.get("strength",-1)),depth_strength) and _fill_matches(_display_depth_data) and _eyes_match(_display_depth_data)))
 
 func _maybe_start_spatial() -> void:
 	if auto_portrait or portrait_splat.requested: return
@@ -3662,7 +3876,7 @@ func set_spatial(enabled: bool, automatic: bool = false) -> bool:
 		set_screen_curve(_spatial_curve); _apply_geometry(); changed.emit(); return true
 	finish_transition(); close_inspect(); _pause_prefetch()
 	_spatial_curve=screen_curve; set_screen_curve(0)
-	spatial_requested=true; _hide_layer(); _upload={}; _apply_geometry()
+	spatial_requested=true; _hide_layer(); _stop_upload(); _apply_geometry()
 	if _display_depth_data.has("image") and not bool(_metadata.get("native_stereo",false)):
 		_start_spatial(_display_depth_data)
 	else:
@@ -3814,7 +4028,7 @@ func _release_full_photo(release_runtime: bool = true, release_reading_cache: bo
 	for target in _prefetched.keys(): _drop_prefetch(target)
 	for entry in _recent_files.values(): _release_photo(int(entry.id), true)
 	_recent_files.clear()
-	_prefetch_decode = {}; _prefetch_request = 0; _prefetch_failed.clear()
+	_prefetch_decode = {}; _prefetch_request = 0; _joined_request = 0; _prefetch_failed.clear()
 	_display_info = {}; _display_result = {}
 	_pending_display = {}; _display_depth_data = {}
 	_promoted_depth_request = 0; _incoming_depth_result = {}
@@ -3827,7 +4041,8 @@ func _release_full_photo(release_runtime: bool = true, release_reading_cache: bo
 		# above are cancelled; the existing idle timeout and closing the album release the model.
 		if release_runtime and Methods.supports(platform, "release_photo_depth_runtime"): platform.release_photo_depth_runtime()
 	_request = 0; _display_request = 0; _next_decode = {}
-	_hide_layer(); _upload = {}; _layer_key = ""; _full_image = null; _texture_full = true; _depth_textures_pending = false
+	_hide_layer(); _drop_spare(); _upload = {}; _layer_key = ""; _front_key = ""; _spare_failed = ""
+	_full_image = null; _texture_full = true; _depth_textures_pending = false
 	if Methods.supports(platform, "destroy_layer_image"): platform.destroy_layer_image(VideoLayer.PICTURE_SLOT)
 	_texture = null; _depth_texture = null; _stereo_texture = null; _depth_busy = false; depth_requested = false; depth_enabled = false
 	material.set_shader_parameter("photo_texture", null); material.set_shader_parameter("depth_texture", null)
@@ -3906,6 +4121,7 @@ func _exit_tree() -> void:
 	slideshow.clear()
 	comic.close()
 	close_image(false)
+	_give_back_pixels(true)
 	if _thread: _thread.wait_to_finish(); magazine.cleanup_job(_decoding); _thread = null
 	if _depth_thread: _depth_thread.wait_to_finish(); _depth_thread = null
 	if _portrait_thread: _portrait_thread.wait_to_finish(); _portrait_thread = null
@@ -4037,7 +4253,7 @@ func _request_portrait_mask() -> bool:
 	if not depth_error.is_empty():
 		set_portrait(false, true); portrait_error = "3D unavailable"; changed.emit(); return false
 	var data: Dictionary = _portrait_pending_depth if not _portrait_pending_depth.is_empty() else _display_depth_data
-	if not data.has("stereo_image") or not is_equal_approx(float(data.get("strength",-1)),depth_strength) or not _rotation_matches(data): return true
+	if not data.has("stereo_image") or not is_equal_approx(float(data.get("strength",-1)),depth_strength) or not _rotation_matches(data) or not _eyes_match(data): return true
 	if _valid_cached_portrait(data.get("portrait_data", {}), data):
 		var cached: Dictionary = data.portrait_data
 		if not _portrait_pending_depth.is_empty(): _commit_depth_data(_portrait_pending_depth); _portrait_pending_depth = {}
@@ -4053,6 +4269,7 @@ func _request_portrait_mask() -> bool:
 	elif _portrait_sent_epoch != _portrait_epoch:
 		_portrait_sent_epoch = _portrait_epoch
 		var rotation := _stereo_rotation()
+		_send_depth_eyes()
 		var accepted: bool = platform.prepare_photo_portrait_rotated(_display_request,_portrait_epoch,depth_strength,rotation) \
 			if Methods.supports(platform, "prepare_photo_portrait_rotated") else rotation == 0 and platform.prepare_photo_portrait(_display_request,_portrait_epoch,depth_strength)
 		if not accepted:
@@ -4089,7 +4306,7 @@ static func _read_portrait(result: Dictionary) -> Dictionary:
 	var mask := file.get_buffer(w*h)
 	var image := Image.create_from_data(w,h,false,Image.FORMAT_R8,mask)
 	image.generate_mipmaps()
-	return {"image":image,"strength":strength,"mask":mask,"rotation":int(result.get("rotation", 0)),
+	return {"image":image,"strength":strength,"mask":mask,"rotation":int(result.get("rotation", 0)),"eyes":int(result.get("eyes", 0)),
 		"source_mask":str(result.get("source_mask",""))}
 
 ## A native cutout: the mask in the photo's own packing, plus the same mask at the photo's size for
@@ -4135,7 +4352,7 @@ func _process_portrait() -> void:
 			_apply_geometry(); changed.emit()
 		elif portrait_requested and not _portrait_native and id == _display_request and int(_portrait_job.token) == _portrait_epoch:
 			var pair: Image = _portrait_pending_depth.get("stereo_image",_display_depth_data.get("stereo_image"))
-			if data.is_empty() or not _rotation_matches(data) or pair == null or data.image.get_size() != pair.get_size() or not is_equal_approx(float(data.strength),depth_strength):
+			if data.is_empty() or not _rotation_matches(data) or pair == null or data.image.get_size() != pair.get_size() or not is_equal_approx(float(data.strength),depth_strength) or not _eyes_match(data):
 				set_portrait(false, true); portrait_error = "Portrait unavailable"
 			else:
 				if not _portrait_pending_depth.is_empty(): _commit_depth_data(_portrait_pending_depth); _portrait_pending_depth = {}
@@ -4201,7 +4418,7 @@ func _layer_source() -> Dictionary:
 	if depth_enabled and _display_depth_data.has("stereo_image"):
 		var pair: Image = _display_depth_data.stereo_image
 		# Refinement changes the pixels without changing the request, dimensions or controls.
-		return {"key": "stereo:%d:%.3f:%dx%d:r%d:c%.4f:%s:%s:%s" % [_display_request, float(_display_depth_data.get("strength", 0)), pair.get_width(), pair.get_height(), int(_display_depth_data.get("rotation", 0)), float(_display_depth_data.get("convergence", 0.35)), str(_display_depth_data.get("fill", "fill")), str(_display_depth_data.get("steady", true)), str(_display_depth_data.get("model", "quality"))],
+		return {"key": "stereo:%d:%.3f:%dx%d:r%d:c%.4f:e%d:%s:%s:%s" % [_display_request, float(_display_depth_data.get("strength", 0)), pair.get_width(), pair.get_height(), int(_display_depth_data.get("rotation", 0)), float(_display_depth_data.get("convergence", 0.35)), int(_display_depth_data.get("eyes", 0)), str(_display_depth_data.get("fill", "fill")), str(_display_depth_data.get("steady", true)), str(_display_depth_data.get("model", "quality"))],
 			"image": _display_depth_data.stereo_image, "stereo": 1, "gpu_pair": int(_display_depth_data.get("gpu_pair", 0))}
 	if depth_enabled:
 		return {} # the shader's own depth parallax
@@ -4242,14 +4459,21 @@ func _process_layer() -> void:
 	detail_parts.follow(self, video_layer.generation if video_layer else 0)
 	# The parts are all a fisheye photo has on the layer: without them the eye buffers show it in this frame.
 	if layer_shown and geometry == Geometry.Geometry.FISHEYE and detail_parts.layout.is_empty(): _hide_layer()
+	_check_spare()
 	# Until selection accepts new pixels, leave the old native picture submitted.
 	if slideshow.waiting and loading and not _yvr_panorama(geometry):
+		# Someone is waiting for it: two slices a frame.
+		for i in 2:
+			if _filling_spare(): _continue_upload()
 		var held := _layer_source()
 		var origin := _origin()
 		if layer_shown and origin != null and not held.is_empty() and held.image != null:
 			var image: Image = held.image
+			var flat := geometry == Geometry.Geometry.FLAT
+			video_layer.detail = detail_parts.layout # given up with the selection
 			# A user may still move the window while the next source loads.
-			if not video_layer.show(self, origin, VideoLayer.PICTURE, Vector2(image.get_width(), image.get_height()), int(held.stereo), _edge_feather()): _hide_layer()
+			if not video_layer.show(self, origin, VideoLayer.PICTURE, Vector2(image.get_width(), image.get_height()), int(held.stereo),
+				_edge_feather() if flat else Vector2.ZERO, _layer_pano()): _hide_layer()
 			if _hole: _hole.transform = panel.transform
 		return
 	var source := _layer_source()
@@ -4262,13 +4486,17 @@ func _process_layer() -> void:
 			"panel": panel.visible, "transition": _transition_active, "placeholder": placeholder_visible()}.merged(source_size_record(_metadata)))
 	var eligible: bool = _layer_eligible(true) and not source.is_empty() and source.image != null
 	if _presentation_pending and not eligible:
-		_upload = {}
+		if not _filling_spare() or str(_upload.key) != str(source.get("key", "")): _stop_upload()
 		_hide_layer()
 		return
+	if eligible and _layer_key != source.key and _spare_key == str(source.key): _take_spare()
 	if eligible and _layer_key != source.key and str(_upload.get("key", "")) != source.key:
-		_upload = {"key": source.key, "image": source.image, "mask": source.get("mask"), "row": 0, "gpu_pair": int(source.get("gpu_pair", 0))} # replaces an unfinished other picture
+		_stop_upload() # replaces an unfinished other picture
+		_upload = {"key": source.key, "image": source.image, "mask": source.get("mask"), "row": 0, "gpu_pair": int(source.get("gpu_pair", 0))}
+	if _upload.is_empty() and layer_shown: _start_spare()
 	if not _upload.is_empty():
 		_continue_upload()
+		if eligible and _layer_key != source.key and _spare_key == str(source.key): _take_spare()
 	var origin := _origin()
 	var shown: bool = origin != null and eligible and _layer_key == str(source.key) and not _transition_active
 	if shown:
@@ -4285,7 +4513,7 @@ func _process_layer() -> void:
 		var start := (Vector2.ONE - content) * 0.5 + keep * content
 		var extent := (Vector2.ONE - 2.0 * keep) * content
 		var cut := Vector4(start.x, start.y, extent.x, extent.y)
-		var pano := Info.panorama_rect(_metadata) if geometry == Geometry.Geometry.EQUIRECT_360 and not stereo_sbs else Vector4(0, 0, 1, 1)
+		var pano := _layer_pano()
 		var picture: Image = source.image
 		var image := Vector2(picture.get_width(), picture.get_height())
 		var magnifier := _magnifier_layers(origin, image, int(source.stereo))
@@ -4306,6 +4534,7 @@ func _process_layer() -> void:
 			_hole_material.set_shader_parameter("stereo_offset", offset)
 			_hole.visible = true
 			material.set_shader_parameter("layer_cut", cut if flat else Vector4(0, 0, 1, 1))
+			if _cut_texture: _release_cut_texture()
 		_show_magnifier_hole(magnifier.window if shown else Rect2())
 	var fisheye := origin != null and _fisheye_on_parts()
 	if fisheye and not detail_parts.layout.is_empty():
@@ -4339,6 +4568,20 @@ func _process_layer() -> void:
 			"source": str(source.get("key", "")), "panel": panel.visible, "loading": loading, "placeholder": placeholder_visible(),
 			"transition": _transition_active, "reveal": _reveal_seconds, "overview": gallery.overview(), "origin": origin != null}, true))
 	layer_shown = shown
+
+func _layer_pano() -> Vector4:
+	return Info.panorama_rect(_metadata) if geometry == Geometry.Geometry.EQUIRECT_360 and not stereo_sbs else Vector4(0, 0, 1, 1)
+
+var _cut_texture := false # the full texture stands in only until the layer has the picture
+
+## An immersive cut draws the whole picture in the eye buffers first. On the layer that texture is another
+## 170 MB of an 8K picture that nothing samples; the magnifier makes its own when it opens.
+func _release_cut_texture() -> void:
+	_cut_texture = false
+	if inspect or not _texture_full or _display_proxy == null or _full_image == null: return
+	_texture = ImageTexture.create_from_image(_display_proxy); _texture_full = false
+	material.set_shader_parameter("photo_texture", _texture)
+	_detail_material.set_shader_parameter("photo_texture", _texture)
 
 func _hide_layer() -> void:
 	layer_shown = false
@@ -4433,8 +4676,69 @@ func _create_depth_textures() -> void:
 	_depth_texture = ImageTexture.create_from_image(_display_depth_data.image) if _display_depth_data.has("image") else null
 	_stereo_texture = ImageTexture.create_from_image(_display_depth_data.stereo_image) if _display_depth_data.has("stereo_image") else null
 
+func _filling_spare() -> bool: return int(_upload.get("slot", VideoLayer.PICTURE_SLOT)) == VideoLayer.SPARE_SLOT
+
+func _stop_upload() -> void:
+	if _filling_spare(): platform.destroy_layer_image(VideoLayer.SPARE_SLOT)
+	_upload = {}
+
+func _drop_spare() -> void:
+	if _spare_key.is_empty() and not _filling_spare(): return
+	_stop_upload() if _filling_spare() else platform.destroy_layer_image(VideoLayer.SPARE_SLOT)
+	_spare_key = ""
+
+## The spare holds the shown picture, and the layer may show it now.
+func _spare_ready() -> bool:
+	return not _spare_key.is_empty() and _spare_key == "color:%d" % _display_request and _layer_eligible() and str(_layer_source().get("key", "")) == _spare_key
+
+## It goes with its session, with the picture it belongs to, and when memory runs short.
+func _check_spare() -> void:
+	var generation: int = video_layer.generation if video_layer else 0
+	if generation != _spare_generation:
+		# The runtime ended the old session's images itself.
+		_spare_generation = generation; _spare_key = ""; _front_key = ""
+		if _filling_spare(): _upload = {}
+	if _spare_key.is_empty() and not _filling_spare(): return
+	if not resource_budget.policy.is_empty() and not resource_budget.policy.get("retain", false): _drop_spare(); return
+	var key := str(_upload.key) if _filling_spare() else _spare_key
+	if key == "color:%d" % _display_request or (loading and key == "color:%d" % _request): return
+	for entry in _prefetched.values():
+		if key == "color:%d" % int(entry.id): return
+	_drop_spare()
+
+## While one picture is looked at the next goes into a second layer image. Turning to it then only trades the two,
+## where a single one had to be given up first and filled again under the reader's eyes (0.6 s for 8K).
+func _start_spare() -> void:
+	if loading or _presentation_pending or not _keeps_ahead(): return
+	var neighbors := _neighbors(index)
+	if neighbors.is_empty(): return
+	var entry: Dictionary = _prefetched.get(neighbors[0], {})
+	var image: Image = entry.get("result", {}).get("image")
+	if image != null: _fill_spare(neighbors[0], "color:%d" % int(entry.id), image, entry.info)
+
+func _fill_spare(target: int, key: String, image: Image, info: Dictionary) -> bool:
+	if key in [_spare_key, _spare_failed] or not Methods.supports(platform, "swap_layer_images") or info.get("animated", false) \
+		or _requires_depth(target, info) or not _layer_possible(int(_resolved_mode(target, info).geometry)): return false
+	# The picture the spare holds now makes room first, and is not counted.
+	if not resource_budget.can_read_ahead(ceili(image.get_width() * image.get_height() * 16.0 / 3.0)): return false
+	_drop_spare()
+	_upload = {"key": key, "image": image, "row": 0, "slot": VideoLayer.SPARE_SLOT}
+	return true
+
+func _take_spare() -> void:
+	var key := _spare_key; var left := _front_key
+	if not platform.swap_layer_images(VideoLayer.PICTURE_SLOT, VideoLayer.SPARE_SLOT):
+		_drop_spare(); return
+	_front_key = key; _layer_key = key; _spare_key = left
+	# An unfinished picture came back: nothing can be shown from it.
+	if left.is_empty(): platform.destroy_layer_image(VideoLayer.SPARE_SLOT)
+	video_layer.invalidate()
+	DiagnosticLog.record("photo_layer_swap", {"key": key, "left": left, "wait_ms": Time.get_ticks_msec() - _loading_started_ms})
+
 ## One slice of the full picture per frame into the static layer image; the last one mipmaps it.
 func _continue_upload() -> void:
+	var slot := int(_upload.get("slot", VideoLayer.PICTURE_SLOT))
+	var spare := slot == VideoLayer.SPARE_SLOT
 	var image: Image = _upload.image
 	var width := image.get_width()
 	var height := image.get_height()
@@ -4447,16 +4751,17 @@ func _continue_upload() -> void:
 		var levels := int(floor(log(maxf(width, height)) / log(2.0))) + 1
 		DiagnosticLog.trail("photo.layer", "%dx%d levels=%d" % [width, height, levels])
 		var started := Time.get_ticks_usec()
-		var created: bool = platform.create_layer_image(VideoLayer.PICTURE_SLOT, width, height, levels, true)
+		var created: bool = platform.create_layer_image(slot, width, height, levels, true)
 		var created_us := Time.get_ticks_usec() - started
-		video_layer.invalidate()
+		if not spare: _front_key = ""; video_layer.invalidate()
 		started = Time.get_ticks_usec()
-		var acquired: int = platform.acquire_layer_image(VideoLayer.PICTURE_SLOT) if created else 0
+		var acquired: int = platform.acquire_layer_image(slot) if created else 0
 		_upload.timing = {"create_us": created_us, "acquire_us": Time.get_ticks_usec() - started, "slices": 0,
 			"slice_max_us": 0, "slice_total_us": 0, "get_data_us": 0}
 		DiagnosticLog.record("photo_layer_upload", {"key": str(_upload.key), "size": [width, height], "levels": levels,
-			"created": created, "acquired": acquired > 0})
+			"created": created, "acquired": acquired > 0, "spare": spare})
 		if acquired <= 0:
+			if spare: _give_up_spare(); return
 			if _presentation_pending: _presentation_layer_failed = true
 			_upload = {}
 			return
@@ -4464,7 +4769,7 @@ func _continue_upload() -> void:
 		# The pair is still on the GPU: one copy instead of a band per frame from its CPU image.
 		if int(_upload.get("gpu_pair", 0)) > 0 and Methods.supports(platform, "copy_photo_pair_to_layer"):
 			started = Time.get_ticks_usec()
-			if platform.copy_photo_pair_to_layer(VideoLayer.PICTURE_SLOT, int(_upload.gpu_pair)):
+			if platform.copy_photo_pair_to_layer(slot, int(_upload.gpu_pair)):
 				_upload.timing.gpu_copy_us = Time.get_ticks_usec() - started
 				_upload.row = height
 				_release_upload()
@@ -4478,15 +4783,16 @@ func _continue_upload() -> void:
 	if mask is PackedByteArray:
 		var mask_band := ImageTexture.create_from_image(Image.create_from_data(width, rows, false, Image.FORMAT_R8,
 			(mask as PackedByteArray).slice(int(_upload.row) * width, (int(_upload.row) + rows) * width)))
-		uploaded = platform.copy_layer_band_masked(VideoLayer.PICTURE_SLOT, RenderingServer.texture_get_native_handle(band.get_rid()),
+		uploaded = platform.copy_layer_band_masked(slot, RenderingServer.texture_get_native_handle(band.get_rid()),
 			RenderingServer.texture_get_native_handle(mask_band.get_rid()), int(_upload.row), rows)
 	else:
-		uploaded = platform.copy_layer_band(VideoLayer.PICTURE_SLOT, RenderingServer.texture_get_native_handle(band.get_rid()), int(_upload.row), rows)
+		uploaded = platform.copy_layer_band(slot, RenderingServer.texture_get_native_handle(band.get_rid()), int(_upload.row), rows)
 	var slice_us := Time.get_ticks_usec() - slice_started
 	_upload.timing.slices = int(_upload.timing.slices) + 1
 	_upload.timing.slice_total_us = int(_upload.timing.slice_total_us) + slice_us
 	_upload.timing.slice_max_us = maxi(int(_upload.timing.slice_max_us), slice_us)
 	if not uploaded:
+		if spare: _give_up_spare(); return
 		if _presentation_pending: _presentation_layer_failed = true
 		platform.destroy_layer_image(VideoLayer.PICTURE_SLOT)
 		video_layer.invalidate()
@@ -4495,13 +4801,25 @@ func _continue_upload() -> void:
 	_upload.row = int(_upload.row) + rows
 	if int(_upload.row) >= height: _release_upload()
 
+## Without it the picture goes the old way when it is turned to.
+func _give_up_spare() -> void:
+	_spare_failed = str(_upload.key)
+	_stop_upload()
+
 ## The whole picture is in the layer image: release it (the last step mipmaps it).
 func _release_upload() -> void:
+	var spare := _filling_spare()
 	var release_started := Time.get_ticks_usec()
-	var released: bool = platform.release_layer_image(VideoLayer.PICTURE_SLOT, true)
+	var released: bool = platform.release_layer_image(int(_upload.get("slot", VideoLayer.PICTURE_SLOT)), true)
 	_upload.timing.release_us = Time.get_ticks_usec() - release_started
+	if spare:
+		DiagnosticLog.record("photo_layer_uploaded", {"key": str(_upload.key), "released": released, "timing": _upload.timing, "spare": true})
+		if not released: _give_up_spare(); return
+		_spare_key = str(_upload.key)
+		_upload = {}
+		return
 	if released:
-		_layer_key = str(_upload.key)
+		_layer_key = str(_upload.key); _front_key = _layer_key
 		if _layer_key.begins_with("stereo:"): _apply_geometry() # the pair is up: its edge takes the depth map
 	elif _presentation_pending: _presentation_layer_failed = true
 	DiagnosticLog.record("photo_layer_uploaded", {"key": str(_upload.key), "released": released, "timing": _upload.timing})
@@ -4510,6 +4828,6 @@ func _release_upload() -> void:
 ## Debug report: where the photo is shown.
 func layer_snapshot() -> Dictionary:
 	return {"shown": layer_shown, "texture_full": _texture_full, "uploading": not _upload.is_empty(),
-		"layer_key": _layer_key, "display_request": _display_request, "depth_textures_pending": _depth_textures_pending,
+		"layer_key": _layer_key, "spare_key": _spare_key, "display_request": _display_request, "depth_textures_pending": _depth_textures_pending,
 		"detail": [detail_parts.size().x, detail_parts.size().y], "detail_busy": detail_parts.busy(),
 		"texture_size": [_texture.get_width(), _texture.get_height()] if _texture else [], "size": [_size.x, _size.y]}

@@ -4,6 +4,7 @@ extends "res://scripts/ray_menu.gd"
 const Handles := preload("res://scripts/picture_handles.gd")
 const Edges := preload("res://scripts/video_pip_edges.gd")
 const Picture := preload("res://scripts/scene_import/scene_picture.gd")
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 const RESTORE := 100
 const HANDS := ["left_hand", "right_hand"]
 var app: Node
@@ -67,7 +68,7 @@ func _sync() -> bool:
 	global_transform = Transform3D(node.global_basis.orthonormalized().scaled(Vector3.ONE * unit), bottom)
 	var size := Vector2(extent.x, extent.y) * node.global_basis.get_scale().x / unit
 	var config: Dictionary = _item.picture
-	var next := [config.stereo, _item.stereo_supported, _item.stereo_status, config.crop != Handles.FULL, _modern_finish()]
+	var next := [config.stereo, _item.stereo_supported, _item.stereo_status, config.crop != Handles.FULL, _modern_finish(), DepthEyes.current]
 	visible = true
 	if next != _state:
 		_state = next
@@ -143,6 +144,9 @@ func _draw() -> void:
 		if _item.stereo_status == "error": caption = "3D unavailable"
 		_plate(y - 0.102, 0.46)
 		_slider("strength", caption, Vector2(0, y - 0.102), Vector3(Picture.MIN_STRENGTH * 100, Picture.MAX_STRENGTH * 100, 1))
+		_plate(y - 0.204, 0.68)
+		_label(_fit_title(I18n.t(DepthEyes.TITLE), "", 0.15, TEXT_AUX), Vector3(-0.235, y - 0.204, 0.005), TEXT_AUX)
+		fields.field(null, DepthEyes.choice(), Vector2(0.083, y - 0.204), 0.46, 0.066)
 	fields.finish()
 
 func _plate(y: float, width: float) -> MeshInstance3D:
@@ -169,6 +173,9 @@ func _handle_at(point: Vector3) -> int:
 
 func _change(key: String, value: Variant, commit: bool) -> void:
 	if not visible or not is_instance_valid(_item.get("node")): return
+	if key == DepthEyes.KEY: # one choice for everything made 3D, not this picture's
+		if commit: app._on_setting_changed(key, value)
+		return
 	var changes := {}
 	changes[key] = value if key == "stereo" else float(value) / 100.0
 	if not decor.edit_picture(_item, changes, _item.node.global_transform, commit): cancel()

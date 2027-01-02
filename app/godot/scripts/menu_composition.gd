@@ -1,6 +1,7 @@
 extends Node
 const FrameTimer := preload("res://scripts/frame_section_timer.gd")
 const Ui := preload("res://scripts/ray_menu.gd")
+const Glass := preload("res://scripts/menu_glass.gd")
 ## High-density menus on OpenXR quad layers. Every flat surface of the visible 3D menu (main panel,
 ## angled side column, raised popups) is captured orthographically into its own quad layer, so the
 ## compositor resolves stereo parallax and head motion: a surface re-renders only when its content
@@ -133,6 +134,8 @@ var dirty := true
 var geometry_dirty := true
 var eye_mask := 0
 var fallback_reason := "not_configured"
+## The blurred scene behind the menus; works for menus in the eye buffer too.
+var glass: Node
 ## Keep every menu in the eye buffer (QIYU factory runtime); read before configure().
 var eye_buffer_only := false
 var repaints := 0
@@ -161,6 +164,7 @@ func configure(target_origin: Node3D, target_camera: Camera3D, target_display: R
 		target_menus: Array, is_low_end: bool, host_capture: bool = false) -> void:
 	origin = target_origin; eye_camera = target_camera; display = target_display
 	menus = target_menus.duplicate(); low_end = is_low_end; force_capture = host_capture
+	glass = Glass.new(); glass.setup(self, eye_camera, display); add_child(glass)
 	xr = XRServer.find_interface("OpenXR")
 	var probe := OpenXRCompositionLayerQuad.new()
 	enabled = host_capture or (not eye_buffer_only and xr != null and xr.is_initialized() and xr.get_view_count() == 2 and probe.is_natively_supported())

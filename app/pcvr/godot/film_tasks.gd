@@ -5,6 +5,8 @@ const Sources := preload("res://pcvr/sources.gd")
 const OpenFailure := preload("res://pcvr/open_failure.gd")
 const Log := preload("res://scripts/diagnostic_log.gd")
 const INDEX := "user://pcvr-film-jobs.json"
+## "moonshine" is what films queued by an earlier version call the small recognizer.
+const BACKENDS := ["tinyasr","moonshine","sensevoice"]
 const MAX_CUES := 40000
 var worker := Worker.new()
 var jobs := []
@@ -122,8 +124,7 @@ func _valid(job: Dictionary) -> bool:
 		if not job.get(key) is String: return false
 	# The saved shares are not read yet when the queue is restored.
 	return Privacy.persist_allowed(job.uri) and (_away(job.uri) or not _path(job.uri).is_empty()) and job.media==Memory.key_for(job.uri) and \
-		job.get("persistent")==true and job.backend in ["moonshine","sensevoice"] and _model(job) in Worker.MODES and \
-		job.language in ["en","ja","zh","ko","yue","ar","de","es"] and job.id==_id(job)
+		job.get("persistent")==true and job.backend in BACKENDS and Worker.knows(_model(job)) and job.id==_id(job)
 
 func shutdown() -> void:
 	_release()
@@ -270,7 +271,7 @@ func _enqueue(value: Dictionary) -> String:
 	var job := {"uri":uri,"media":Memory.key_for(uri),"title":str(value.title).left(256),"track":track,
 		"stamp":stamp,"language":value.language,"target":value.target,"backend":value.backend,"state":"queued",
 		"persistent":Privacy.persist_allowed(uri),"progress":0,"savable":not remote or uri.begins_with("cloud://")}
-	if _model(job) not in Worker.MODES: return "source_unavailable"
+	if not Worker.knows(_model(job)): return "source_unavailable"
 	job.id = _id(job)
 	if _find(job.id).is_empty(): jobs.append(job)
 	return ""

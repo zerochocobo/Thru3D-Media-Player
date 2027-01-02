@@ -7,22 +7,28 @@ import java.security.MessageDigest
 
 /** Only the two reviewed backends are selectable. Never load a path supplied by a task. */
 internal object ListeningModels {
-    const val BUILTIN = "moonshine"
+    const val BUILTIN = "tinyasr"
+    /** What [BUILTIN] was called up to 0.20.17; queued films may still name it. */
+    const val EARLIER = "moonshine"
     const val SENSE = "sensevoice"
+    /** The viewer's own computer (RemoteListening); nothing to download. */
+    const val REMOTE = RemoteListening.BACKEND
+    const val REMOTE_ID = "remote-"
     const val MARKER = "c71f0ce00bec-f449eb28dc56.ready"
     private val files = listOf(
         Asset("sensevoice-c71f0ce00bec.onnx",239233841L,"c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"),
         Asset("sensevoice-f449eb28dc56.txt",315894L,"f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
     )
     private data class Asset(val name: String, val bytes: Long, val sha: String)
-    // Every one is a download (Godot's listening_packs.gd).
-    private val moonshine = setOf("ja","en","zh","de","es","ar")
+    private val code = Regex("[a-z]{2,3}(-[A-Z][a-z]{3})?")
     // "auto" is retained solely for pre-existing SenseVoice tasks.
     private val senseLanguages = setOf("ja","en","zh","ko","yue","auto")
-    val languages = moonshine + senseLanguages
+    fun names(language: String) = language.matches(code)
+    /** The languages of [BUILTIN] are those of listening_packs.json: one that is not listed ends as "model_missing". */
     fun supports(backend: String, language: String) = when (backend) {
-        BUILTIN -> language in moonshine
+        BUILTIN -> names(language)
         SENSE -> language in senseLanguages
+        REMOTE -> language in RemoteListening.languages
         else -> false
     }
     fun directory(filesDir: File) = File(filesDir,"listening_models")
@@ -30,42 +36,40 @@ internal object ListeningModels {
     // Language is already part of the cache key. Pin segmentation and cleanup with the weights.
     val senseId = hex(MessageDigest.getInstance("SHA-256").digest(
         ("sensevoice-silero8-v1|" + files.joinToString("|") { it.sha }).toByteArray()))
-    private fun manifest(app: Context): JSONObject {
-        val base = app.assets.open("moonshine/model.json").bufferedReader().use { JSONObject(it.readText()) }
-        val packs = app.assets.open("listening_packs.json").bufferedReader().use { JSONObject(it.readText()) }
-        val models = base.getJSONObject("models")
-        for (code in moonshine) if (!models.has(code)) models.put(code, packs.getJSONObject(code))
-        return base
+    /** What a language needs: the folder of its model, and what that model calls it. Languages share models. */
+    class Pack(val directory: String, val code: String, val files: JSONObject) {
+        /** Only what this language uses, so another language joining the model changes nothing. */
+        val identity get() = hex(MessageDigest.getInstance("SHA-256").digest(("tinyasr-silero8-v1|" + code + "|" +
+            listOf("encoder.onnx", "decoder.onnx", "joiner.$code.onnx").joinToString("|") { files.getJSONObject(it).getString("sha256") }).toByteArray()))
+        companion object {
+            fun of(catalog: JSONObject, language: String): Pack {
+                val pack = catalog.optJSONObject(language) ?: error("model_missing")
+                return Pack(pack.getString("directory"), pack.getString("code"), pack.getJSONObject("files"))
+            }
+        }
     }
-
-    // Older APKs copied their bundled languages to the same private directory, so those need no
-    // download. Every file passes its SHA-256 check before offline, film or live inference.
-    fun prepareMoonshine(app: Context, language: String, active: () -> Boolean,
-                         progress: (Long,Long) -> Unit = {_,_ ->}): File {
-        require(language in moonshine)
-        val bundle = manifest(app).getJSONObject("models").getJSONObject(language)
-        val directory = File(app.filesDir,"listening/$language")
-        val items = bundle.getJSONObject("files")
-        val bytes = items.keys().asSequence().sumOf { items.getJSONObject(it).getLong("bytes") }
+    private fun pack(app: Context, language: String) =
+        Pack.of(app.assets.open("listening_packs.json").bufferedReader().use { JSONObject(it.readText()) }, language)
+    class Model(val folder: File, val code: String)
+    /** The downloaded recognizer of one language (Godot's listening_packs.gd), for films, casts and screen mirroring.
+     * Every file passes its SHA-256 check before every use. */
+    fun prepare(app: Context, language: String, active: () -> Boolean, progress: (Long,Long) -> Unit = {_,_ ->}): Model {
+        val pack = pack(app,language)
+        val files = pack.files
+        val bytes = files.keys().asSequence().sumOf { files.getJSONObject(it).getLong("bytes") }
+        val folder = File(app.filesDir,"listening_live/${pack.directory}")
         var checked = 0L
         progress(0,bytes)
-        NarrationModels.downloaded(directory,items,active) {
+        NarrationModels.downloaded(folder,files,active) {
             checked += it
             progress(checked,bytes)
         }
-        return directory
-    }
-    /** The recognizer file of screen mirroring (Godot's live_caption_packs.gd), checked before every use. */
-    fun prepareLive(app: Context, language: String, active: () -> Boolean): File {
-        val packs = app.assets.open("live_caption_packs.json").bufferedReader().use { JSONObject(it.readText()) }
-        val files = packs.getJSONObject(language).getJSONObject("files")
-        val directory = File(app.filesDir,"listening_live/$language")
-        NarrationModels.downloaded(directory,files,active) {}
-        return File(directory,files.keys().next())
+        return Model(folder,pack.code)
     }
     fun identity(app: Context, backend: String, language: String): String {
         require(supports(backend,language))
-        return if (backend == SENSE) senseId else ListeningCueCache.modelIdentity(manifest(app),language)
+        if (backend == REMOTE) return REMOTE_ID + (RemoteListeningClient.service(app)?.id ?: error("service_missing"))
+        return if (backend == SENSE) senseId else pack(app,language).identity
     }
 
     fun verify(root: File, active: () -> Boolean): List<File> {
@@ -94,19 +98,26 @@ internal object ListeningModels {
         }
     }
 
+    /** Reads a film for the viewer's computer. The voice detector comes with the app. */
+    fun createReader(app: Context, active: () -> Boolean): Long {
+        val vad = NarrationAssets.prepareVad(app,active).path
+        check(active()) { "Cancelled" }
+        return ListeningNative.createReader(vad).also { check(it > 0) }
+    }
+
     /** Worker only. Do not hold the inference gate while checking files. */
     fun create(app: Context, backend: String, language: String, active: () -> Boolean,
                loading: () -> Unit = {}, progress: (Long,Long) -> Unit = {_,_ ->}): Long {
-        require(supports(backend,language))
+        require(supports(backend,language) && backend != REMOTE)
         val load: () -> Long
         if (backend == SENSE) {
             val (model,tokens) = verify(directory(app.filesDir),active)
             val vad = NarrationAssets.prepareVad(app,active).path
             load = { ListeningNative.createSense(model.path,tokens.path,language,vad) }
         } else {
-            val directory = prepareMoonshine(app,language,active,progress)
-            val vad = if (ListeningPolicy.segmented(language)) NarrationAssets.prepareVad(app,active).path else ""
-            load = { ListeningNative.createAhead(directory.path,language,vad) }
+            val model = prepare(app,language,active,progress)
+            val vad = NarrationAssets.prepareVad(app,active).path
+            load = { ListeningNative.create(model.folder.path,model.code,vad) }
         }
         check(active()) { "Cancelled" }
         loading()

@@ -9,11 +9,41 @@ const RIGHT_HAND := preload("res://models/hands/RightHandHumanoid.gltf")
 ## cinema/beach overlay holes cannot cut a hand out. The drawing palette (27),
 ## wrist watch (28+) and pointers still draw afterwards.
 const MODEL_PRIORITY := 26
+## The bundled hand is translucent with a bright outline, like the system hands on Quest. Two passes:
+## the first only writes depth, so fingers in front of the palm never show the layers behind them; it
+## comes after the menu holes, which are then cut behind the hand too and the menu shows through it.
+## It sits a hair further away along the line of sight, so the second pass wins on its own surface.
+## COLOR.r is the distance from the wrist (tools/hands/smooth_hands.py).
+const HAND_DEPTH_PRIORITY := MODEL_PRIORITY - 1
+const HAND_DEPTH_CODE := "shader_type spatial;
+render_mode unshaded, skip_vertex_transform, cull_back, depth_draw_always, shadows_disabled, fog_disabled;
+void vertex() {
+	VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz * 1.002;
+	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	if (COLOR.r < 0.16) { discard; }
+	ALBEDO = vec3(0.0);
+	ALPHA = 0.0;
+}"
+const HAND_CODE := "shader_type spatial;
+render_mode unshaded, cull_back, depth_draw_never, shadows_disabled, fog_disabled;
+uniform vec4 body : source_color = vec4(0.50, 0.57, 0.64, 0.36);
+uniform vec4 rim : source_color = vec4(0.93, 0.97, 1.0, 0.92);
+void fragment() {
+	vec3 normal = normalize(NORMAL);
+	float edge = smoothstep(0.2, 0.95, 1.0 - clamp(dot(normal, normalize(VIEW)), 0.0, 1.0));
+	edge *= edge;
+	float light = 0.85 + 0.25 * max(dot(normal, normalize(vec3(-0.3, 0.7, 0.6))), 0.0);
+	ALBEDO = mix(body.rgb * light, rim.rgb, edge);
+	ALPHA = mix(body.a, rim.a, edge) * smoothstep(0.05, 1.0, COLOR.r);
+}"
 var use_runtime_models := true
 ## controller_presence.gd: knows a controller that is reported but not there.
 var presence: RefCounted
 var hands := {}
 var _material: ShaderMaterial
+var _hand_material: ShaderMaterial
 var _diagnostics_enabled := false
 var _diagnostics_at := 0
 var _last_diagnostics := {}
@@ -26,6 +56,8 @@ func _ready() -> void:
 	shader.code = "shader_type spatial; render_mode unshaded, depth_draw_always; uniform vec4 tint : source_color = vec4(0.72,0.79,0.85,1.0); void fragment(){ float light = 0.55 + 0.45 * max(dot(normalize(NORMAL), normalize(vec3(-0.3,0.7,0.6))),0.0); ALBEDO=tint.rgb*light; ALPHA=1.0; }"
 	_material.shader = shader
 	_material.render_priority = MODEL_PRIORITY
+	_hand_material = _pass(HAND_DEPTH_CODE, HAND_DEPTH_PRIORITY)
+	_hand_material.next_pass = _pass(HAND_CODE, MODEL_PRIORITY)
 	var xr := XRServer.find_interface("OpenXR")
 	var runtime := use_runtime_models and xr != null and xr.is_initialized()
 	_diagnostics_enabled = xr != null and xr.is_initialized()
@@ -55,7 +87,7 @@ func _ready() -> void:
 		var skeleton := _find_skeleton(hand_model)
 		assert(skeleton != null, "Fallback hand must contain a skeleton")
 		_add_modifier(skeleton, tracked_hand.tracker)
-		_prepare_meshes(hand_model, true)
+		_prepare_meshes(hand_model, true, _hand_material)
 		var entry := {"controller_gate": controller_gate, "grip": grip, "fallback": fallback,
 			"hand_gate": hand_gate, "tracked_hand": tracked_hand, "hand_fallback": hand_model,
 			"ext": null, "fb": null, "pico": null, "pico_id": "", "pico_attempted": false,
@@ -235,12 +267,19 @@ static func _has_drawable_mesh(node: Node, container: bool = false) -> bool:
 		if _has_drawable_mesh(child): return true
 	return false
 
-func _prepare_meshes(node: Node, replace_material: bool) -> void:
+static func _pass(code: String, priority: int) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = code
+	material.render_priority = priority
+	return material
+
+func _prepare_meshes(node: Node, replace_material: bool, replacement: Material = _material) -> void:
 	if not is_instance_valid(node): return
 	if node is MeshInstance3D:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if replace_material:
-			node.material_override = _material
+			node.material_override = replacement
 		elif node.mesh:
 			# Runtime and PICO controller models share the hands' ordered slot; an opaque
 			# material would draw first and be cut out by a cinema/beach overlay menu hole.
@@ -258,7 +297,7 @@ func _prepare_meshes(node: Node, replace_material: bool) -> void:
 					continue
 				material.render_priority = MODEL_PRIORITY
 				node.set_surface_override_material(surface, material)
-	for child in node.get_children(): _prepare_meshes(child, replace_material)
+	for child in node.get_children(): _prepare_meshes(child, replace_material, replacement)
 
 func _controller_model(left: bool) -> Node3D:
 	# Generic grip geometry, deliberately independent of vendor/model identification.

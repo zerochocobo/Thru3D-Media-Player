@@ -140,6 +140,9 @@ const MODE_CHROMA_BLUE := 172
 const MODE_CHROMA_SIMILARITY := 174
 const MODE_CHROMA_SMOOTHNESS := 175
 const MODE_CHROMA_DESPILL := 176
+const MODE_CHROMA_BLACK := 177
+const MODE_CHROMA_PICK := 178
+const MODE_CHROMA_COLORS := {MODE_CHROMA_GREEN: "green", MODE_CHROMA_BLUE: "blue", MODE_CHROMA_BLACK: "black", MODE_CHROMA_PICK: "picked"}
 const VideoModeDefault := preload("res://scripts/video_mode_default.gd")
 const VOLUME := 160
 ## Volume slider over the sound icon: track span (bottom, top) and its x; the lowest steps mute.
@@ -257,6 +260,7 @@ const VR_ORIENTATION_GROUP := 655
 const VR_RECENTER_GROUP := 657
 const SCREEN_ROW := SETTINGS_ROW
 var _expanded_screen_group := SCREEN_PLACEMENT_GROUP # 0 keeps all groups closed.
+const ChromaMemory := preload("res://scripts/file_chroma_key_memory.gd")
 var trim_panel := preload("res://scripts/video_trim_panel.gd").new(self)
 var _group_headers: Array[int] = []
 var _tab_targets: Array[int] = []
@@ -270,6 +274,8 @@ const SCREEN_CINEMA := 476
 const SCREEN_CINEMA_OFF := 477
 const SCREEN_PRESET := 490
 const SCREEN_EYE_LEVEL := 530
+## What the screen does when it is pushed away: keep its size and look smaller, or grow.
+const SCREEN_PUSH := 534
 const SCREEN_CURVE := 540
 const SCREEN_CURVE_SLIDER := 544
 const EYE_LEVELS := [1.0 / 3.0, 0.5]
@@ -278,6 +284,7 @@ const VideoAspect := preload("res://scripts/video_aspect.gd")
 const VIDEO_ASPECT_FACTOR := 616
 const VIDEO_ASPECT_LOCK := 617
 var _screen_measurement: Label3D
+var _measurement_drop := 0.018
 var _mirror_state: Label3D
 const ERROR_DETAILS := 496
 const ERROR_OPEN := 499
@@ -331,13 +338,14 @@ const SKIP_INTRO_HERE := 663
 const SKIP_OUTRO_HERE := 664
 const ALPHA_TUNING := 658
 const DEPTH_FOREGROUND := 463
-const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"]
+const DEPTH_GROUP_SETTINGS := ["video_auto_3d", "depth_render", "depth_eyes", "depth_edge_steady", "depth_edge_fade", "depth_motion", "depth_full_size", "depth_model", "depth_backend"]
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const DepthEdgeSteady := preload("res://scripts/depth_edge_steady.gd")
 const DepthEdgeFade := preload("res://scripts/depth_edge_fade.gd")
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
 const PICTURE_QUALITY_HINT := "Sharper picture, with gamma and saturation adjustable. Uses more battery and the headset runs warmer. Turn off 2D to 3D first. The picture pauses briefly when switching."
@@ -422,10 +430,10 @@ const TABS := ["Playback", "Settings", "Info"]
 const OPERATIONS := [
 	["recent", "previous_video", "play", "next_video", "alpha", "projection", "stereo", "stop", "recenter", "mute", "subtitles",
 		"audio", "depth"],
-	["color_grade", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_edge_steady", "depth_edge_fade",
+	["color_grade", "seek_mode", "hdr_to_sdr", "stereo_view", "video_auto_3d", "depth_render", "depth_eyes", "depth_edge_steady", "depth_edge_fade",
 		"depth_motion", "depth_full_size", "depth_model", "depth_backend", "alpha_keep_background", "show_status_info", "show_fps"],
 	["capabilities"]]
-const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
+const HEADINGS := ["Picture quality & color", "Video time positioning", HdrToSdr.TITLE, "Stereo viewing", VideoAuto3D.TITLE, "2D to 3D effect", DepthEyes.TITLE, DepthEdgeSteady.TITLE, DepthEdgeFade.TITLE,
 	DepthMotion.TITLE, DepthFullSize.TITLE, DepthModel.TITLE, DepthBackend.TITLE, "Keep background during passthrough", "Show status information", "Show FPS"]
 ## Plain on/off tiles: display choices of the player itself, on offer whatever is playing or cast.
 const SWITCH_SETTINGS := ["alpha_keep_background", "show_status_info", "show_fps"]
@@ -850,8 +858,7 @@ func navigate_back() -> bool:
 	elif clone_panel.opened:
 		if not choices.opened.is_empty(): choices.reset(); refresh()
 		else: clone_panel.back()
-	elif not choices.opened.is_empty():
-		choices.reset(); refresh()
+	elif choices.back(): pass
 	elif _danmaku_open:
 		_danmaku_open = false; refresh()
 	elif _pip_open:
@@ -968,6 +975,7 @@ func show_playback_error() -> void:
 
 ## Exported diagnostics (playback windows): full redraws of the bar and the CPU they and the periodic
 ## value passes took, in microseconds. Monotonic counters.
+const FrameHitches := preload("res://scripts/frame_hitches.gd")
 var redraws := 0
 var redraw_usec := 0
 var values_usec := 0
@@ -987,7 +995,7 @@ func _refresh_values() -> void:
 		refresh(); return
 	refresh_hand_lock_icon(bool(_state.get("hand_locked", false)))
 	_state["bar_transparency"] = bar_transparency
-	if _depth_open and _depth_boost_available() and _state.get("depth_requested", false) and float(_state.get("depth_strength", 0.0)) > DepthStrength.MAX and not _depth_boost:
+	if _depth_open and _depth_boost_available() and _state.get("depth_requested", false) and float(_state.get("depth_strength", 0.0)) > DepthStrength.VIDEO_NORMAL and not _depth_boost:
 		_depth_boost = true
 		refresh()
 		return
@@ -1107,6 +1115,7 @@ func _draw() -> void:
 	_popups_drawn = _open_popups()
 	redraws += 1
 	redraw_usec += Time.get_ticks_usec() - started
+	FrameHitches.spent("player", started)
 
 func _open_popups() -> Array:
 	return [section, _adjustment, _subtitle_open, _mode_open, _volume_open, _audio_open, _depth_open, _danmaku_open, _pip_open, _failure_open,
@@ -2330,7 +2339,7 @@ func _subtitle_detail_lines(rows: Array) -> Array:
 		if row in placed: continue
 		if row.get("speech_page", false):
 			var speech: Dictionary = _state.get("listening_speech", {})
-			var tall := SpeechPicker.height(speech)
+			var tall := SpeechPicker.height(speech, cards.right - cards.left, choices.page)
 			lines.append([func(y: float) -> void: cards.button(SPEECH_BACK, "", y); _speech_heading(), 1])
 			lines.append([func(y: float) -> void: SpeechPicker.draw(self, cards.left, cards.right, y + tall * 0.5, speech), 1, tall + 0.03])
 		elif row.has("download"):
@@ -2592,8 +2601,8 @@ func _draw_depth() -> void:
 		var source := str(_state.get("source_uri", ""))
 		if _depth_boost_source != source:
 			_depth_boost_source = source
-			_depth_boost = float(_state.get("depth_strength", 0.0)) > DepthStrength.MAX
-		elif _state.get("depth_requested", false) and float(_state.get("depth_strength", 0.0)) > DepthStrength.MAX:
+			_depth_boost = float(_state.get("depth_strength", 0.0)) > DepthStrength.VIDEO_NORMAL
+		elif _state.get("depth_requested", false) and float(_state.get("depth_strength", 0.0)) > DepthStrength.VIDEO_NORMAL:
 			_depth_boost = true
 	var enhanced := boost_available and _depth_boost
 	var top := span.y + (BOOST_HEIGHT if enhanced else 0.0)
@@ -2615,15 +2624,8 @@ func _draw_depth() -> void:
 	_decoration(Vector2(0.012, height), Vector2(rail_x, middle), UiTheme.color("track"))
 	# Mark whole multiples of the original parallax within this media's range.
 	for value in [1.0, 2.0, 3.0]:
-		if value > _depth_maximum(): continue
-		if boost_available and value > DepthStrength.MAX: continue
-		_decoration(Vector2(0.035, 0.003), Vector2(rail_x, span.x + height * DepthStrength.to_fraction(value, _depth_track_maximum())), MUTED)
-	var recommended := _depth_recommended()
-	if recommended > 0.0:
-		var y := span.x + height * DepthStrength.to_fraction(recommended, _depth_track_maximum())
-		# A visual cue only (no text, no hit target): an accent tick across the rail and a star beside it.
-		_decoration(Vector2(0.05, 0.004), Vector2(rail_x, y), ACCENT)
-		_icon("star_filled", Vector3(rail_x - 0.048, y, 0.004), 0.022, ACCENT)
+		if value > (DepthStrength.VIDEO_NORMAL if boost_available else _depth_maximum()): continue
+		_decoration(Vector2(0.035, 0.003), Vector2(rail_x, span.x + height * _depth_to_fraction(value)), MUTED)
 	_depth_fill = _decoration(Vector2(0.012, height), Vector2(rail_x, middle), ACCENT)
 	_depth_fill.material_override.render_priority = 13
 	if enhanced:
@@ -2675,15 +2677,12 @@ func _depth_maximum() -> float:
 func _depth_boost_available() -> bool:
 	return not _state.get("portrait_requested", false)
 
-func _depth_track_maximum() -> float:
-	return DepthStrength.MAX if _depth_boost_available() else _depth_maximum()
+## Where a strength lies on the rail below its boost.
+func _depth_to_fraction(value: float) -> float:
+	return DepthStrength.video_to_fraction(value) if _depth_boost_available() else DepthStrength.to_fraction(value, _depth_maximum())
 
 func _depth_default() -> float:
 	return 1.0 if _state.get("portrait_requested", false) else DepthStrength.VIDEO_DEFAULT
-
-## Video 2D->3D marks its default as the recommended strength; portrait and photos (overridden) do not.
-func _depth_recommended() -> float:
-	return -1.0 if _state.get("portrait_requested", false) else DepthStrength.VIDEO_DEFAULT
 
 func _depth_span() -> Vector2:
 	return DEPTH_SPAN
@@ -2695,8 +2694,8 @@ func _refresh_depth() -> void:
 	if not is_instance_valid(_depth_fill): return
 	var span := _depth_span()
 	var strength := float(_state.get("depth_strength", _depth_default())) if _state.get("depth_requested", false) else 0.0
-	var fraction := DepthStrength.to_fraction(strength, _depth_track_maximum())
-	var boost := clampf((strength - DepthStrength.MAX) / (DepthStrength.VIDEO_MAX - DepthStrength.MAX), 0.0, 1.0) if _depth_boost_available() and _depth_boost else 0.0
+	var fraction := _depth_to_fraction(strength)
+	var boost := clampf((strength - DepthStrength.VIDEO_NORMAL) / (DepthStrength.VIDEO_MAX - DepthStrength.VIDEO_NORMAL), 0.0, 1.0) if _depth_boost_available() and _depth_boost else 0.0
 	var height := span.y - span.x
 	_depth_fill.visible = fraction > 0
 	_depth_fill.mesh.size.y = maxf(0.001, height * fraction)
@@ -2724,9 +2723,9 @@ func _refresh_depth() -> void:
 func _set_depth_at(y: float) -> void:
 	var span := _depth_span()
 	var fraction := (y - span.x) / (span.y - span.x)
-	var strength := DepthStrength.from_fraction(fraction, _depth_track_maximum())
+	var strength := DepthStrength.video_from_fraction(fraction) if _depth_boost_available() else DepthStrength.from_fraction(fraction, _depth_maximum())
 	if _depth_boost_available() and _depth_boost and y > span.y:
-		strength = DepthStrength.clamp_value(DepthStrength.MAX + (y - span.y) / BOOST_HEIGHT * (DepthStrength.VIDEO_MAX - DepthStrength.MAX), DepthStrength.VIDEO_MAX)
+		strength = DepthStrength.clamp_value(DepthStrength.VIDEO_NORMAL + (y - span.y) / BOOST_HEIGHT * (DepthStrength.VIDEO_MAX - DepthStrength.VIDEO_NORMAL), DepthStrength.VIDEO_MAX)
 	if fraction < 0.02: strength = 0.0 # Small bottom dead zone makes Off easy to reach.
 	var level := roundi(strength * 100)
 	if level == _depth_sent: return
@@ -3256,7 +3255,7 @@ func _draw_modes() -> void:
 ## fisheye) and ChromaKey. They exclude each other; tapping the lit one turns it off. Hardly anyone
 ## uses ChromaKey, so its settings open in a side panel only while it is on.
 const PASSTHROUGH_LEFT := 0.315
-const CHROMA_PANEL_SIZE := Vector2(0.62, 0.40)
+const CHROMA_PANEL_SIZE := Vector2(0.62, 0.48)
 
 func _passthrough_chip_width() -> float:
 	return maxf(0.14, maxf(text_width("Alpha", TEXT_AUX), text_width("ChromaKey", TEXT_AUX)) + 0.04)
@@ -3277,7 +3276,12 @@ func _draw_passthrough_modes(top: float, chip_width: float, packed_projection: b
 	if bool(_state.get("chroma_requested", false)): _buttons.back().base_color = SELECTED
 	_tips[MODE_CHROMA] = I18n.t("Stop recording to change passthrough" if _state.get("chroma_recording_blocked", false) else "Chroma key passthrough")
 
-## Opens beside the mode panel, top edges aligned: screen colour, then the three keying sliders.
+## The video mode popup again, as the eyedropper found it.
+func open_modes() -> void:
+	_mode_open = true
+	refresh()
+
+## Opens beside the mode panel, top edges aligned: the colour to take out, then the three keying sliders.
 func _draw_chroma_panel(top_right: Vector2) -> void:
 	var size := CHROMA_PANEL_SIZE
 	var centre := Vector2(top_right.x + 0.02 + size.x / 2.0, top_right.y - size.y / 2.0)
@@ -3287,24 +3291,38 @@ func _draw_chroma_panel(top_right: Vector2) -> void:
 	add_child(panel)
 	_decorations.append(panel)
 	var available := bool(_state.get("chroma_available", false))
-	var blue := str(_state.get("chroma_preset", "green")) == "blue"
-	var y := centre.y + size.y / 2.0 - 0.07
-	for i in 2:
-		var target := MODE_CHROMA_BLUE if i == 1 else MODE_CHROMA_GREEN
-		_button(target, _fit_title(I18n.t("Blue screen" if i == 1 else "Green screen"), "", 0.18, TEXT_BODY), Vector2(centre.x + (0.14 if i == 1 else -0.14), y), Vector2(0.27, 0.07), available)
+	var current := str(_state.get("chroma_preset", "green"))
+	var limits: Vector2 = ChromaMemory.similarity_limits(current)
+	var picked: Variant = _state.get("chroma_picked")
+	var y := centre.y + size.y / 2.0 - 0.06
+	var colors := [[MODE_CHROMA_GREEN, "Green screen", Color(0.0, 0.8, 0.25)], [MODE_CHROMA_BLUE, "Blue screen", Color(0.0, 0.35, 1.0)],
+		[MODE_CHROMA_BLACK, "Black backdrop", Color.BLACK], [MODE_CHROMA_PICK, "Pick a color", picked]]
+	for i in colors.size():
+		var target: int = colors[i][0]
+		var usable := available and (target != MODE_CHROMA_PICK or bool(_state.get("chroma_active", false)))
+		_button(target, _fit_title(I18n.t(colors[i][1]), "", 0.18, TEXT_BODY), Vector2(centre.x + (0.14 if i % 2 == 1 else -0.14), y - 0.078 * (i / 2)), Vector2(0.27, 0.07), usable)
 		var node: MeshInstance3D = _buttons.back().node
 		node.get_child(0).position.x = 0.02
-		var swatch := _quad(Vector2(0.03, 0.03), Vector3(-0.095, 0, 0.004), Color(0.0, 0.35, 1.0) if i == 1 else Color(0.0, 0.8, 0.25), 13)
-		swatch.material_override.set_shader_parameter("corner_radius", 0.008)
-		node.add_child(swatch)
-		if (i == 1) == blue: _buttons.back().base_color = SELECTED
+		if MODE_CHROMA_COLORS[target] == current: _buttons.back().base_color = SELECTED
+		if colors[i][2] == null:
+			_icon("eyedropper", Vector3(-0.095, 0, 0.004), 0.034, UiTheme.color("label"), node)
+			continue
+		# A thin light edge keeps a dark colour visible on the dark button.
+		for layer in [[0.034, MUTED, 13, 0.009], [0.030, colors[i][2], 14, 0.008]]:
+			var swatch := _quad(Vector2.ONE * layer[0], Vector3(-0.095, 0, 0.004), layer[1], layer[2])
+			swatch.material_override.set_shader_parameter("corner_radius", layer[3])
+			node.add_child(swatch)
+		if target == MODE_CHROMA_PICK: # still the eyedropper: another tap picks again
+			_icon("eyedropper", Vector3(-0.095, 0, 0.006), 0.024, Color.BLACK if colors[i][2].get_luminance() > 0.4 else Color.WHITE, node).material_override.render_priority = 15
+	_tips[MODE_CHROMA_PICK] = I18n.t("Point at the film's background to take its color out")
+	y -= 0.078
 	var geometry := {
 		"title_x": centre.x - 0.285, "title_size": TEXT_BODY,
 		"value_x": centre.x + 0.005, "value_size": TEXT_AUX,
 		"left": centre.x + 0.03, "width": 0.18, "hit": 0.05, "height": 0.06,
 		"thickness": 0.007, "knob": 0.021, "reset_x": centre.x + 0.26, "reset_size": 0.046
 	}
-	var rows := [[MODE_CHROMA_SIMILARITY, "chroma_similarity", "Similarity", Vector3(5.0, 90.0, 1.0)],
+	var rows := [[MODE_CHROMA_SIMILARITY, "chroma_similarity", "Similarity", Vector3(limits.x * 100.0, limits.y * 100.0, 1.0)],
 		[MODE_CHROMA_SMOOTHNESS, "chroma_smoothness", "Edge smoothness", Vector3(1.0, 35.0, 1.0)],
 		[MODE_CHROMA_DESPILL, "chroma_despill", "Despill", Vector3(0.0, 100.0, 1.0)]]
 	for row in rows:
@@ -3843,7 +3861,7 @@ func _choice_tile(target: int) -> bool:
 func _settings_key() -> String:
 	return str([_state.get("cast", {}), _state.get("disc_menu_session", false)]) + str([_state.get("source_uri", ""), _state.get("has_video", false),
 		_state.get("portrait_requested", false), _state.get("alpha_requested", false), _state.get("flat_passthrough_requested", false), _state.get("portrait_auto", true), _state.get("portrait_enhanced", false),
-		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthModel.KEY, DepthModel.OWN), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
+		_state.get("playback_mode", "single"), _state.get("seek_mode", "speed"), _state.get("hdr_to_sdr", HdrToSdr.ON), _state.get("depth_render", "stretch"), _state.get(DepthEyes.KEY, DepthEyes.DEFAULT), _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT), _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT), _state.get(DepthMotion.KEY, DepthMotion.DEFAULT), _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT), DepthFullSize.applies(_state.get("media_format")), _state.get(DepthModel.KEY, DepthModel.OWN), _state.get(DepthBackend.KEY, DepthBackend.GPU), _state.get("depth_text_protection", true), _state.get("stereo", false), _state.get("geometry", 0),
 		_state.get("show_status_info", true), _state.get("show_fps", false), _state.get("alpha_keep_background", false), _state.get("viewing_eye", 0), _state.get("swap_eyes", false), _state.get("stereo_focus_mode", 0), _state.get("subtitle_follow_view", false),
 		_state.get("spatial_metadata", {}), _state.get("spatial_auto_disparity", true),
 		_state.get("auto_vertical_available", false), _state.get("auto_vertical", false),
@@ -3894,6 +3912,8 @@ func _setting_choices(operation: String) -> Dictionary:
 			return DepthEdgeSteady.choice(bool(_state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT)))
 		"depth_edge_fade":
 			return DepthEdgeFade.choice(bool(_state.get("depth_edge_fade", DepthEdgeFade.DEFAULT)))
+		"depth_eyes":
+			return DepthEyes.choice(_state.get(DepthEyes.KEY, DepthEyes.DEFAULT))
 		"depth_motion":
 			return DepthMotion.choice(_state.get(DepthMotion.KEY, DepthMotion.DEFAULT))
 		"depth_full_size":
@@ -4201,8 +4221,8 @@ func _activate(target: int) -> void:
 	if target == DEPTH_BOOST:
 		if not _depth_hand.is_empty() or not _depth_open or not _can_depth() or not _depth_boost_available(): return
 		_depth_boost = not _depth_boost
-		if not _depth_boost and _state.get("depth_requested", false) and float(_state.get("depth_strength", 0.0)) > DepthStrength.MAX:
-			depth_strength_requested.emit(DepthStrength.MAX)
+		if not _depth_boost and _state.get("depth_requested", false) and float(_state.get("depth_strength", 0.0)) > DepthStrength.VIDEO_NORMAL:
+			depth_strength_requested.emit(DepthStrength.VIDEO_NORMAL)
 			depth_strength_committed.emit()
 		refresh()
 		return
@@ -4231,7 +4251,7 @@ func _activate(target: int) -> void:
 	if _state.get("spatial_video", false) and (target in range(MODE_PROJECTION, MODE_EAC + 1) \
 		or target in [MODE_STEREO, MODE_STEREO + 1, MODE_STEREO + 3, MODE_STEREO + 4, MODE_STEREO + 5, MODE_STEREO + 6, MODE_FS3D] \
 		or target in range(MODE_LENS, MODE_LENS + LENS_FOVS.size()) or target == MODE_PACKED \
-		or target in [MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL]): return
+		or target in [MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL, MODE_CHROMA_BLACK, MODE_CHROMA_PICK]): return
 	if choices.action(target): return
 	if target >= EYE_BUFFER_NOTE and target < EYE_BUFFER_NOTE + 1000: return
 	bookmarks.reset()
@@ -4338,6 +4358,7 @@ func _activate(target: int) -> void:
 			_set_subtitle_detail(group)
 			refresh(); return
 		if target in [SPEECH_OPEN, SPEECH_BACK]:
+			if target == SPEECH_BACK and choices.back(): return
 			choices.reset()
 			_speech_open = target == SPEECH_OPEN
 			if not _speech_open: setting_requested.emit("listening_model", "dismiss")
@@ -4370,7 +4391,7 @@ func _activate(target: int) -> void:
 		_toggle_depth_slider()
 		return
 	_close_depth_slider()
-	if target not in [MODE, MODE_PACKED, MODE_REUSE, MODE_RECHECK, MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL] \
+	if target not in [MODE, MODE_PACKED, MODE_REUSE, MODE_RECHECK, MODE_CHROMA, MODE_CHROMA_GREEN, MODE_CHROMA_BLUE, MODE_CHROMA_SIMILARITY, MODE_CHROMA_SMOOTHNESS, MODE_CHROMA_DESPILL, MODE_CHROMA_BLACK, MODE_CHROMA_PICK] \
 		and (target < MODE_PROJECTION or target >= MODE_LENS + LENS_FOVS.size()):
 		_mode_open = false
 	if target != 109:
@@ -4394,9 +4415,13 @@ func _activate(target: int) -> void:
 		if not _supports_native_passthrough() or not _state.get("chroma_available", false): return
 		action_requested.emit("chroma_key")
 		refresh()
-	elif target in [MODE_CHROMA_GREEN, MODE_CHROMA_BLUE]:
+	elif target == MODE_CHROMA_PICK:
+		if not _supports_native_passthrough() or not _state.get("chroma_active", false): return
+		action_requested.emit("chroma_pick") # the menus step aside for it
+		if visible: refresh()
+	elif MODE_CHROMA_COLORS.has(target):
 		if not _supports_native_passthrough() or not _state.get("chroma_requested", false): return
-		setting_requested.emit("chroma_preset", "blue" if target == MODE_CHROMA_BLUE else "green")
+		setting_requested.emit("chroma_preset", MODE_CHROMA_COLORS[target])
 		refresh()
 	elif _lit_modes.has(target):
 		action_requested.emit("lock_mode")
@@ -4567,7 +4592,8 @@ func _surface_color(button: Dictionary, color: Color) -> Color:
 	if button.target == 104 and button.enabled and not hovered and _state.get("alpha_requested", false): return UiTheme.color("selected")
 	if button.target == _depth_icon_target() and button.enabled:
 		var active: bool = _state.get("depth_requested", false) or _state.get("native_stereo", false)
-		return SELECTED if active else (_hover_fill(button, UiTheme.color("muted_hover")) if hovered else button.base_color)
+		if hovered: return color if active else _hover_fill(button, UiTheme.color("muted_hover"))
+		return SELECTED if active else button.base_color
 	if button.target == DEPTH_OFF and button.enabled: return _hover_fill(button, UiTheme.color("danger_hover")) if hovered else button.base_color
 	if button.target == 111 and button.enabled and not hovered and _audio_open: return SELECTED
 	return color
@@ -4615,7 +4641,7 @@ func _enabled(operation: String) -> bool:
 		"depth_strength": return _can_depth()
 		"depth_render": return has_video
 		"depth_edge_steady": return has_video and _state.get("depth_render", "stretch") == "stretch"
-		"depth_edge_fade": return has_video
+		"depth_edge_fade", "depth_eyes": return has_video
 		"depth_motion": return has_video
 		"depth_full_size": return has_video and DepthFullSize.applies(_state.get("media_format"))
 		"depth_model", "depth_backend": return has_video
@@ -4654,6 +4680,7 @@ func _caption_text(operation: String) -> String:
 		"video_auto_3d": return "On" if _state.get("video_auto_3d", false) else "Off"
 		"depth_edge_steady": return "On" if _state.get("depth_edge_steady", DepthEdgeSteady.DEFAULT) else "Off"
 		"depth_edge_fade": return "On" if _state.get("depth_edge_fade", DepthEdgeFade.DEFAULT) else "Off"
+		"depth_eyes": return DepthEyes.caption(_state.get(DepthEyes.KEY, DepthEyes.DEFAULT))
 		"depth_motion": return DepthMotion.caption(_state.get(DepthMotion.KEY, DepthMotion.DEFAULT))
 		"depth_full_size": return "On" if _state.get(DepthFullSize.KEY, DepthFullSize.DEFAULT) else "Off"
 		"depth_model": return DepthModel.caption(str(_state.get(DepthModel.KEY, DepthModel.OWN)))
@@ -4750,7 +4777,7 @@ const HOLD_CHOICE_KEYS := ["picture_upscale", "picture_denoise", "picture_interp
 	"picture_mono_style", "picture_mono_grain",
 	# Subtitle options that change how the captions look or sit on the picture.
 	"subtitle_follow_view", "subtitle_direction", "subtitle_style", "subtitle_pgs_tint", "subtitle_line", "subtitle_below_screen", "subtitle_eye", "subtitle_backdrop",
-	"depth_edge_steady", "depth_edge_fade"]
+	"depth_edge_steady", "depth_edge_fade", "depth_eyes"]
 ## Subtitle sliders that move or restyle the captions on the picture clear the menu the same way.
 const HOLD_SUBTITLE_KEYS := ["subtitle_horizontal_position", "subtitle_vertical_position", "subtitle_position", "subtitle_distance",
 	"subtitle_flat_position", "subtitle_size", "subtitle_transparency", "subtitle_pop_out"]
@@ -5006,10 +5033,12 @@ func _placement_rows(upright: bool) -> Array:
 	if _state.get("spatial_video", false) and _state.get("spatial_metadata", {}).has("horizontal_fov_degrees"):
 		rows.append([func(y: float) -> void: cards.link(SPATIAL_FOV, I18n.t("Match spatial video capture FOV"), y, "", "", bool(_state.get("spatial_fov_available", false))), 2])
 	rows.append([func(y: float) -> void: _adjustment_row(450, "screen_distance", "Screen distance", Vector3(Surface.DISTANCE_LIMITS.x, Surface.DISTANCE_LIMITS.y, 0.1), y), 1])
+	rows.append([_draw_screen_push, 2])
 	rows.append([func(y: float) -> void:
-		_adjustment_row(451, "screen_scale", "Screen size", Vector3(Surface.SCALE_LIMITS.x * 100, Surface.SCALE_LIMITS.y * 100, 5), y)
+		_adjustment_row(451, "screen_scale", "Screen size", Vector3(Surface.SCALE_LIMITS.x * 100, float(_state.get("screen_scale_limit", Surface.SCALE_LIMITS.y)) * 100, 5), y)
 		# The measured size reads as the second line of the row's name.
-		_screen_measurement = _label("", Vector3(cards.left + cards.PAD, y - 0.018, 0.004), TEXT_AUX)
+		_measurement_drop = minf(0.018, cards.pitch * 0.22) # closer together where the rows are low
+		_screen_measurement = _label("", Vector3(cards.left + cards.PAD, y - _measurement_drop, 0.004), TEXT_AUX)
 		_screen_measurement.modulate = MUTED
 		_screen_measurement.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT, 1])
 	return rows
@@ -5030,6 +5059,16 @@ func _draw_eye_level(y: float) -> void:
 		_button(SCREEN_EYE_LEVEL + index, I18n.t(["Cinema view", "Centered"][index]), Vector2(index * 0.17, y), Vector2(0.16, 0.05))
 		_tips[SCREEN_EYE_LEVEL + index] = I18n.t("Cinema view places your eyes about one-third up the screen; Centered aligns them with its center. You can also hold Grip and drag to adjust the height.")
 	_end_segments(EYE_LEVELS.size())
+
+func _draw_screen_push(y: float) -> void:
+	_row_name("When pushed away", y)
+	for index in 2:
+		_button(SCREEN_PUSH + index, I18n.t(["Gets smaller", "Gets larger"][index]), Vector2(index * 0.17, y), Vector2(0.16, 0.05))
+		_tips[SCREEN_PUSH + index] = I18n.t("Gets smaller: like a real screen carried away. Gets larger: like a bigger cinema screen farther off; pulling it back returns its size. For videos and pictures.")
+	_end_segments(2)
+
+func _mark_screen_push(button: Dictionary) -> void:
+	if button.target in [SCREEN_PUSH, SCREEN_PUSH + 1]: _mark_choice(button, (button.target == SCREEN_PUSH + 1) == bool(_state.get("screen_push_grows", false)))
 
 ## Joins the choices drawn last at the end of their row.
 func _end_segments(count: int, most: float = 0.44) -> void:
@@ -5471,6 +5510,11 @@ func _leaves_layer(key: String) -> bool:
 	if _state.get("picture_quality_available", false) and (_state.get("picture_quality", false) or key in EYE_BUFFER_GRADES): return false
 	return key in EYE_BUFFER_GRADES or not _state.get("grade_on_layer", true)
 
+## Each colour's sliders start elsewhere (file_chroma_key_memory.gd).
+func _chroma_default(name: String) -> float:
+	var values: Dictionary = _state.get("chroma_defaults", {})
+	return float(values.get(name, ChromaMemory.defaults()[name])) * 100.0
+
 func _adjustment_default(key: String) -> Variant:
 	if key == "cabin_screen_distance": return _state.cabin_distance_range.y
 	if key == "cinema_picture_size" and _state.get("cabin_distance_range", Vector3.ZERO) != Vector3.ZERO: return 85.0
@@ -5486,7 +5530,7 @@ func _adjustment_default(key: String) -> Variant:
 		"screen_curve": 0.0,
 		"view_horizontal": 0.0, "view_vertical": 0.0, "view_zoom": 0.0,
 		"screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0,
-		"chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0,
+		"chroma_similarity": _chroma_default("similarity"), "chroma_smoothness": _chroma_default("smoothness"), "chroma_despill": _chroma_default("despill"),
 		"stereo_horizontal": 0.0, "stereo_vertical": 0.0, "stereo_size": 0.0, "stereo_focus": FOCUS_DEFAULT, "space_lock_distance": 1.0}.get(key)
 
 func _activate_slider_reset(target: int) -> bool:
@@ -5573,7 +5617,7 @@ func _refresh_adjustments() -> void:
 		var size: Vector2 = _state.get("screen_dimensions", Vector2.ZERO)
 		_screen_measurement.text = "%.2f × %.2f m" % [size.x, size.y] if size.x > 0 and size.y > 0 else ""
 		if cards.on() and _adjust_rows.has(451):
-			_adjust_rows[451].heading.position.y = _screen_measurement.position.y + (0.018 if _screen_measurement.text.is_empty() else 0.033)
+			_adjust_rows[451].heading.position.y = _screen_measurement.position.y + _measurement_drop * (1.0 if _screen_measurement.text.is_empty() else 1.85)
 	for button in _buttons:
 		if button.target >= ROTATION_PRESET and button.target < ROTATION_PRESET + ROTATION_ANGLES.size():
 			var rotation := float(_state.get("screen_rotation", 0.0))
@@ -5582,11 +5626,12 @@ func _refresh_adjustments() -> void:
 			button.base_color = SELECTED if _state.get("screen_preset", "") == ScreenPresets.ITEMS[button.target - SCREEN_PRESET].id else button.get("fill", TILE)
 		if button.target >= SCREEN_EYE_LEVEL and button.target < SCREEN_EYE_LEVEL + EYE_LEVELS.size():
 			_mark_choice(button, is_equal_approx(float(_state.get("screen_eye_level", 0.5)), EYE_LEVELS[button.target - SCREEN_EYE_LEVEL]))
+		_mark_screen_push(button)
 	var values: Dictionary = _state.get("grade_values", Grade.DEFAULTS)
 	for row in _adjust_rows.values():
 		var distance: bool = row.key in ["subtitle_distance", "screen_distance", "cabin_screen_distance", "portrait_distance"]
 		var position: bool = row.key == "subtitle_position"
-		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": _adjustment_default("cinema_picture_size"), "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0, "chroma_similarity": 55.0, "chroma_smoothness": 10.0, "chroma_despill": 55.0, "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
+		var defaults := {"screen_curve": 0.0, "screen_scale": 100.0, "cinema_picture_size": _adjustment_default("cinema_picture_size"), "screen_rotation": 0.0, "playback_speed": 1.0, "alpha_fps": float(_state.get("alpha_fps_default", 30)), "alpha_feather": 100.0, "alpha_shrink": 40.0, "chroma_similarity": _chroma_default("similarity"), "chroma_smoothness": _chroma_default("smoothness"), "chroma_despill": _chroma_default("despill"), "stereo_horizontal": 0.0, "stereo_vertical": 0.0}
 		defaults["bar_transparency"] = 14.0
 		defaults["danmaku_transparency"] = 0.0
 		defaults["picture_sharpness"] = 50.0
@@ -5702,6 +5747,9 @@ func _activate_adjustment(target: int) -> void:
 		adjustment_requested.emit("screen_preset", ScreenPresets.ITEMS[target - SCREEN_PRESET].id)
 	elif _adjustment == "screen" and target >= SCREEN_EYE_LEVEL and target < SCREEN_EYE_LEVEL + EYE_LEVELS.size() and _state.get("screen_cinema", false):
 		adjustment_requested.emit("screen_eye_level", EYE_LEVELS[target - SCREEN_EYE_LEVEL])
+	elif _adjustment == "screen" and target in [SCREEN_PUSH, SCREEN_PUSH + 1]:
+		if (target == SCREEN_PUSH + 1) != bool(_state.get("screen_push_grows", false)):
+			adjustment_requested.emit("screen_push_grows", target == SCREEN_PUSH + 1)
 	elif _adjustment == "screen" and target in [SCREEN_CINEMA, SCREEN_CINEMA_OFF] and _state.get("has_video", false) and int(_state.get("geometry", 0)) == 0:
 		if (target == SCREEN_CINEMA) != bool(_state.get("screen_cinema", false)):
 			adjustment_requested.emit("screen_cinema", target == SCREEN_CINEMA)

@@ -97,7 +97,7 @@ func _valid_target() -> bool:
 	if job.is_empty() or int(job.epoch) != photo._cache_epoch or not is_equal_approx(float(job.strength), photo.depth_strength): return false
 	if job.key != "ready_texture" and not photo._requires_depth(int(job.index), job.entry.get("info", {})): return false
 	if not is_equal_approx(float(job.get("convergence", 0.35)), photo.DepthPosition.convergence(photo.depth_position)): return false
-	if int(job.get("rotation", 0)) != photo._stereo_rotation(int(job.index)): return false
+	if int(job.get("rotation", 0)) != photo._stereo_rotation(int(job.index)) or int(job.get("eyes", 0)) != photo._depth_eyes(int(job.index)): return false
 	var entry: Dictionary = job.entry
 	var id := int(entry.get("id", 0))
 	if id == photo._display_request:
@@ -150,7 +150,7 @@ func pump() -> bool:
 				or (chained and at == _chain_index and photo.resource_budget.can_continue(WORK_BYTES, bytes))
 			if not _reserve(bytes, at) or not admitted: break
 			job = {"entry":entry,"index":at,"holder":stage[0],"key":stage[1],"image":image,"row":0,"level":0,
-				"epoch":photo._cache_epoch,"strength":photo.depth_strength,"convergence":photo.DepthPosition.convergence(photo.depth_position),"rotation":photo._stereo_rotation(at)}
+				"epoch":photo._cache_epoch,"strength":photo.depth_strength,"convergence":photo.DepthPosition.convergence(photo.depth_position),"rotation":photo._stereo_rotation(at),"eyes":photo._depth_eyes(at)}
 			if current: photo._display_result = result
 			return _step()
 	return false

@@ -321,6 +321,16 @@ func check_cast() -> void:
 	net.dlna_receiver_detach()
 	player.cast_token = 0
 
+## What the funnel of a server offers, and the films that carry what was ticked in it.
+func funnel(body: Dictionary,capabilities: Dictionary) -> void:
+	check("genres" in capabilities.get("facets",[]) and "tags" in capabilities.get("facets",[]),"The server's filters are known")
+	for pair in [["genres","Drama"],["tags","Sea"]]:
+		var offered := await wait_result(net.media_server_request(JSON.stringify(body.merged({"action":"candidates","kind":pair[0],"q":"","page":1},true))))
+		check(offered.get("entries",[]).map(func(row): return [row.id,row.name])==[[pair[1],pair[1]]],"Offered "+str(pair[0]))
+	for tag in ["Sea","Night"]:
+		var found := await wait_result(net.media_server_request(JSON.stringify(body.merged({"action":"browse","mode":"scenes","page":1,"q":"","library_id":"","genres":["Drama"],"tags":[tag]},true))))
+		check(found.get("entries",[]).size()==int(tag=="Sea") and int(found.get("total",-1))==int(tag=="Sea"),"Films of both: "+tag)
+
 ## A film of a season is followed by the next number, however the server lists them.
 ## The performers starred on the server: read, starred, listed, and the star taken off again.
 func performers(body: Dictionary,capabilities: Dictionary,kept: bool) -> void:
@@ -371,6 +381,89 @@ func pictures(id: String) -> void:
 	viewer.close_image()
 	check(viewer._pc_kept.is_empty() and viewer._pc_ahead.is_empty(),"Nothing fetched is left")
 	viewer.queue_free()
+
+class Kept extends "res://pcvr/photo_originals.gd":
+	var taken := 0
+	func take(uri: String) -> Dictionary:
+		var found := super(uri)
+		if not found.is_empty(): taken += 1
+		return found
+
+## A picture seen once opens from this PC the next time, unless it changed there or may not be remembered.
+func kept(row: Dictionary,label: String) -> void:
+	var store := Kept.new()
+	store.place = "user://kept-"+net._id()
+	net.originals = store
+	net.set_photo_originals_limit(64)
+	var look := func(item: Dictionary,private := false) -> bool:
+		var viewer := preload("res://pcvr/photo.gd").new()
+		root.add_child(viewer)
+		viewer.cast_source = weakref(net)
+		if private: viewer.ephemeral_uri = item.uri
+		viewer.open_image(item.uri,item.title,[item])
+		var end := Time.get_ticks_msec()+8000
+		while (viewer.loading or not viewer._texture) and viewer.error.is_empty() and Time.get_ticks_msec()<end: await process_frame
+		var shown: bool = viewer._texture!=null and viewer._texture.get_width()==320
+		viewer.close_image()
+		viewer.queue_free()
+		store.shutdown()
+		return shown
+	check(await look.call(row,true) and store.bytes_kept()==0,label+": a private picture leaves nothing")
+	check(await look.call(row) and store.bytes_kept()>0 and store.taken==0,label+": viewed, then kept")
+	var size := store.bytes_kept()
+	check(JSON.parse_string(net.photo_cache_usage()).original_bytes==size,label+": counted in the settings")
+	check(await look.call(row) and store.taken==1,label+": opens from this PC")
+	var names := DirAccess.get_files_at(store.place)
+	check(names.size()==1 and not names[0].contains("photo") and not names[0].contains("picture"),label+": its name says nothing "+str(names))
+	var again := Kept.new() # the next start
+	again.place = store.place
+	again.set_limit(1<<26)
+	again.shutdown()
+	check(again.bytes_kept()==size,label+": found again after a restart")
+	var changed := row.merged({"size":int(row.get("size",0))+1},true) if int(row.get("size",0))>0 else row.merged({"modified":5000,"size":size+1},true)
+	check(await look.call(changed) and store.taken==1,label+": changed there, so fetched")
+	await look.call(row)
+	net.clear_photo_cache() # "Clear all caches"
+	check(store.bytes_kept()==0 and DirAccess.get_files_at(store.place).is_empty(),label+": cleared")
+	await look.call(row)
+	net.set_photo_originals_limit(0)
+	store.shutdown()
+	check(DirAccess.get_files_at(store.place).is_empty(),label+": off keeps nothing")
+	net.originals = preload("res://pcvr/photo_originals.gd").new()
+
+const SMALL := "UklGRsoAAABXRUJQVlA4IL4AAADwBQCdASooABgAP5m+0GA5MKklqqwDIDMJbGd7S13GHHPinWQsOAk2SBQ/oz0IQgbBc3/f6yF6rgD+ubtIhY25HcwxzKd8M+Ee5xJ/KOlGmDAeuMBoGsCAWgrHTNoX5H8oRv3C7vtvAfKEfYqkAMv7ubz00utlkX1nThCQMtDLS7kpYxbszTlHLwFsV++o39B9u9M1JFhb06ouhOsQJY9zB1zhrHAu9bPoYEYWips+R3z4cRIoivKVG1IWAAAA" # a WebP, as Quark's are
+
+## The small picture a drive already has of a film stands for it in the list.
+func drive_pictures(cloud: String) -> void:
+	var found: Dictionary = net._cloud.page({"path":"/"+cloud,"subtitle":false,"folder_id":"","order":"source","orders":["source"],"fallback":false,"offset":0,"page_size":48},{"offset":0,"next_offset":-1,"total":2,"page_size":48,"items":[
+		{"name":"a.mp4","id":"7","folder":false,"size":9,"modified":5000,"created":0,"thumb":true},
+		{"name":"b.mp4","id":"8","folder":false,"size":9,"modified":5000,"created":0}]})
+	check(found.entries.map(func(r): return r.get("thumb",false))==[true,false],"Only a film with one says so")
+	var item := {"uri":found.entries[0].uri,"kind":"video","thumb":true,"cloud_id":"7","size":9,"modified":5000}
+	var settle := func(wanted: Dictionary) -> Array:
+		var ticket := net.local_thumbnail_request(JSON.stringify(wanted))
+		var end := Time.get_ticks_msec()+12000
+		var reply: Dictionary = JSON.parse_string(net.local_thumbnail_state(ticket))
+		while reply.state=="reading" and Time.get_ticks_msec()<end:
+			await process_frame
+			reply = JSON.parse_string(net.local_thumbnail_state(ticket))
+		return [reply,net.local_thumbnail_take(ticket)]
+	var account: Dictionary = net._saved[cloud]
+	net._saved[cloud] = account.merged({"provider":"quark_open","mount":"/"+"0".repeat(36)},true)
+	var asked: Array = await settle.call(item)
+	net._saved[cloud] = account
+	check(asked[0].state=="temporary","One that is not listed any more is asked for again later "+str(asked[0]))
+	var real: Callable = net._apart.fetch_small
+	net._apart.fetch_small = func(_item: Dictionary,callback: Callable) -> int:
+		callback.call_deferred({"result":"ready","picture":SMALL})
+		return 1
+	var shown: Array = await settle.call(item)
+	check(shown[0].state=="ready" and int(shown[0].size)==9 and int(shown[0].modified)==5000 and not shown[0].has("facts") and shown[1].size()>100,"Drawn "+str(shown[0]))
+	net._apart.fetch_small = func(_item: Dictionary,callback: Callable) -> int:
+		callback.call_deferred({"result":"none"})
+		return 1
+	check((await settle.call(item))[0].state=="missing","The drive has none")
+	net._apart.fetch_small = real
 
 func run() -> void:
 	port = OS.get_cmdline_user_args()[0]
@@ -436,11 +529,13 @@ func run() -> void:
 		var poster := await wait_result(net.media_server_request(JSON.stringify(body)))
 		check(poster.get("picture") is Image and poster.picture.get_width() == 320,"In-memory cover")
 		await pictures(id)
+		if provider=="emby": await kept({"uri":"medialib://%s/photo/picture1"%id,"title":"Pair","kind":"image"},"Server")
 		for enabled in [true,false]:
 			var star := await wait_result(net.media_server_request(JSON.stringify(body.merged({"action":"favorite","favorite":enabled},true))))
 			check(star.get("favorite")==enabled,"Server favorite")
 		var stars := await wait_result(net.media_server_request(JSON.stringify(body.merged({"action":"browse","favorites":true},true))))
 		check(stars.get("entries",[]).size()==1 and stars.entries[0].container,"Series favorites across libraries")
+		if provider=="emby": await funnel(body,home.capabilities)
 		await performers(body,home.capabilities,provider!="fnos")
 		await play(uri)
 		var deadline := Time.get_ticks_msec()+3000
@@ -463,6 +558,7 @@ func run() -> void:
 		check(listing.get("entries",[]).size() == 1 and listing.entries[0].container,"Depth and origin")
 		var folder := await wait_result(net.media_cloud_browse("/" + cloud + "/sub",false))
 		await search(cloud,folder)
+		await drive_pictures(cloud)
 		refused(cloud)
 		if not folder.get("entries",[]).is_empty():
 			var uri: String = folder.entries[0].uri
@@ -487,6 +583,7 @@ func run() -> void:
 				check(viewer._texture!=null and viewer._texture.get_width()==320 and viewer.error.is_empty(),"WebDAV decoded texture")
 				viewer.close_image()
 				viewer.queue_free()
+				await kept(photos[0],"Drive")
 		else: check(false,"No DAV media")
 		var other := Network.new()
 		other.catalog = net.catalog

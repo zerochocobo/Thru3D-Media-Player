@@ -59,3 +59,7 @@ P512, P640 and P768 use square inputs of 512, 640 and 768 pixels respectively. S
 New screenshots, recordings and loop clips go to `user_data/Captures`. Existing files stay where they are. Mounted drives such as CloudDrive2 support previews and full-length transcription and translation. Saving subtitles alongside a video creates a new file and never overwrites an existing one.
 
 Saved A–B clips start at point A. Clips from stereo or 180°/360° videos include format metadata so other players can recognize the layout.
+
+Play local and SMB videos in reverse from the playback controls. Reverse playback mutes audio and hides subtitles and comments. For discrete surround output, configure Windows for 5.1 or 7.1 speakers first, then enable speaker output in the player.
+
+For Enhanced photo-to-3D models, point `THRU3D_MNN_SOURCE` at the MNN 3.6.1 source tree and make CMake and Ninja available on PATH. See `tools/pcvr/portrait.py`. Supply the portrait model separately.

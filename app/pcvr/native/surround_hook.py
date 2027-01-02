@@ -4,10 +4,10 @@ import shutil
 
 
 def apply(src, patch):
-    for name in ("pcvr_surround.h", "pcvr_room.h", "pcvr_sound.inc", "headphone_surround.h", "room_stage.h", "room_sound.h", "scene_sound.h", "surround_ears.h", "surround_ears_people.h"):
+    for name in ("pcvr_surround.h", "pcvr_speakers.h", "pcvr_room.h", "pcvr_sound.inc", "headphone_surround.h", "room_stage.h", "room_sound.h", "scene_sound.h", "surround_ears.h", "surround_ears_people.h"):
         shutil.copyfile(Path(__file__).with_name(name), src / name)
     patch(src, "video_decoder.h", [
-        ('#include "pcvr_io.h"', '#include "pcvr_io.h"\n#include "pcvr_surround.h"'),
+        ('#include "pcvr_io.h"', '#include "pcvr_io.h"\n#include "pcvr_surround.h"\n#include "pcvr_speakers.h"'),
         ("    SwrContext *swr_context = nullptr;", """    SwrContext *swr_context = nullptr;
     pcvr::FilmSound surround;
     String surround_told; // by the scripts
@@ -78,6 +78,8 @@ def apply(src, patch):
         ("        int mixed = mix_audio(sample_count, audio_frame->get_sample_data(), 0);", """        // Here and not when it was decoded: the speakers stay where they are while the head turns.
         PackedFloat32Array ears = audio_frame->get_sample_data();
         if (!film_sound.passes(audio_frame->placed)) film_sound.play(audio_frame->placed, sample_count, ears.ptrw());
+        if (!audio_frame->placed.speakers.empty()) pcvr::SpeakerLine::shared().put(audio_frame->placed.speakers.data(), ears.ptrw(), sample_count);
+        else pcvr::SpeakerLine::shared().rest(sample_count);
         int mixed = mix_audio(sample_count, ears, 0);"""),
         ("    if (texture.is_valid() && decoder.is_valid()) publish_cache();", """    if (texture.is_valid() && decoder.is_valid()) publish_cache();
     if (texture.is_valid() && decoder.is_valid()) {

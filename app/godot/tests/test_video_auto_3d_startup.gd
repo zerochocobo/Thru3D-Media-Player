@@ -17,6 +17,11 @@ class Host extends TransitionTest.Host:
 	func external_playback_poll() -> String:
 		var result := external_request.duplicate(); external_request.clear()
 		return JSON.stringify(result)
+	var offers: Array[bool] = []
+	var offer_taken := true
+	func external_playback_offer(wanted: bool) -> bool:
+		offers.append(wanted)
+		return offer_taken
 	func mpv_supported() -> bool: return true
 	func set_mpv_video_layer(enabled: bool) -> void: layers.append(enabled)
 	func open_mpv_video(uri: String, at: int, stereo: bool, _profile: String, alpha: bool, _vulkan: bool,
@@ -216,6 +221,30 @@ func check_external_entry(output: String) -> void:
 		var saved := ConfigFile.new()
 		check(saved.load(main.settings_path) == OK and preload("res://scripts/depth_sweep.gd").load_enabled(saved) == sweeping, "The 3D sweep-in choice is remembered: %s" % sweeping)
 		check(video.depth_sweep == sweeping and main._library_settings().depth_sweep == sweeping, "It applies to the playing video and shows in the settings")
+	# Whether other apps are offered this player. Saved only once Android took it.
+	for step in [[false, true, false], [true, false, false], [true, true, true]]:
+		host.offer_taken = step[1]
+		main._on_setting_changed("external_videos", step[0])
+		var kept := ConfigFile.new(); kept.load(main.settings_path)
+		check(host.offers.back() == step[0] and bool(kept.get_value("library", "external_videos", true)) == step[2], "The choice for other apps' videos reaches Android and is kept as it took it: %s" % [step])
+		var settings: Dictionary = main._library_settings()
+		var shown: Array = library._file_browsing_settings_rows(settings).filter(func(row): return row.get("key") == "external_videos")
+		check(shown.size() == 1 and shown[0].value == step[2], "The switch shows what is in force: %s" % [step])
+		settings.external_videos = null
+		check(library._file_browsing_settings_rows(settings).all(func(row): return row.get("key") != "external_videos"), "Without that in the system there is no switch")
+	# What was turned away before a video could open is in the diagnostic log, and opens nothing.
+	var event_log := preload("res://scripts/diagnostic_log.gd")
+	var usual_log: String = event_log.path
+	event_log.path = output.path_join("refused.jsonl")
+	var before_refusal := host.opens.size()
+	host.external_request = {"refused": [{"code": "INVALID_HOST", "source_scheme": "http", "at": 5}]}
+	main._external_video_poll_ms = 0; main._poll_external_video()
+	var logged := FileAccess.get_file_as_string(event_log.path)
+	check(host.opens.size() == before_refusal and logged.contains("external_video_refused") and logged.contains("INVALID_HOST"), "A refused request is logged and opens nothing")
+	host.external_request = {"uri": "externalvideo://after-refusal/video", "title": "Video", "temporary": true, "start_ms": 1234, "refused": [{"code": "INVALID_URI"}]}
+	main._external_video_poll_ms = 0; main._poll_external_video()
+	check(video.local_uri == "externalvideo://after-refusal/video" and FileAccess.get_file_as_string(event_log.path).contains("INVALID_URI"), "A video that comes with an older refusal still opens")
+	event_log.path = usual_log
 	# Exercise saved projection preferences through the production external poll and real first pairs.
 	main._on_setting_changed("video_auto_3d", false)
 	for layer in [false, true]:

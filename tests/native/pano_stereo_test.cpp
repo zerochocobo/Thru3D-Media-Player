@@ -107,18 +107,31 @@ int main(int argc, char** argv) {
     bool pole = true;
     for (int x = 0; x < w; ++x) pole &= pair[x] == colour[x] && pair[w + x] == colour[x];
     check(pole, "the top row has no parallax");
+    // One eye moving alone: the other is the picture itself, the moving one what both eyes give at twice the strength.
+    std::vector<uint32_t> alone(pair.size());
+    pano_ods_pair(colour.data(), w, h, near.data(), nw, nh, 2.f, pair.data(), 3);
+    for (int eyes = 1; eyes < 3; ++eyes) {
+        pano_ods_pair(colour.data(), w, h, near.data(), nw, nh, 1.f, alone.data(), 3, eyes);
+        bool still = true, moving = true;
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            const size_t left = static_cast<size_t>(y) * w * 2 + x, moved = left + (eyes == 1 ? 0 : w), other = left + (eyes == 1 ? w : 0);
+            still &= alone[other] == colour[static_cast<size_t>(y) * w + x]; moving &= alone[moved] == pair[moved];
+        }
+        check(still, "the eye that does not move sees the picture itself");
+        check(moving, "the eye that moves alone moves twice as far");
+    }
     // Reconstruct independently decoded source strips (including wrapped halo pixels).
     // Compare both eyes of each tile with a full panorama rendered at the same resolution.
-    for (const float strength : {0.f, 0.25f, 2.f}) {
-        pano_ods_pair(colour.data(), w, h, near.data(), nw, nh, strength, pair.data(), 1);
+    for (const float strength : {0.f, 0.25f, 2.f}) for (int eyes = 0; eyes < 3; ++eyes) {
+        pano_ods_pair(colour.data(), w, h, near.data(), nw, nh, strength, pair.data(), 1, eyes);
         bool matches = true;
         for (int y = 0; y < h; y += 47) for (int x = 0; x < w; x += 71) {
             const int tw = std::min(71, w - x), th = std::min(47, h - y);
-            const int margin = pano_tile_margin(w, h, y, th, strength), stride = tw + 2 * margin;
+            const int margin = pano_tile_margin(w, h, y, th, strength, eyes), stride = tw + 2 * margin;
             std::vector<uint32_t> strip(stride * th), tile(tw * th * 2);
             for (int j = 0; j < th; ++j) for (int i = 0; i < stride; ++i)
                 strip[j * stride + i] = colour[(y + j) * w + (w + x - margin + i) % w];
-            pano_ods_tile(strip.data(), w, h, x, y, tw, th, margin, near.data(), nw, nh, strength, tile.data());
+            pano_ods_tile(strip.data(), w, h, x, y, tw, th, margin, near.data(), nw, nh, strength, tile.data(), eyes);
             for (int j = 0; j < th; ++j) for (int eye = 0; eye < 2; ++eye) for (int i = 0; i < tw; ++i) {
                 uint32_t a = tile[(2 * j + eye) * tw + i], b = pair[((y + j) * 2 + eye) * w + x + i];
                 for (int channel = 0; channel < 4; ++channel, a >>= 8, b >>= 8)

@@ -6,20 +6,20 @@ import org.json.JSONObject
 
 class ListeningPolicyTest {
     @Test fun liveStretchesBecomeLinesWithoutBreathOrDecoderLoops() {
-        fun stretch(seconds: Double,vararg pieces: List<Pair<String,Boolean>>)=JSONObject().put("seconds",seconds).put("words",
-            JSONArray(pieces.map {piece->JSONArray(piece.map {(text,join)->JSONObject().put("text",text).put("start",0.1).put("end",0.2).put("join",join)})}))
+        fun stretch(seconds: Double,text: String)=JSONObject().put("seconds",seconds).put("text",text)
         fun lines(language: String,vararg stretches: JSONObject)=ListeningPolicy.live(JSONArray(stretches.toList()),language)
-        // Words are spaced unless the recognizer joins them, also across the pieces of one stretch.
-        assertEquals(listOf("Hello, it's me."),lines("en",stretch(2.0,listOf("Hello," to false,"it" to false,"'s" to true),listOf("me." to false))))
-        assertEquals(listOf("你好吗"),lines("zh",stretch(1.0,listOf("你" to false,"好" to true,"吗" to true))))
+        // A line begins like a sentence, in every script that has capitals; a number stays as it is.
+        assertEquals(listOf("Hello, it's me.","«Écoute.","20th floor"),lines("fr",stretch(2.0,"hello, it's me."),stretch(1.0,"«écoute."),stretch(1.0,"20th floor")))
+        assertEquals(listOf("Что?"),lines("ru",stretch(1.0,"что?")));assertEquals(listOf("გამარჯობა"),lines("ka",stretch(1.0,"გამარჯობა")))
+        assertEquals(listOf("İyi misin"),lines("tr",stretch(1.0,"iyi misin")));assertEquals(listOf("Ija"),lines("sr-Cyrl",stretch(1.0,"ija")))
+        assertEquals(listOf("你好吗"),lines("zh",stretch(1.0," 你好吗 ")))
         // One line for each stretch, in order; what is only breath says nothing.
-        assertEquals(listOf("はい。","行こう"),lines("ja",stretch(1.0,listOf("はい。" to false)),stretch(1.0,listOf("あ。" to false)),
-            stretch(1.0,listOf("んっ、あぁ…" to false)),stretch(1.0,listOf("あぁ" to false,"行こう" to false))))
-        assertTrue(lines("ja",stretch(.6,listOf("ここまでとても長い文は話せません" to false))).isEmpty())
+        assertEquals(listOf("はい。","行こう"),lines("ja",stretch(1.0,"はい。"),stretch(1.0,"あ。"),stretch(1.0,"んっ、あぁ…"),stretch(1.0,"あぁ 行こう")))
+        assertTrue(lines("ja",stretch(.6,"ここまでとても長い文は話せません")).isEmpty())
         // Other languages keep their interjections, and every language loses a stuck decoder.
-        assertEquals(listOf("Ah."),lines("en",stretch(1.0,listOf("Ah." to false))))
-        assertTrue(lines("en",stretch(4.0,List(8) {"again" to false})).isEmpty())
-        assertTrue(lines("en",stretch(1.0,listOf("…" to false))).isEmpty());assertTrue(lines("en").isEmpty())
+        assertEquals(listOf("Ah."),lines("en",stretch(1.0,"Ah.")))
+        assertTrue(lines("en",stretch(4.0,List(8) {"again"}.joinToString(" "))).isEmpty())
+        assertTrue(lines("en",stretch(1.0,"…")).isEmpty());assertTrue(lines("en").isEmpty())
     }
 
     @Test fun ephemeralCaptionsCannotEnableDiskCacheWithoutAMediaIdentity() {
@@ -98,7 +98,7 @@ class ListeningPolicyTest {
     }
     @Test fun japaneseBreathChunksAndGarbageRatesAreDropped() {
         fun cleaned(text: String,seconds: Double=3.0)=ListeningPolicy.clean(ListeningPolicy.Cue(1.0,1.0+seconds,text),"ja")?.text
-        // Shapes seen from Moonshine on Silero segments of Japanese films.
+        // Shapes seen from a recognizer on Silero segments of Japanese films.
         assertEquals("なんか、新しいとこ気持ちいい",cleaned("なんか、新しいとこ気持ちいい ふぅ ふぅー ふぅー"))
         assertEquals("いただきます。",cleaned("うん いただきます。"))
         assertNull(cleaned("ああああああああ"))

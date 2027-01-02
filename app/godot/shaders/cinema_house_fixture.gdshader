@@ -5,6 +5,9 @@ uniform vec3 tint : source_color = vec3(1.0);
 uniform float cinema_light_mix : hint_range(0.0, 1.0) = 1.0;
 // Aisle lights stay visible during the film, only much dimmer.
 uniform float lights_off_level : hint_range(0.0, 1.0) = 0.0;
+// The line of light along the steps shares its finish with the lamps overhead. Below this height (x, metres)
+// it keeps a little light (y) for the stairs once the house is dark.
+uniform vec2 step_line = vec2(0.0);
 // A pleated lamp shade between these heights glows most beside its bulb.
 uniform vec2 shade_span = vec2(0.0);
 // Where a pleated shade stands (x, z) and how many pleats run round it.
@@ -18,7 +21,7 @@ void vertex() {
 }
 
 void fragment() {
-	float level = mix(lights_off_level, 1.0, cinema_light_mix);
+	float level = mix(at.y < step_line.x ? step_line.y : lights_off_level, 1.0, cinema_light_mix);
 	if (shade_span.y > shade_span.x) {
 		float rise = (at.y - shade_span.x) / (shade_span.y - shade_span.x) - 0.35;
 		level *= 1.28 - 1.4 * rise * rise;

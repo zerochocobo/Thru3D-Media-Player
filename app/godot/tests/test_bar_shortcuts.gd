@@ -61,7 +61,7 @@ func film(changes := {}) -> Dictionary:
 	return Demo.video_state().merged({"mirror_axes": Vector2i.ZERO, "audio_tracks": 2, "audio_track_id": 1, "narration_available": true,
 		"audio_options": [{"value": -1, "label": "Auto"}, {"value": 1, "label": "English", "suffix": " · 5.1"}, {"value": 2, "label": "Deutsch"}, {"value": 0, "label": "Off"}],
 		"subtitle_options": [{"id": 4, "title": "Signs", "codec": "subrip"}], "color_grade": {"preset": "Warm"},
-		"bar_shortcuts": {"reverse": "", "frame": true, "rotate": true, "reset": true, "seek_step_seconds": 5}}, true).merged(changes, true)
+		"bar_shortcuts": {"reverse": "", "frame": true, "rotate": true, "reset": true, "seek_step_seconds": 5, "preview": "", "preview_chosen": true}}, true).merged(changes, true)
 
 func registry() -> void:
 	var known := Bindings.new()
@@ -140,6 +140,19 @@ func placed() -> void:
 		check(not button.is_empty() and not button.enabled and button.get("hover_disabled", false), "reverse rests in More: " + why)
 		check(menu._tips[id_of("video.reverse")].ends_with(I18n.t(why if not why.is_empty() else "Unavailable for this video")), "and says why: " + str(menu._tips.get(id_of("video.reverse"))))
 		check(not click(menu, id_of("video.reverse")) and events.is_empty(), "pressed, it does nothing")
+	# A preview can be taken back only where the user set one, and a film that cannot give one says why.
+	for case in [[{"preview": "", "preview_chosen": false}, true, false], [{"preview": "This video's poster comes from its server"}, false, false]]:
+		state[0] = film({"bar_shortcuts": case[0]})
+		var slots := EMPTY.duplicate(); slots[0] = "video.set_preview"; slots[1] = "video.auto_preview"
+		menu.ui_prefs.toolbar = slots
+		menu._reset_navigation(); menu._forget_recent(); menu.refresh()
+		check(target(menu, id_of("video.set_preview")).enabled == case[1] and target(menu, id_of("video.auto_preview")).enabled == case[2], "the preview buttons rest where they cannot act: " + str(case[0]))
+		if not case[1]: check(menu._tips[id_of("video.set_preview")].ends_with(I18n.t(case[0].preview)), "and say why: " + str(menu._tips[id_of("video.set_preview")]))
+		check(menu._tips[id_of("video.auto_preview")].ends_with(I18n.t("No preview picture of your own is set")), "nothing to take back")
+		menu.ui_prefs.toolbar = EMPTY.duplicate()
+		menu._reset_navigation(); menu._forget_recent(); menu.refresh(); menu._activate(Player.MORE)
+		check(target(menu, id_of("video.set_preview")).get("enabled", false) == case[1] and not target(menu, id_of("video.set_preview")).is_empty(), "looked for in More, it is there either way")
+		if not case[1]: check(menu._tips[id_of("video.set_preview")].ends_with(I18n.t(case[0].preview)), "and says why there")
 	# A place at hand that cannot act for a moment stays under the ray.
 	state[0] = film()
 	menu.ui_prefs.toolbar = EMPTY.duplicate()
@@ -153,7 +166,8 @@ func placed() -> void:
 	check(target(menu, id_of("video.frame_forward")).get("enabled", false), "and is back with the film")
 	# States: marked like a chosen page, and redrawn when a key changed them.
 	for case in [["video.mute", {"volume": 0}], ["video.mirror", {"mirror_axes": Vector2i(1, 0)}], ["video.space_lock", {"geometry": 1, "space_lock": true}],
-			["video.eyes", {"stereo": true, "swap_eyes": true}], ["video.narration", {"narration_enabled": true}], ["video.reverse", {"reversing": true}]]:
+			["video.eyes", {"stereo": true, "swap_eyes": true}], ["video.narration", {"narration_enabled": true}], ["video.reverse", {"reversing": true}],
+			["video.set_preview", {"bar_shortcuts": {"preview": "", "preview_chosen": true}}]]:
 		var slots := EMPTY.duplicate()
 		slots[0] = case[0]
 		menu.ui_prefs.toolbar = slots
@@ -161,6 +175,7 @@ func placed() -> void:
 		var before: Dictionary = case[1].duplicate()
 		for key in before:
 			if key not in ["geometry", "stereo"]: before.erase(key)
+		if case[0] == "video.set_preview": before = {"bar_shortcuts": {"preview": "", "preview_chosen": false}}
 		state[0] = film(before)
 		menu.refresh()
 		check(target(menu, id_of(case[0])).base_color.a == 0.0, case[0] + " is quiet while off")
@@ -609,6 +624,26 @@ func played() -> void:
 	main.ran.clear()
 	menu._activate(id_of("video.rotate"))
 	check(main.ran.is_empty(), "a VR film has no quarter turns")
+	# The picture on show as the film's preview, and back: each button does it, says it and follows it.
+	const Fixtures := preload("res://tests/test_layer_thumbnail.gd")
+	var bridge := Fixtures.BridgeProbe.new(); bridge.pending = 0
+	video.platform = bridge; video.geometry = 0; video._apply_geometry()
+	var pair := {"session_id": 7, "slot_token": 9, "color_target": "layer", "pts_us": 12000000, "source_epoch": 1, "width": 1920, "height": 1080}
+	video.media.state = "playing"; video.media.last_pair = pair; video._waiting_first = false; video._pending_revision = {}
+	video._binding = Fixtures.BindingProbe.new(); video._binding.bind(ShaderMaterial.new(), pair); video.video_layer_shown = true
+	menu.ui_prefs.toolbar = ["video.set_preview", "video.auto_preview", "", "", "", "", "", ""]
+	menu.refresh()
+	check(target(menu, id_of("video.set_preview")).enabled and not target(menu, id_of("video.auto_preview")).enabled, "a film on show can give its preview")
+	menu._activate(id_of("video.set_preview"))
+	for frame in 4: await process_frame
+	menu.refresh_values()
+	check(main.ran.back() == "set_preview" and bridge.requests.size() == 1 and menu.quick.look("video.set_preview").on and target(menu, id_of("video.auto_preview")).enabled, "the button sets the preview")
+	check(menu._status.text == "Preview picture set", "and says so: " + menu._status.text)
+	menu._activate(id_of("video.auto_preview"))
+	for frame in 2: await process_frame
+	menu.refresh_values()
+	check(main.ran.back() == "auto_preview" and not menu.quick.look("video.set_preview").on and menu._status.text == "Automatic preview restored", "the other one takes it back: " + menu._status.text)
+	video.media.last_pair = {}; video._binding = preload("res://scripts/pair_texture_binding.gd").new()
 	main.ui_prefs.layout = "classic"
 	check(not main._menu_state().has("bar_shortcuts"), "the classic bar is not asked for them")
 	main.recent_menu.free(); menu.free(); video.free(); main.free()
@@ -621,7 +656,7 @@ func run() -> void:
 	quality()
 	images()
 	room()
-	played()
+	await played()
 	await pictured()
 	for failure in failures: push_error(failure)
 	print("Bar shortcuts: %d checks, %d failures" % [checks, failures.size()])

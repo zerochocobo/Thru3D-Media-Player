@@ -10,8 +10,9 @@ var palettes: Array = []
 
 func _note(menu: Node3D, name: String) -> void:
 	for palette: String in palettes:
-		if CUSTOM.has(palette): Colors.set_custom(CUSTOM[palette]); Colors.use(Colors.CUSTOM)
-		else: Colors.use(palette)
+		if CUSTOM.has(palette): Colors.set_custom(CUSTOM[palette]); Colors.use(Colors.CUSTOM, false)
+		elif CUSTOM.has(palette.trim_suffix("+glass")): Colors.set_custom(CUSTOM[palette.trim_suffix("+glass")]); Colors.use(Colors.CUSTOM, true)
+		else: Colors.use(palette.trim_suffix("+glass"), palette.ends_with("+glass"))
 		menu.refresh()
 		for hovered in [false, true]:
 			walked += 1
@@ -29,7 +30,7 @@ func _player(layout: String) -> void:
 		"screen_dimensions": Vector2(3.2, 1.8), "audio_options": range(1, 7).map(func(i): return {"value": i, "label": "Audio %d" % i}),
 		"audio_track_id": 1, "narration_available": true, "narration_enabled": true, "listening_available": true, "listening_model_available": true, "listening_source": "ja", "listening_target": "zh-Hans", "subtitle_task_supported": true,
 		"subtitle_options": range(1, 7).map(func(i): return {"id": i, "title": "Subtitle %d" % i, "selected": i == 2}), "subtitle_track": 2, "hand_lock_available": true,
-		"video_width_px": 3840, "media_format": {"width": 3840, "height": 2160}, "spatial_video": true, "spatial_metadata": {"horizontal_fov_degrees": 60, "horizontal_disparity": 0.02}, "listening_model": "moonshine"}, true)
+		"video_width_px": 3840, "media_format": {"width": 3840, "height": 2160}, "spatial_video": true, "spatial_metadata": {"horizontal_fov_degrees": 60, "horizontal_disparity": 0.02}, "listening_model": "tinyasr"}, true)
 	var menu := Player.new()
 	menu.state_provider = func(): return state
 	root.add_child(menu)
@@ -179,12 +180,14 @@ func _pages(layout: String) -> void:
 func run() -> void:
 	I18n.use("en")
 	var arguments := OS.get_cmdline_user_args()
-	for name in ["default", "pearl", "sand", "jade", "ocean", "dusk", "dark", "light"]:
-		if arguments.is_empty() or name in arguments: palettes.append(name)
-	for layout in ["classic", "modern"]:
+	for name in ["default", "pearl", "sand", "jade", "ocean", "dusk", "smoke", "mist", "dark", "light"]:
+		for look in [name, name + "+glass"]:
+			if arguments.is_empty() or look in arguments: palettes.append(look)
+	# Glass is the modern layout's: walking only glass leaves the classic one out.
+	for layout in ["modern"] if palettes.all(func(name): return name.ends_with("+glass")) else ["classic", "modern"]:
 		_player(layout); _photo(layout); _settings(layout)
 		await _pages(layout)
-	Colors.set_custom({}); Colors.use("default")
+	Colors.set_custom({}); Colors.use("default", false)
 	check(walked > 400, "the walk reaches the panels")
 	checks += walked
 	for key in seen: check(false, "%s (%d alike)" % [seen[key].text, seen[key].count])

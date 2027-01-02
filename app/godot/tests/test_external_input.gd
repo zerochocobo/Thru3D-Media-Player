@@ -34,6 +34,33 @@ static func axis(index: JoyAxis, value: float) -> InputEventJoypadMotion:
 	var event := InputEventJoypadMotion.new(); event.axis = index; event.axis_value = value
 	return event
 
+class KeyboardField extends RefCounted:
+	var text := "name"
+	var revision := 1
+	func system_keyboard_draft() -> String:
+		return JSON.stringify({"ready": true, "revision": revision, "text": text, "caret": text.length(), "anchor": text.length()})
+
+## The system keyboard repeats the whole text as keys: they stop at main, before the key log, the bindings and the editor.
+func _check_keyboard_replay(main: Node) -> void:
+	var input: RefCounted = load("res://scripts/system_text_input.gd").new(main)
+	var field := KeyboardField.new()
+	input.draft_source = field
+	input.begin("file_rename", "name", 100, func(_value): pass, func(_value): pass, Callable(), Callable(), true)
+	input.editor.grab_focus()
+	var back := key(KEY_BACKSPACE)
+	check(not main._keyboard_replay(back), "Before the field has a text of its own a key is a key")
+	field.text = "name2"; field.revision = 2
+	var seen: int = main.controller_diagnostics.recent.size()
+	check(main._keyboard_replay(back) and main._keyboard_replay(key(KEY_BACKSPACE, false)), "Then the replay stops at main")
+	main.controller_diagnostics.replayed_key(back); main.controller_diagnostics.replayed_key(key(KEY_BACKSPACE, false))
+	check(main.controller_diagnostics.external_seen.get("keyboard/replay/Backspace") == 1 and main.controller_diagnostics.recent.size() == seen, "and is counted, not logged")
+	check(not main._keyboard_replay(key(KEY_ENTER)), "Enter is the viewer's own")
+	main.external_input.held["key:1"] = "right_hand/by_button"
+	check(not main._keyboard_replay(key(KEY_BACKSPACE, false)), "A release goes on while an external key holds a button")
+	main.external_input.held.clear()
+	input.cancel()
+	check(not main._keyboard_replay(back), "Without a field open nothing is taken")
+
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	model()
@@ -187,6 +214,7 @@ func integration() -> void:
 	main._release_external()
 	check(main.external_input.held.is_empty() and main.controller_diagnostics.recent.back().get("pressed") == false, "Pause releases every held external input")
 	main.focused = true
+	_check_keyboard_replay(main)
 	main.external_input.feed(key(KEY_UP))
 	check(main._stick(main.right_controller) == Vector2(0, 1) and main.external_input.slot_for("wheel:up") == "right_hand/stick_up"
 		and main.external_input.slot_for("wheel:down") == "right_hand/stick_down", "Existing right-hand arrow keys and both wheel directions work together at startup")

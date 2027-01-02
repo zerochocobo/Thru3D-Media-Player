@@ -61,6 +61,8 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         mirror.begin(ticket.epoch, !foreground, "AirPlay")
         mirror.size(airplayWidth, airplayHeight); mirror.audioFormat(airplayCodec, airplaySamples)
         context()?.let { AirplayReceiverService.active(it, true) }
+        // A mirror is read from the network as a film is, in its own window and in the player.
+        MediaRadio.shared(context())?.reading(mirror, true)
         return ticket.epoch
     }
     @Synchronized private fun endMirror(protocol: String, epoch: Long) {
@@ -69,6 +71,7 @@ internal class AirplayReceiver(private val context: () -> Context?, render: (Run
         trail.add("airplay mirror ended $summary")
         captions.configure("")
         mirror.detach(epoch)
+        MediaRadio.shared(context())?.reading(mirror, false)
         // In the background the locks stay for the short wait, or a sleeping headset would never finish it.
         context()?.let { AirplayReceiverService.active(it, leases.current != null || !foreground) }
         if (!foreground) { worker.removeCallbacks(idle); worker.postDelayed(idle, AirplayStandby.LINGER_MS) }

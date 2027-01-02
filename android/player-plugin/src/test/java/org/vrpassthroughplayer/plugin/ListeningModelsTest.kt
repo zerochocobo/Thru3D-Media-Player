@@ -10,10 +10,33 @@ import java.io.File
 class ListeningModelsTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun perLanguagePacksBelongOnlyToMoonshine() {
+    private fun repository(path: String) = JSONObject(File(generateSequence(File("").absoluteFile) { it.parentFile }
+        .first { File(it, "third_party/narration").isDirectory }, path).readText())
+
+    @Test fun everyListedLanguageHasAModelOfItsOwn() {
+        val catalog = repository("app/godot/i18n/listening_packs.json")
+        val seen = mutableMapOf<String, String>()
+        for (language in catalog.keys()) {
+            assertTrue(language, ListeningModels.supports(ListeningModels.BUILTIN, language))
+            val pack = ListeningModels.Pack.of(catalog, language)
+            assertTrue(language, pack.identity.matches(Regex("[a-f0-9]{64}")))
+            assertNull("$language repeats ${seen[pack.identity]}", seen.put(pack.identity, language))
+        }
+        // Only what the language uses counts: another joiner in the same model changes nothing.
+        val before = ListeningModels.Pack.of(catalog, "es").identity
+        val files = catalog.getJSONObject("es").getJSONObject("files")
+        files.put("joiner.it.onnx", JSONObject().put("bytes", 1).put("sha256", "0".repeat(64)))
+        assertEquals(before, ListeningModels.Pack.of(catalog, "es").identity)
+        files.getJSONObject("encoder.onnx").put("sha256", "0".repeat(64))
+        assertNotEquals(before, ListeningModels.Pack.of(catalog, "es").identity)
+        assertEquals("model_missing", runCatching { ListeningModels.Pack.of(catalog, "xx") }.exceptionOrNull()?.message)
+        for (bad in listOf("", "auto", "../ja", "JA", "zh-hans", "no-Bokmål")) assertFalse(bad, ListeningModels.supports(ListeningModels.BUILTIN, bad))
+    }
+
+    @Test fun perLanguagePacksBelongOnlyToTheSmallRecognizer() {
         val spec = ListeningTaskSpec("1".repeat(64), "file:///test", "film", "de", "zh-Hans", 20.0, 1,
             -1, false, 0.0, true, false)
-        for (lang in listOf("de", "es", "ar")) {
+        for (lang in listOf("de", "es", "ar", "sr-Cyrl", "kmr")) {
             val task = spec.copy(language=lang)
             assertEquals(task, ListeningTaskSpec.parse(task.json()))
             assertTrue(runCatching { ListeningTaskSpec.parse(task.copy(backend="sensevoice").json()) }.isFailure)
@@ -26,12 +49,12 @@ class ListeningModelsTest {
     @Test fun oldConfigsAndTasksAreBuiltinAndInvalidPairsAreRejected() {
         val json = JSONObject("""{"enabled":true,"language":"ja","lead":12}""")
         fun config() = ListeningPolicy.Config.parse(json.toString())
-        assertEquals("moonshine", config().backend)
+        assertEquals("tinyasr", config().backend)
         for (lang in listOf("auto", "ja", "zh", "ko", "en", "yue")) {
             json.put("language", lang).put("backend", "sensevoice")
             assertEquals(lang, config().language)
-            json.put("backend", "moonshine")
-            assertEquals(lang in listOf("ja", "zh", "en"), runCatching { config() }.isSuccess)
+            json.put("backend", "tinyasr")
+            assertEquals(lang != "auto", runCatching { config() }.isSuccess)
         }
         json.put("language", "ja").put("backend", "unknown")
         assertTrue(runCatching { config() }.isFailure)
@@ -39,7 +62,10 @@ class ListeningModelsTest {
             -1, false, 0.0, true, false, ListeningModels.senseId, "sensevoice")
         assertEquals(spec, ListeningTaskSpec.parse(spec.json()))
         val old = spec.json().apply { remove("model"); remove("backend") }
-        assertEquals("moonshine", ListeningTaskSpec.parse(old).backend)
+        assertEquals("tinyasr", ListeningTaskSpec.parse(old).backend)
+        // A film queued for the recognizer before this one goes on with this one, under its own identity.
+        val earlier = ListeningTaskSpec.parse(spec.json().put("backend", "moonshine").put("model", "b".repeat(64)))
+        assertEquals("tinyasr", earlier.backend); assertEquals("", earlier.model)
         old.put("listening", true)
         assertFalse(ListeningTaskPolicy.delegated(spec, old))
         assertEquals("playback_priority", ListeningTaskPolicy.blocked(spec, old, true, false, "playback"))

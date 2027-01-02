@@ -112,3 +112,4 @@ user_data/
 *.pdb
 *.msix
 *.dmp
+/android/player-plugin/src/main/assets/listening/test.wav

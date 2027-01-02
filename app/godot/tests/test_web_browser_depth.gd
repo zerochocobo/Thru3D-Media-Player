@@ -160,16 +160,16 @@ func run() -> void:
 	host.update_pointer("left",rail_end,rail_direction,true)
 	check(footer.knob.position.y > footer.RAIL.x + 0.15, "External strength knob visibly follows dragging")
 	host.release_pointer("left",rail_end,rail_direction,true)
-	check(not host.has_pointer_capture() and host.depth.strength > 0.8 and host.depth.strength<=1.0, "The normal video-style rail covers 0 to 100 percent")
+	check(not host.has_pointer_capture() and host.depth.strength > 1.6 and host.depth.strength<=2.0, "The normal video-style rail covers 0 to 200 percent")
 	var boost_button: Dictionary = footer._buttons.filter(func(b): return b.target==footer.BOOST)[0]
 	var boost_ray: Vector3 = boost_button.node.global_position+footer.global_basis.z.normalized()*.2
 	host.press_pointer("left",boost_ray,rail_direction,true);host.release_pointer("left",boost_ray,rail_direction,true)
 	check(footer.boosted and footer.boost_fill!=null, "The actual Boost button extends the rail with the video player's amber segment")
 	rail_end=footer.to_global(Vector3(footer.SLIDER_X,footer.RAIL.y+footer.BOOST_HEIGHT*.75,.2))
 	host.press_pointer("left",rail_origin,rail_direction,true);host.update_pointer("left",rail_end,rail_direction,true);host.release_pointer("left",rail_end,rail_direction,true)
-	check(host.depth.strength>1.7 and host.depth.strength<1.8 and footer.knob.position.y>footer.RAIL.y, "The added upper segment reaches enhanced strength beyond 100 percent")
+	check(host.depth.strength>2.7 and host.depth.strength<2.8 and footer.knob.position.y>footer.RAIL.y, "The added upper segment reaches enhanced strength beyond 200 percent")
 	footer._activate(footer.BOOST)
-	check(not footer.boosted and is_equal_approx(host.depth.strength,1.0), "Disabling Boost returns enhanced strength to 100 percent like the video player")
+	check(not footer.boosted and is_equal_approx(host.depth.strength,2.0), "Disabling Boost returns enhanced strength to 200 percent like the video player")
 	var off_ray: Vector3 = footer._buttons.filter(func(b): return b.target==footer.OFF)[0].node.global_position+footer.global_basis.z.normalized()*.2
 	var saved_strength: float = host.depth.strength
 	host.press_pointer("left",off_ray,rail_direction,true);host.release_pointer("left",off_ray,rail_direction,true);footer.sync()

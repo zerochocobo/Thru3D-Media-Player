@@ -12,6 +12,17 @@ struct PgsImage {
     int x = 0, y = 0, width = 0, height = 0, canvas_width = 0, canvas_height = 0;
     std::vector<uint8_t> rgba; // top-first, premultiplied RGBA; only the occupied crop
 };
+struct PgsCanvas { int width, height; };
+// The picture a caption is laid on, at most 1920 on a side. mpv keeps the letters' shape on it, so it
+// must have the shape of what one eye sees. A full-size 3D film packs two such pictures in a frame:
+// its owner says their shape (width / height). 0 is every other film, whose frame is the picture.
+inline PgsCanvas pgs_canvas(int width, int height, double eye_shape) {
+    const auto side = [](double value) { return std::max(1, static_cast<int>(std::lround(value))); };
+    if (std::isfinite(eye_shape) && eye_shape >= 0.1 && eye_shape <= 10.0)
+        return {side(std::min(1920.0, 1920.0*eye_shape)), side(std::min(1920.0, 1920.0/eye_shape))};
+    const double scale = std::min({1.0, 1920.0/width, 1920.0/height});
+    return {side(width*scale), side(height*scale)};
+}
 // Tint neutral (white/gray) ink in premultiplied RGBA. Black outlines and alpha
 // stay intact; a soft chroma gate preserves authored colored captions.
 void tint_pgs_rgba(std::vector<uint8_t>& rgba, uint32_t rgb);

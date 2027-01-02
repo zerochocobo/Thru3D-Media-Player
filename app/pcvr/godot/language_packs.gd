@@ -1,72 +1,45 @@
 extends "res://scripts/listening_packs.gd"
-## Keep the mobile catalog, progress, mirrors, cancellation and account-free
-## downloads. Extract only the pinned names under a fixed prefix beside the EXE.
-const OPTIONAL := ["de","es","ar"]
-## These come with the PC version.
-const BUNDLED := ["zh","ja","en"]
+## Three models come with the PC version, flat beside its programs. The others are downloaded as on a headset.
+const BUNDLED := ["en-ru-uk","ja","zh"]
+const FOLDER := "listening_live"
+## What the recognizer before this one left in the player's data.
+const EARLIER_LANGUAGES := ["de","es","ar"]
+var _programs: String
 
-func _name(code: String, key: String) -> String:
-	var base := directory
-	if code in BUNDLED and not OS.has_feature("editor"):
-		base = OS.get_executable_path().get_base_dir()
-	return base.path_join("moon-" + code + "-" + key)
+func _init(data: String, programs: String) -> void:
+	_programs = programs
+	super(data.path_join(FOLDER))
+
+static func bundled(code: String) -> bool: return model_of(code) in BUNDLED
+
+func _tidy() -> void:
+	var data := directory.get_base_dir()
+	for code: String in EARLIER_LANGUAGES:
+		for name: String in EARLIER_FILES:
+			for end in ["",".installing"]: _drop(data.path_join("moon-"+code+"-"+name+end))
+	for name in DirAccess.get_files_at(data):
+		if name.begins_with("moonshine-") and (name.ends_with(".zip") or name.ends_with(".zip.partial")): _drop(data.path_join(name))
+
+static func _drop(path: String) -> void:
+	if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 
 func installed(code: String) -> bool:
-	if code not in OPTIONAL and code not in BUNDLED: return false
-	for key: String in catalog[code].files:
-		var path := _name(code,key)
-		if not FileAccess.file_exists(path) or FileAccess.get_size(path) != int(catalog[code].files[key].bytes): return false
+	if not specs.has(code) or not bundled(code): return super(code)
+	var files: Dictionary = specs[code].files
+	for name: String in files:
+		var path := _programs.path_join("asr-"+model_of(code)+"-"+name)
+		if not FileAccess.file_exists(path) or FileAccess.get_size(path)!=int(files[name].bytes): return false
 	return true
 
-func _owned(code: String) -> Array:
-	if code not in OPTIONAL: return []
-	var archive := directory.path_join(str(catalog[code].file))
-	var paths := [archive,archive+".partial"]
-	for key: String in catalog[code].files:
-		var path := _name(code,key)
-		paths.append_array([path,path+".installing"])
-	return paths
+func start(code: String) -> bool: return not bundled(code) and super(code)
+func has_files(code: String) -> bool: return not bundled(code) and super(code)
+func remove(code: String) -> bool: return not bundled(code) and super(code)
 
-func has_files(code: String) -> bool:
-	return _owned(code).any(func(file): return FileAccess.file_exists(file))
-
-func remove(code: String) -> bool:
-	if busy() or code not in OPTIONAL: return false
-	for file: String in _owned(code):
-		if FileAccess.file_exists(file) and DirAccess.remove_absolute(file) != OK: return false
-	states.erase(code)
-	return true
-
-func _fetch(job: Dictionary, folder: String) -> Dictionary:
-	var code: String = job.slug
-	if code not in OPTIONAL: return {"error":"Download failed"}
-	var path := folder.path_join(str(job.file))+".partial"
-	var files: Dictionary = catalog[code].files
-	var required := int(job.bytes)
-	for item in files.values(): required += int(item.bytes)
-	var dir := DirAccess.open(folder)
-	if not dir or (dir.get_space_left()>0 and dir.get_space_left()<required): return {"error":"Not enough storage"}
-	for attempt in 2:
-		var outcome := _gather(job,path)
-		if not outcome.is_empty(): return outcome
-		if FileAccess.get_size(path)==int(job.bytes) and FileAccess.get_sha256(path)==job.sha256: break
-		if DirAccess.remove_absolute(path)!=OK or attempt==1: return {"error":"Downloaded file is damaged"}
-	var archive := ZIPReader.new()
-	if archive.open(path)!=OK: return {"error":"Downloaded file is damaged"}
-	for key: String in files:
-		if _stopped(): return {"cancelled":true}
-		if key!=key.validate_filename(): return {"error":"Downloaded file is damaged"}
-		var data := archive.read_file(key)
-		if data.size()!=int(files[key].bytes): return {"error":"Downloaded file is damaged"}
-		var temp := _name(code,key)+".installing"
-		var stream := FileAccess.open(temp,FileAccess.WRITE)
-		if not stream or not stream.store_buffer(data): return {"error":"Not enough storage"}
-		stream.close()
-		if FileAccess.get_sha256(temp)!=files[key].sha256: return {"error":"Downloaded file is damaged"}
-	archive.close()
-	if _stopped(): return {"cancelled":true}
-	for key: String in files:
-		var dest := _name(code,key)
-		if DirAccess.rename_absolute(dest+".installing",dest)!=OK: return {"error":"Download failed"}
-	DirAccess.remove_absolute(path)
-	return {"state":READY,"path":_name(code,"encoder.ort")}
+## Checked again by whoever starts the recognizer: {path: SHA-256} of what one language reads, nothing for what came with the player.
+static func downloads(data: String, code: String) -> Dictionary:
+	var found := {}
+	if bundled(code): return found
+	var spec: Dictionary = catalog[code]
+	for name: String in ["encoder.onnx","decoder.onnx","joiner."+str(spec.code)+".onnx"]:
+		found[data.path_join(FOLDER).path_join(model_of(code)).path_join(name)] = spec.files[name].sha256
+	return found

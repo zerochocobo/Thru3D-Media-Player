@@ -57,21 +57,16 @@ internal object ListeningPolicy {
     }
     /** The lines of a live stream (LiveCaptionNative.recognize), cleaned like those of films. */
     fun live(stretches: JSONArray,language: String): List<String> = (0 until stretches.length()).mapNotNull { index ->
-        val stretch=stretches.getJSONObject(index);val pieces=stretch.getJSONArray("words")
-        val line=StringBuilder()
-        for(p in 0 until pieces.length()) {
-            val words=pieces.getJSONArray(p)
-            for(w in 0 until words.length()) {
-                val word=words.getJSONObject(w)
-                if(line.isNotEmpty()&&!word.optBoolean("join"))line.append(' ')
-                line.append(word.optString("text"))
-            }
-        }
-        clean(Cue(0.0,stretch.getDouble("seconds"),line.toString().trim()),language)?.text
+        val stretch=stretches.getJSONObject(index)
+        heard(Cue(0.0,stretch.getDouble("seconds"),stretch.getString("text").trim()),language)?.text
     }
-    /** Languages whose look-ahead recognition uses Silero segments (measured on
-     * Japanese films, 2026-11-23); others keep Moonshine's streaming VAD. */
-    fun segmented(language: String)=language=="ja"
+    /** A line of the headset's small recognizer: it writes every stretch as if more came before, but each begins a
+     * sentence. Turkish and Azerbaijani have a capital i of their own. */
+    fun heard(cue: Cue,language: String): Cue? {
+        val first=cue.text.indexOfFirst {it.isLetterOrDigit()}
+        return clean(if(first<0)cue else cue.copy(text=cue.text.replaceRange(first,first+1,
+            cue.text[first].titlecase(java.util.Locale.forLanguageTag(language)))),language)
+    }
     fun failureState(stage: String, upstream: PlaybackFailure?): String = when {
         stage !in setOf("audio_open", "recognition") -> "listening_error"
         upstream?.sourceCode in setOf("cdn_connections_limited", "cdn_rate_limited") || upstream?.httpStatus in setOf(429,503) -> "source_busy"
@@ -83,7 +78,14 @@ internal object ListeningPolicy {
      * settings policy allows storing recognized text for this video. */
     data class Config(val enabled: Boolean=false,val language: String="ja",val lead: Int=12,val target: String="",
                       val media: String="",val persist: Boolean=false,val network: Boolean=true,
-                      val backend: String=ListeningModels.BUILTIN,val request: Long=0) {
+                      val backend: String=ListeningModels.BUILTIN,val request: Long=0,
+                      val service: String="",val stand: String="") {
+        /** The viewer's computer recognizes; [stand] is the headset's own model for when it does not answer, or empty. */
+        val remote get()=backend==ListeningModels.REMOTE
+        /** What has to be loaded again when it changes. */
+        val engine get()=if(remote)"$backend:$language:$service:$stand" else "$backend:$language"
+        /** Seconds to read ahead: whole pieces have to be sent and answered before they are due. */
+        val ahead get()=if(remote)maxOf(25,lead+12) else lead
         val translation get()=target.isNotEmpty() && target!=language && !(language=="zh"&&target=="zh-Hans")
         companion object {
             fun parse(value: String): Config {
@@ -93,9 +95,11 @@ internal object ListeningPolicy {
                 require(j.get("enabled") is Boolean && ListeningModels.supports(backend,j.getString("language")))
                 val lead=j.getDouble("lead");require(lead in setOf(8.0,12.0,20.0))
                 val target=j.optString("target","");require(target.length<=16&&target.all {it.isLetter()||it=='-'})
+                val service=j.optString("service");require(service.matches(Regex("[0-9a-f]{0,64}")))
+                val stand=j.optString("stand");require(stand.isEmpty()||stand!=ListeningModels.REMOTE&&ListeningModels.supports(stand,j.getString("language")))
                 val media=j.optString("media","");require(media.isEmpty()||media.matches(Regex("[0-9a-f]{64}")))
                 return Config(j.getBoolean("enabled"),j.getString("language"),lead.toInt(),target,
-                    media,j.optBoolean("persist",false)&&media.isNotEmpty(),j.optBoolean("network",true),backend,j.optLong("request"))
+                    media,j.optBoolean("persist",false)&&media.isNotEmpty(),j.optBoolean("network",true),backend,j.optLong("request"),service,stand)
             }
         }
     }
@@ -107,7 +111,7 @@ internal object ListeningPolicy {
             fun parse(j: JSONObject): Cue? {
                 val a=j.optDouble("start");val b=j.optDouble("end");val text=j.optString("text").trim()
                 if(!a.isFinite()||!b.isFinite()||a<0||b<=a||b-a>15||text.isEmpty()||text.length>1000)return null
-                return Cue(a,b,text,j.optString("language").takeIf{it in ListeningModels.languages}.orEmpty())
+                return Cue(a,b,text,j.optString("language").takeIf{ListeningModels.names(it)}.orEmpty())
             }
         }
     }

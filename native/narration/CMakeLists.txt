@@ -20,8 +20,8 @@ set_target_properties(narration_avcodec PROPERTIES IMPORTED_LOCATION "${CMAKE_CU
 add_library(narration_swresample SHARED IMPORTED)
 set_target_properties(narration_swresample PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_LIST_DIR}/../../android/player-plugin/src/main/jniLibs/arm64-v8a/libswresample.so")
 enable_language(C)
-# Reuse the source tree pinned and verified by Build-ListeningRuntime.ps1.
-set(ASR_DEPS "${CMAKE_CURRENT_LIST_DIR}/../../tmp/moonshine-runtime-source/core/third-party")
+# Pinned and verified by tools/environment/prepare_speech_features.py.
+set(ASR_DEPS "${CMAKE_CURRENT_LIST_DIR}/../../tmp/speech-features")
 add_library(sense_features STATIC "${ASR_DEPS}/kissfft/kiss_fft.c" "${ASR_DEPS}/kissfft/kiss_fftr.c")
 foreach(unit feature-fbank feature-mfcc feature-raw-audio-samples whisper-feature feature-functions feature-window mel-computations online-feature rfft kaldi-math log)
     target_sources(sense_features PRIVATE "${ASR_DEPS}/kaldi-native-fbank/csrc/${unit}.cc")
@@ -30,7 +30,7 @@ target_include_directories(sense_features SYSTEM PUBLIC "${ASR_DEPS}" "${ASR_DEP
 target_compile_features(sense_features PRIVATE cxx_std_17)
 target_compile_options(sense_features PRIVATE -O2 -fvisibility=hidden)
 
-add_library(quest_narration SHARED sense_voice_bridge.cpp narration_jni.cpp subtitle_reader.cpp voice_encoder.cpp voice_segment.cpp voice_scan.cpp comic_ocr.cpp comic_ocr_jni.cpp text_detector.cpp text_detector_jni.cpp ort_environment_bridge.cpp speech_segmenter_bridge.cpp)
+add_library(quest_narration SHARED sense_voice_bridge.cpp narration_jni.cpp subtitle_reader.cpp voice_encoder.cpp voice_segment.cpp voice_scan.cpp comic_ocr.cpp comic_ocr_jni.cpp text_detector.cpp text_detector_jni.cpp ort_environment_bridge.cpp speech_segmenter_bridge.cpp transducer_bridge.cpp live_captions_jni.cpp)
 target_compile_features(quest_narration PRIVATE cxx_std_17)
 target_compile_options(quest_narration PRIVATE -O2 -fexceptions -fno-fast-math -Wall -Wextra -Werror)
 target_include_directories(quest_narration SYSTEM PRIVATE "${NARRATION_DEPS}" "${NARRATION_DEPS}/sentencepiece-0.2.1/src"
@@ -38,19 +38,9 @@ target_include_directories(quest_narration SYSTEM PRIVATE "${NARRATION_DEPS}" "$
 target_link_libraries(quest_narration PRIVATE narration_ort sense_features sentencepiece-static narration_avformat narration_avutil narration_avcodec narration_swresample log android)
 target_link_options(quest_narration PRIVATE "-Wl,-z,max-page-size=16384")
 
-add_library(listening_moonshine SHARED IMPORTED)
-set_target_properties(listening_moonshine PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_LIST_DIR}/../../android/player-plugin/src/main/jniLibs/arm64-v8a/libmoonshine.so")
-# Captions of screen mirroring: native/tinyasr, built by tools/environment/prepare_live_captions.py.
-set(LIVE_CAPTIONS "${CMAKE_CURRENT_LIST_DIR}/../../build/live-captions/libtinyasr.a")
-if(NOT EXISTS "${LIVE_CAPTIONS}")
-    message(FATAL_ERROR "Run tools/environment/prepare_live_captions.py")
-endif()
-add_library(live_captions STATIC IMPORTED)
-set_target_properties(live_captions PROPERTIES IMPORTED_LOCATION "${LIVE_CAPTIONS}")
-add_library(quest_listening SHARED listening_jni.cpp live_captions_jni.cpp)
+add_library(quest_listening SHARED listening_jni.cpp)
 target_compile_features(quest_listening PRIVATE cxx_std_17)
 target_compile_options(quest_listening PRIVATE -O2 -fexceptions -Wall -Wextra -Werror)
-target_include_directories(quest_listening SYSTEM PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/moonshine"
-    "${NARRATION_DEPS}/FFmpeg-094a2f8a2a5e7fa64736e067de224ce28fdf5979")
-target_link_libraries(quest_listening PRIVATE quest_narration listening_moonshine live_captions narration_ort narration_avformat narration_avutil narration_avcodec narration_swresample log android)
-target_link_options(quest_listening PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,libtinyasr.a" "-Wl,--gc-sections")
+target_include_directories(quest_listening SYSTEM PRIVATE "${NARRATION_DEPS}/FFmpeg-094a2f8a2a5e7fa64736e067de224ce28fdf5979")
+target_link_libraries(quest_listening PRIVATE quest_narration narration_ort narration_avformat narration_avutil narration_avcodec narration_swresample log android)
+target_link_options(quest_listening PRIVATE "-Wl,-z,max-page-size=16384")

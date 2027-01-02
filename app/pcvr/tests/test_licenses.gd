@@ -25,7 +25,7 @@ func _run() -> void:
 	var menu: Node = app.recent_menu
 	var listed: Array = JSON.parse_string(FileAccess.get_file_as_string("res://i18n/licenses.json"))
 	var ids := listed.map(func(entry): return entry.id)
-	check(ids.has("pcvr-ffmpeg") and ids.has("pcvr-onnx") and not ids.has("geckoview") and not ids.has("mnn"),"The components of this player")
+	check(ids.has("pcvr-ffmpeg") and ids.has("pcvr-onnx") and ids.has("mnn") and not ids.has("geckoview") and not ids.has("ncnn"),"The components of this player")
 	menu.tab = Menu.ABOUT_TAB
 	menu._activate(Menu.NAV_BASE+Menu.Section.SETTINGS)
 	menu.open_settings_page("licenses")

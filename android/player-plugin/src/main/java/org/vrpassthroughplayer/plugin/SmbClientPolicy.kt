@@ -36,6 +36,22 @@ internal object SmbClientPolicy {
     /** As playback_errors.gd says it for a film (smb_other_network). */
     const val OTHER_NETWORK = "The headset and this computer are not on the same network. Connect both to the same router, then try again."
 
+    /** As playback_errors.gd says it for a film (smb_share_missing). */
+    const val SHARE_MISSING = "This shared folder is no longer on the computer. Share it again there, or open the file from where it is now."
+
+    /** As playback_errors.gd says it for a film (smb_no_answer). */
+    const val NO_ANSWER = "This computer does not answer. Check that it is on and awake, and that its address has not changed, then try again."
+
+    private fun has(error: Throwable, status: Long) = generateSequence(error) { it.cause }.take(16).any {
+        it is SmbException && it.ntStatus == status.toInt()
+    }
+
+    /** KHNWN6GJ: BAD_NETWORK_NAME, the computer answers and shares nothing of that name. */
+    fun shareMissing(error: Throwable): Boolean = has(error, 0xC00000CC)
+
+    /** 3T4AYXQJ: ACCESS_DENIED, the sign-in was accepted and this file is kept from the account. */
+    fun fileDenied(error: Throwable): Boolean = has(error, 0xC0000022)
+
     /** The server could not read its own disk: a bad sector, a failing or sleeping USB disk. */
     fun driveError(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(16).any {
         it is SmbException && it.ntStatus in setOf(0xC0000185.toInt(), /* IO_DEVICE_ERROR */
@@ -44,10 +60,10 @@ internal object SmbClientPolicy {
             0xC000016A.toInt()) /* DISK_OPERATION_FAILED */
     }
 
-    /** The server answered that the file, its folder or the share is not there. */
+    /** The server answered that the file or its folder is not there. */
     fun missing(error: SmbException): Boolean = error.ntStatus in setOf(
         0xC0000034.toInt(), /* OBJECT_NAME_NOT_FOUND */ 0xC000003A.toInt(), /* OBJECT_PATH_NOT_FOUND */
-        0xC000000F.toInt(), /* NO_SUCH_FILE */ 0xC00000CC.toInt()) /* BAD_NETWORK_NAME */
+        0xC000000F.toInt(), /* NO_SUCH_FILE */)
 
     /** Accept a server or a direct share (including Windows UNC form). */
     fun address(value: String): String {

@@ -484,6 +484,50 @@ func _run() -> void:
 	host.max_image = Vector2i.ZERO
 	vlayer.runtime_image_size = Vector2i(8192, 4096)
 
+	# 4c2. Black backdrop and the eyedropper's colour, beside the two screens.
+	var black_uri := "file:///black_backdrop.mp4"
+	video.open_local(black_uri, "black_backdrop.mp4", 0, true)
+	_bind_mock_frame(video, video.media.session_id, 90)
+	video.set_chroma_key(true); video.set_chroma_preset("green")
+	var sent: PackedFloat32Array = host.draw_calls.back().params
+	check(sent.size() == 17 and sent[10] == 0.0 and is_equal_approx(sent[11], video.chroma.similarity) and is_equal_approx(sent[13], video.chroma.despill), "The green screen goes to the layer as before")
+	video.preview_chroma_parameter("chroma_similarity", 62.0); video.commit_chroma_key()
+	check(not video.set_chroma_preset("picked"), "No picked colour to go to yet")
+	check(video.set_chroma_preset("black"), "Switch to the black backdrop")
+	sent = host.draw_calls.back().params
+	check(sent[10] == 2.0 and is_equal_approx(sent[11], 0.06) and is_equal_approx(sent[13], 1.0) and sent[14] + sent[15] + sent[16] == 0.0, "Black goes to the layer as its own colour with its own narrow start")
+	check(is_equal_approx(video.chroma.default_values().similarity, 0.06), "Its sliders go back to its own start")
+	video.preview_chroma_parameter("chroma_similarity", 2.0); video.commit_chroma_key()
+	check(is_equal_approx(video.chroma.similarity, 0.02), "Black can be narrower than a screen")
+	video.set_chroma_preset("blue")
+	check(is_equal_approx(video.chroma.similarity, 0.62), "The screens find their own sliders again")
+	video.set_chroma_preset("black")
+	check(is_equal_approx(video.chroma.similarity, 0.02) and video.chroma_memory.lookup(black_uri).get("preset", "") == "black", "and black its own")
+	var before_pick: Dictionary = video.chroma.snapshot()
+	check(video.begin_key_pick(), "The eyedropper comes out")
+	sent = host.draw_calls.back().params
+	check(sent[11] < 0.0 and sent[13] == 0.0, "The film shows whole while its backdrop is looked for")
+	video.try_key_pick(Color(0.05, 0.5, 0.1), 0.0)
+	sent = host.draw_calls.back().params
+	check(sent[10] == 2.0 and is_equal_approx(sent[15], 0.5) and is_equal_approx(sent[11], 0.4), "A colour tried keys at once; a coloured one starts wide")
+	check(video.chroma_memory.lookup(black_uri).get("preset", "") == "black", "but is not remembered while only tried")
+	video.end_key_pick(false)
+	check(video.chroma.snapshot() == before_pick and host.draw_calls.back().params[10] == 2.0 and host.draw_calls.back().params[15] == 0.0, "B puts everything back")
+	video.begin_key_pick(); video.try_key_pick(Color(0.5, 0.5, 0.5), 0.12); video.end_key_pick(true)
+	check(is_equal_approx(video.chroma.similarity, 0.24), "An uneven backdrop starts wider (%s)" % video.chroma.similarity)
+	var held: Dictionary = video.chroma_memory.lookup(black_uri)
+	check(held.get("preset", "") == "picked" and held.get("color", "") == Color(0.5, 0.5, 0.5).to_html(false), "A colour kept is remembered with the film")
+	video.close_video()
+	video.open_local(black_uri, "black_backdrop.mp4", 0, true)
+	check(video.chroma_wanted() and video.chroma.preset == "picked" and video.chroma.picked.to_html(false) == Color(0.5, 0.5, 0.5).to_html(false) and is_equal_approx(video.chroma.similarity, 0.24),
+		"and comes back with it")
+	_bind_mock_frame(video, video.media.session_id, 91)
+	video.begin_key_pick()
+	video.set_chroma_key(false)
+	check(not video.chroma.picking() and not video.chroma.raw, "Turning ChromaKey off puts the eyedropper away")
+	check(video.chroma_memory._valid_value({"preset": "blue", "similarity": 0.5, "smoothness": 0.1, "despill": 0.5}) and not video.chroma_memory._valid_value({"preset": "picked", "similarity": 0.5, "smoothness": 0.1, "despill": 0.5}),
+		"Entries saved before stay valid; a picked colour needs its colour")
+
 	# 4d. The layer's GLSL and the eye-buffer shader carry the same keying arithmetic.
 	var header := FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://").path_join("../../native/xr-layer/chroma_glsl.h"))
 	var native_glsl := ""
@@ -498,8 +542,10 @@ func _run() -> void:
 	check(native_start >= 0 and eye_start >= 0 and eye_end > eye_start, "Both keying sources are found")
 	var squeeze := func(code: String) -> String:
 		var out := ""
-		for ch in code:
-			if not ch in [" ", "\t", "\r", "\n"]: out += ch
+		for line in code.split("\n"):
+			if line.strip_edges().begins_with("//"): continue
+			for ch in line:
+				if not ch in [" ", "\t", "\r"]: out += ch
 		return out
 	check(native_start >= 0 and eye_end > eye_start
 		and squeeze.call(native_glsl.substr(native_start)) == squeeze.call(include.substr(eye_start, eye_end - eye_start)),
@@ -641,7 +687,7 @@ func _run() -> void:
 				side_ok = side_ok and not b.is_empty() and b.rect.position.x > mode_right
 			check(side_ok, "ChromaKey on opens its side panel right of the mode popup with colour and all three sliders (proj %d, %s)" % [proj, lang])
 			# Verify zero overlapping hit boxes among all buttons inside mode popup!
-			var mode_buttons: Array = menu._buttons.filter(func(b): return b.target >= 130 and b.target <= 176 or b.target >= Menu.SLIDER_RESET_BASE + 174 and b.target <= Menu.SLIDER_RESET_BASE + 176)
+			var mode_buttons: Array = menu._buttons.filter(func(b): return b.target >= 130 and b.target <= 178 or b.target >= Menu.SLIDER_RESET_BASE + 174 and b.target <= Menu.SLIDER_RESET_BASE + 176)
 			var overlap_found := false
 			for i in mode_buttons.size():
 				for j in range(i + 1, mode_buttons.size()):

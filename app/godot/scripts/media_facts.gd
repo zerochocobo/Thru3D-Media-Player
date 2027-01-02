@@ -168,6 +168,21 @@ static func caption(facts: Dictionary, with_fps: bool = true) -> String:
 	if with_fps and fps > 0.0 and facts.get("kind", "video") == "video": parts.append("%d fps" % maxi(1, roundi(fps)))
 	return " · ".join(parts)
 
+## "4K" to "16K" for a film of at least that, "" below and where the size is not known. A VR film goes by its whole
+## width, as such films are named; a flat one with both eyes side by side (wider than any film) by one eye.
+const DEFINITIONS := [[14500, "16K"], [11000, "12K"], [9500, "10K"], [7400, "8K"], [6500, "7K"], [5600, "6K"], [4700, "5K"], [3700, "4K"]]
+static func definition(facts: Dictionary) -> String:
+	var width := int(facts.get("width", 0))
+	var height := int(facts.get("height", 0))
+	if width <= 0 or height <= 0 or facts.get("kind", "video") != "video": return ""
+	var shape := float(width) / height
+	if shape > 3.0: width /= 2
+	elif shape < 0.75: width = height # held upright
+	for step in DEFINITIONS:
+		if width >= step[0]: return step[1]
+	# A 4:3 film on a 4K disc is cut to 2880×2160.
+	return "4K" if height >= 2100 and shape >= 1.2 and shape <= 3.0 else ""
+
 ## 23.976, 29.97, 60: three decimals at most, no trailing zeros.
 static func fps_text(fps: float) -> String:
 	return ("%.3f" % fps).rstrip("0").trim_suffix(".")

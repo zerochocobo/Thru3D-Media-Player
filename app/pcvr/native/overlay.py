@@ -15,6 +15,7 @@ import fel_hook
 import insv_hook
 import picture_gl
 import surround_hook
+import reverse_hook
 
 
 def patch(src, name, edits):
@@ -265,6 +266,7 @@ def main(src):
     fel_hook.apply(src, patch)
     picture_gl.apply(src, patch)
     surround_hook.apply(src, patch)
+    reverse_hook.apply(src, patch)
 
 
 if __name__ == "__main__":

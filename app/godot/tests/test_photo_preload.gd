@@ -206,7 +206,8 @@ func _run() -> void:
 	photo.set_process(true)
 	photo.set_projection(3)
 	photo._pump_prefetch()
-	check(photo._prefetched.is_empty() and not photo.navigate(5), "Panorama keeps bounded navigation and has no background neighbour cache")
+	check(not photo._prefetched.is_empty() and photo._prefetched.keys().all(func(at): return absi(int(at) - photo.index) <= 2) and not photo.navigate(5),
+		"Panorama keeps bounded navigation and fetches only its neighbours")
 	photo.close_image()
 	check(host.held.is_empty() and photo._prefetched.is_empty(), "Closing releases displayed and neighbouring sources")
 	photo.open_image(entries[0].uri, entries[0].title)

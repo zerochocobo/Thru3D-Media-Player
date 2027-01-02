@@ -10,11 +10,14 @@ var _surface_mask_key := PackedFloat32Array()
 var _surface_mask_generation := -1
 var _surface_failed_generation := -1
 var _pending_cuts := {}
+## The same names in the same order as pip_common in native/xr-layer/video_layer.cpp, which turns a
+## request of another length down. Values are also read by position: add new ones at the end, there too.
 const COMMON := ["video_geometry", "stereo_sbs", "top_bottom", "stereo_half", "swap_eyes", "viewing_eye",
 	"rotation_degrees", "fisheye_fov", "source_size", "color_uv_scale", "stereo_offset", "alpha_enabled",
 	"depth_enabled", "depth_shift", "depth_convergence", "alpha_edge", "model_size", "model_content_rect",
 	"packed_alpha", "packed_size", "packed_color", "grade_enabled", "grade_gain", "grade_gamma", "grade_offset",
-	"grade_contrast", "grade_saturation", "sharpness", "depth_text_count", "depth_text_regions", "depth_text_weights0", "depth_text_weights1"]
+	"grade_contrast", "grade_saturation", "sharpness", "depth_text_count", "depth_text_regions", "depth_text_weights0", "depth_text_weights1", "depth_eyes"]
+const COMMON_FLOATS := 86
 const WINDOW := ["pip_center", "pip_span", "pip_forward", "pip_right", "pip_up", "pip_tangent", "pip_viewing_eye"]
 var _manager_ref: WeakRef
 var manager: RefCounted:
@@ -262,7 +265,7 @@ func prepare_main() -> bool:
 	if _main_failed_generation == layer.generation and Time.get_ticks_msec() < _main_retry_after: return false
 	if not layer.supports_surface(video, 1 if video.geometry == 2 else video.geometry): return false
 	var common := parameters(video._binding.material, COMMON)
-	if common.size() != 84: return false
+	if common.size() != COMMON_FLOATS: return false
 	if _avoid_generation == layer.generation and _avoid_main == common:
 		main_cost_fallback = true; return false
 	# If the extra full-resolution pass is costly, keep the shared-frame main
@@ -366,7 +369,7 @@ func prepare(origin: Node3D, occupied: int) -> Array:
 	if needs_main() and not main_ready:
 		fallback = "transparent_cost" if main_cost_fallback else "transparent_main"; return []
 	var common := parameters(binding.material, COMMON)
-	if common.size() != 84:
+	if common.size() != COMMON_FLOATS:
 		fallback = "uniforms"; return []
 	_update_quality(common)
 	var eyes := 1
@@ -476,7 +479,7 @@ func _update_quality(common: PackedFloat32Array) -> void:
 
 func snapshot() -> Dictionary:
 	var sampling := {}
-	if OS.is_debug_build() and not _frame.is_empty() and _common.size() == 84:
+	if OS.is_debug_build() and not _frame.is_empty() and _common.size() == COMMON_FLOATS:
 		sampling = {"stereo": bool(_common[1]), "swap": bool(_common[4]), "eye": int(_common[5]),
 			"offset": [_common[12], _common[13]], "alpha_edge": [_common[18], _common[19]]}
 	var windows := []

@@ -208,11 +208,11 @@ func run() -> void:
 		var old_strength: float = window.depth.strength
 		var mode: String = window.depth.render_mode
 		window.depth.render_mode = "fill"
-		window.depth.strength = 2.5
+		window.depth.strength = 3.5
 		await process_frame
 		await process_frame
 		var shift: Vector2 = window.surface.page.get_shader_parameter("pc_parallax")
-		check(is_equal_approx(shift.x,0.0175) and is_equal_approx(window.surface._web_pair.last.get("shift",-1.0),0.035),"Web 200 percent cap, pair gradient and half disparity per eye")
+		check(is_equal_approx(shift.x,0.02625) and is_equal_approx(window.surface._web_pair.last.get("shift",-1.0),0.0525),"Web 300 percent cap, pair gradient and half disparity per eye")
 		check(window.surface._web_pair.output!=null and window.surface.page.get_shader_parameter("pc_desktop"),"Web layered pair")
 		library.web_browser.picture_quality = true
 		await process_frame

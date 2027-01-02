@@ -67,8 +67,6 @@ class ExternalPlaybackProbeActivity : Activity() {
     }
 
     private companion object {
-        val rejectCodes = setOf("UNSUPPORTED_ACTION", "INVALID_URI", "UNSUPPORTED_SCHEME", "URI_CREDENTIALS_NOT_SUPPORTED",
-            "INVALID_FILE_URI", "PRIVATE_FILE_DENIED", "UNSUPPORTED_HEADER", "INVALID_HEADER", "DUPLICATE_HEADER",
-            "OWN_PROVIDER_DENIED", "INVALID_SHARED_VIDEO")
+        val rejectCodes = ExternalPlaybackRefusals.codes
     }
 }

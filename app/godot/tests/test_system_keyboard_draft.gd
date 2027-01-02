@@ -42,6 +42,70 @@ func android_edit(field: Field, start: int, before: int, inserted: String) -> vo
 	for index in inserted.length(): key(KEY_NONE, inserted.unicode_at(index))
 	await process_frame
 
+## The same edits as main.gd passes them on: a key the session takes never reaches the editor.
+var passed := 0
+func headset_key(input: RefCounted, code: Key, unicode_value: int = 0, control: bool = false) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code; event.unicode = unicode_value; event.pressed = down; event.ctrl_pressed = control
+		if input.editor.takes(event): continue
+		passed += 1
+		root.push_input(event)
+
+## Every letter: the whole text is deleted and typed again.
+func headset_replay(input: RefCounted, field: Field, text: String, wait: bool = true) -> void:
+	var before := field.text.length()
+	field.edit(0, before, text)
+	for index in before: headset_key(input, KEY_BACKSPACE)
+	for index in text.length(): headset_key(input, KEY_NONE, text.unicode_at(index))
+	if wait: await process_frame
+
+func whole_text_replays() -> void:
+	var host := Control.new(); root.add_child(host)
+	var input := SystemInput.new(host)
+	var field := Field.new()
+	input.draft_source = field
+	var seen: Array[String] = []
+	var sent: Array[String] = []
+	input.begin("diagnostic", "", 200, func(value): seen.append(value), func(value): sent.append(value), Callable(), Callable(), true)
+	await process_frame
+	var note := "the picture flickers when 我打字"
+	for length in range(1, note.length() + 1): await headset_replay(input, field, note.left(length))
+	check(passed == 0 and input.editor.text == note, "No replayed key reaches the editor, and the text is whole: %d %s" % [passed, input.editor.text])
+	check(seen.size() == note.length() and seen.back() == note, "The page is told once for each letter, not for each key: %d of %d" % [seen.size(), note.length()])
+	seen.clear()
+	await headset_replay(input, field, note + "1", false); await headset_replay(input, field, note + "12")
+	check(seen == ([note + "12"] as Array[String]), "Two letters in one frame are one change: %s" % [seen])
+	for index in 6: await process_frame
+	check(seen.size() == 1 and input.draft_frames == 0, "and nothing goes on asking afterwards: %s %d" % [seen, input.draft_frames])
+	# Keys that arrive a frame before the field says what it holds.
+	headset_key(input, KEY_BACKSPACE)
+	await process_frame
+	check(seen.size() == 1, "A key ahead of the field changes nothing by itself: %s" % [seen])
+	field.edit(0, field.text.length(), "short")
+	await process_frame
+	await process_frame
+	check(input.editor.text == "short" and seen.back() == "short", "the field's text follows within a few frames: %s" % input.editor.text)
+	# A shortcut and an arrow are the viewer's own keys.
+	passed = 0
+	headset_key(input, KEY_LEFT); headset_key(input, KEY_A, 0, true)
+	check(passed == 4, "Arrows and shortcuts still reach the editor: %d" % passed)
+	# Enter in the same frame as the last letter.
+	await headset_replay(input, field, "short!", false)
+	headset_key(input, KEY_ENTER)
+	await process_frame
+	check(sent == (["short!"] as Array[String]) and seen.back() == "short!", "Enter sends what the keyboard showed: %s %s" % [sent, seen])
+	check(not input.active(), "and ends the session")
+	# A field that never showed a text of its own: the engine's keys are all there is.
+	field.ready = false; passed = 0
+	input.begin("diagnostic", "", 200, func(value): seen.append(value), func(value): sent.append(value), Callable(), Callable(), true)
+	await process_frame
+	headset_key(input, KEY_NONE, "q".unicode_at(0))
+	await process_frame
+	check(passed == 2 and input.editor.text == "q", "Without the field's text the keys are typed as before: %d %s" % [passed, input.editor.text])
+	input.cancel()
+	host.queue_free(); field.free()
+
 func _initialize() -> void: call_deferred("run")
 
 func run() -> void:
@@ -147,6 +211,7 @@ func run() -> void:
 	check(SystemInput.half_width("https://a.com/x：y") == "https://a.com/x：y", "A path keeps its own characters")
 	field.free()
 
+	await whole_text_replays()
 	if failures.is_empty(): print("System keyboard draft checks passed: %d" % checks)
 	else:
 		for failure in failures: push_error(failure)

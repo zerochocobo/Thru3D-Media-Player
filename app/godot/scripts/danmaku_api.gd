@@ -11,6 +11,7 @@ const Privacy := preload("res://scripts/media_privacy.gd")
 const STORE := "user://danmaku_api.cfg"
 const PART_MS := 360000
 const KEEP := 1000
+const SEARCHES := 12
 const TIMEOUT := 30.0
 const LIMIT_TRIES := 3
 const EMPTY_TRIES := 2
@@ -37,6 +38,10 @@ var attempted := false
 var discreet := false
 ## A piece of a film: comments only when the viewer picks them.
 var excerpt := false
+## A web page whose title names no episode may be about anything: only looked up when asked.
+var vague := false
+## What was searched and led somewhere, the latest first: [{text, at, network}]
+var searches := []
 var media_key := ""
 var offset := 0
 var test_status := ""
@@ -56,18 +61,22 @@ var _sent := {}
 var _tries := 0
 var _again_ms := 0
 var _query := ""
+var _typed := false
 var _wanted := {}
 var _renewing := ""
 # The URL may contain a private path. Keep it out of the main settings, snapshots and diagnostics.
 var _preferences := ConfigFile.new()
 var _series_key := ""
 var _network := false
+var _uri := ""
 
 func _ready() -> void:
 	set_process(false)
 	if _preferences.load(store) == OK:
 		address = normalize(str(_preferences.get_value("api", "url", "")))
 		automatic = not address.is_empty() and bool(_preferences.get_value("api", "auto", false))
+		var kept: Variant = _preferences.get_value("searches", "list", [])
+		if kept is Array: searches = kept.filter(func(row): return row is Dictionary and not str(row.get("text", "")).is_empty()).slice(0, SEARCHES)
 
 ## The address as it is asked, or nothing. A plain name or IP and a pasted request both do.
 static func normalize(value: String) -> String:
@@ -102,17 +111,22 @@ static func host_of(url: String) -> String: return url.get_slice("://", 1).get_s
 ## Titles leave this network unencrypted.
 static func exposed(url: String) -> bool: return url.begins_with("http://") and not at_home(host_of(url))
 
-func begin(info: Dictionary, uri: String) -> void:
+## [page]: shown by a web page, which can show another film at the same address. [secret]: in a private window.
+func begin(info: Dictionary, uri: String, page := false, secret := false) -> void:
 	reset()
+	_uri = uri
 	film = Names.identity(info)
 	media_key = uri.sha256_text()
 	_network = not Privacy.is_local(uri)
-	discreet = Privacy.discreet(uri)
+	discreet = secret or Privacy.discreet(uri)
+	vague = page and int(film.episode) <= 0
 	# The viewer's own naming rule may leave the time out; the folder still tells.
 	excerpt = Names.excerpt(str(info.get("name", ""))) or uri.get_base_dir().ends_with("/Movies/Thru3D")
 	if not film.names.is_empty(): _series_key = ("%s/%d" % [Names.key(film.names[0]), maxi(1, film.season)]).sha256_text()
 	elif uri.get_slice("://", 0) in ["file", "smb", "cloud", "usb"]: _series_key = ("dir:" + uri.get_base_dir()).sha256_text()
-	if _may_remember(uri): offset = clampi(int(_entry("files", media_key).get("offset", 0)), -600, 600)
+	# A show is known by its name, also where the film's own address is only good for once.
+	if discreet or not Privacy.settings_allowed(uri): _series_key = ""
+	if _may_remember(uri) and not page: offset = clampi(int(_entry("files", media_key).get("offset", 0)), -600, 600)
 	else: media_key = "-" + media_key
 
 func _may_remember(uri: String) -> bool: return Privacy.persist_allowed(uri) and not discreet
@@ -124,6 +138,8 @@ func reset() -> void:
 	_series_key = ""
 	discreet = false
 	excerpt = false
+	vague = false
+	_uri = ""
 	duration = 0
 	source = {}
 	suggestion = {}
@@ -224,7 +240,7 @@ func _entry(section: String, key: String) -> Dictionary:
 	return value.duplicate() if value is Dictionary else {}
 
 func _store(section: String, key: String, value: Dictionary) -> void:
-	if key.is_empty() or media_key.begins_with("-"): return
+	if key.is_empty() or key.begins_with("-"): return
 	if value.has("show") or int(value.get("offset", 0)) != 0:
 		value.at = int(Time.get_unix_time_from_system())
 		value.network = _network
@@ -245,9 +261,30 @@ func forget(network_only: bool) -> void:
 			if not network_only or _entry(section, key).get("network", true): _preferences.erase_section_key(section, key)
 	_save()
 
+## A search is kept like the history of what was played, and cleared with it.
+func _note_search(text: String) -> void:
+	text = text.strip_edges().left(160)
+	if text.is_empty() or discreet or not Privacy.record_allowed(_uri): return
+	searches = searches.filter(func(row): return row.text != text)
+	searches.push_front({"text": text, "at": int(Time.get_unix_time_from_system()), "network": _network})
+	searches = searches.slice(0, SEARCHES)
+	_keep_searches()
+
+func drop_search(index: int) -> void:
+	if index < 0 or index >= searches.size(): return
+	searches.remove_at(index)
+	_keep_searches()
+
+func forget_searches(network_only: bool) -> void:
+	searches = searches.filter(func(row): return network_only and not row.get("network", true))
+	_keep_searches()
+
+func _keep_searches() -> void:
+	_preferences.set_value("searches", "list", searches if not searches.is_empty() else null)
+	_save()
+
 ## The viewer's choice for this film, or for its series with the episode moved on.
 func _saved() -> Dictionary:
-	if media_key.begins_with("-"): return {}
 	var own := _entry("files", media_key)
 	if own.has("show"): return own
 	var series := _entry("shows", _series_key)
@@ -265,7 +302,8 @@ func _remember(row: Dictionary) -> void:
 	_store("files", media_key, own)
 	if int(film.episode) > 0 and int(row.episode) > 0:
 		_store("shows", _series_key, choice.merged({"shift": int(row.episode) - int(film.episode)}))
-	if not media_key.begins_with("-"): _save()
+	if listed: _note_search(_query) # which saves as well
+	if not (media_key.begins_with("-") and _series_key.is_empty()): _save()
 
 func match_video() -> void:
 	cancel()
@@ -284,10 +322,15 @@ func _match() -> void:
 func title() -> String:
 	if not shows.is_empty() and not _query.is_empty(): return _query
 	var saved := _saved()
-	return str(saved.query) if not saved.is_empty() else str(film.names[0]) if not film.names.is_empty() else ""
+	if not saved.is_empty(): return str(saved.query)
+	if not film.names.is_empty(): return str(film.names[0])
+	# Nobody said what this is: most likely more of what was looked for last.
+	return str(searches[0].text) if not searches.is_empty() and not discreet else ""
 
-func search(text: String) -> void:
+## [typed]: by the viewer, not the film's own title.
+func search(text: String, typed := false) -> void:
 	cancel()
+	_typed = typed
 	attempted = true
 	shows = []
 	_look("search", text.strip_edges())
@@ -500,7 +543,9 @@ func _accept(action: String, data: Dictionary) -> void:
 			var near: Array = data.shows.filter(func(show): return Names.same_show(film, show))
 			shows = near + data.shows.filter(func(show): return show not in near)
 			_pending = ""
-			if action == "search": _notify(MISSED if shows.is_empty() else "")
+			if action == "search":
+				if _typed and not shows.is_empty(): _note_search(_query)
+				_notify(MISSED if shows.is_empty() else "")
 			elif action == "saved":
 				var again := _pick(_wanted)
 				var loading := _renewing if _renewing != "" else "auto"

@@ -172,7 +172,7 @@ func run() -> void:
 					break
 			check(distinct,"Depth contrast")
 		check(select_fill(bar),layout+" choose fill via playback settings")
-		check(v.set_depth_strength(2.5),"Depth 250%")
+		check(v.set_depth_strength(3.0),"Depth 300%")
 		check(await wait_until(func(): return v._binding.warped and v.vision.pair.output!=null),"Video layered output")
 		check(v.material.get_shader_parameter("stereo_sbs") and not v.material.get_shader_parameter("depth_enabled"),"No second parallax")
 		var serial: int = v.vision.pair.serial
@@ -214,7 +214,7 @@ func run() -> void:
 	var original_buses := AudioServer.bus_count
 	check(v.listening.model!=null and v.listening.packs!=null,"Model management")
 	check(v.listening.packs.installed("zh") and not v.listening.packs.remove("zh"),"Bundled Mandarin")
-	check(v.listening.set_option("listening_model","moonshine"),"Select built-in")
+	check(v.listening.set_option("listening_model","tinyasr"),"Select built-in")
 	check(v.listening.set_option("listening_source","en"),"English")
 	if args.has("sense"):
 		check(v.listening.set_option("listening_model","sensevoice") and v.listening.backend()=="sensevoice","Select SenseVoice")

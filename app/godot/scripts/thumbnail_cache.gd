@@ -8,6 +8,7 @@ const Log := preload("res://scripts/diagnostic_log.gd")
 const References := preload("res://scripts/thumbnail_references.gd")
 ## Resolution and frame rate learned alongside the pictures share their keeping and clearing.
 const Facts := preload("res://scripts/media_facts.gd")
+const Chosen := preload("res://scripts/chosen_preview.gd")
 static var _private_images: Dictionary = {}
 static var _private_speculative: Dictionary = {}
 const DIRECTORY := "user://thumbnails"
@@ -20,6 +21,9 @@ const SPECULATIVE_BYTES := 64 * 1024 * 1024
 const INDEX_BYTES := 48 * 1024 * 1024
 const INDEX_FILE := DIRECTORY + "/index.bin"
 const INDEX_PENDING := INDEX_FILE + ".pending"
+## Which rule a prefetched picture was taken under. 1: a film's opening frame, often black or a studio's logo;
+## such a record has no number. 2: a place past the opening (2027-01-02).
+const TAKE := 2
 
 static var _textures: Dictionary = {} # file path -> ImageTexture, most recent last
 static var _protected: Dictionary = {} # the current recent entries survive normal browsing
@@ -27,6 +31,7 @@ static var _reads: Dictionary = {}
 static var _misses: Dictionary = {}
 static var _read_task := -1
 static var _read_key := ""
+static var _read_path := ""
 static var _read_local := false
 static var _read_result: Image
 static var _read_discard := false
@@ -74,6 +79,8 @@ static func _digest_path(digest: String) -> String:
 static func relocate(old_uri: String, new_uri: String) -> void:
 	if not clearing() and old_uri != new_uri:
 		Facts.relocate(old_uri, new_uri)
+		_textures.erase(Chosen.path_of(old_uri.sha1_text())); _textures.erase(Chosen.path_of(new_uri.sha1_text()))
+		Chosen.relocate(old_uri, new_uri)
 		relocate_digest(old_uri.sha1_text(), new_uri)
 		References.relocate_picture(old_uri, new_uri)
 
@@ -109,6 +116,7 @@ static func has(key: String) -> bool:
 
 static func has_digest(digest: String, local: bool, can_read_disk: bool = true) -> bool:
 	if clearing() or not _valid_digest(digest): return false
+	if Chosen.has_digest(digest): return true
 	if not can_read_disk or not _disk_policy(local): return _private_images.has(digest)
 	if _misses.has(digest): return false
 	var path := _digest_path(digest)
@@ -116,10 +124,54 @@ static func has_digest(digest: String, local: bool, can_read_disk: bool = true) 
 
 static func has_played_picture(key: String) -> bool:
 	if not has(key): return false
+	if Chosen.has(key): return true
 	if not Privacy.cache_allowed(key): return not _private_speculative.get(key.sha1_text(), false)
 	if _pending_writes.has(key): return not _pending_writes[key].speculative
 	var record: Dictionary = _records.get(path_for(key).get_file(), {})
 	return record.get("quality") != "speculative"
+
+## A prefetched picture on disk from before the present rule. One that playing left never is.
+static func outdated(key: String) -> bool:
+	if not _index_loaded or clearing() or key.is_empty() or _pending_writes.has(key) or Chosen.has(key) or not Privacy.cache_allowed(key): return false
+	var record: Dictionary = _records.get(path_for(key).get_file(), {})
+	return record.get("quality") == "speculative" and int(record.get("take", 1)) < TAKE
+
+## Nothing better came of it: the picture stays and is not taken again.
+static func settle(key: String) -> void:
+	if not outdated(key): return
+	var name := path_for(key).get_file()
+	var record: Dictionary = _records[name].duplicate()
+	record.take = TAKE
+	_records[name] = record
+	_dirty_index()
+
+## The user's own picture for a film stands before every other (chosen_preview.gd).
+static func choose(key: String, image: Image) -> bool:
+	if not image or image.is_empty() or not Chosen.keep(key, encode(image)): return false
+	_chosen_changed(key.sha1_text())
+	return true
+
+static func unchoose(key: String) -> bool:
+	return not Chosen.has(key) or _unchoose(key.sha1_text())
+
+static func _unchoose(digest: String) -> bool:
+	_textures.erase(Chosen.path_of(digest))
+	if not Chosen.drop(digest): return false
+	_chosen_changed(digest)
+	return true
+
+static func clear_chosen(network_only: bool) -> bool:
+	for path: String in _textures.keys():
+		if path.begins_with(Chosen.DIRECTORY.path_join(Chosen.PREFIX)): _textures.erase(path)
+	var done := Chosen.clear(network_only)
+	_chosen_changed("")
+	return done
+
+static func _chosen_changed(digest: String) -> void:
+	_textures.erase(Chosen.path_of(digest))
+	_invalidate(digest)
+	loaded_key = digest
+	revision += 1
 
 static func texture(key: String) -> Texture2D:
 	if clearing() or key.is_empty():
@@ -128,15 +180,16 @@ static func texture(key: String) -> Texture2D:
 
 static func texture_by_digest(digest: String, local: bool, can_read_disk: bool = true) -> Texture2D:
 	if clearing() or not _valid_digest(digest): return null
-	if not can_read_disk or not _disk_policy(local): return _private_images.get(digest)
-	var path := _digest_path(digest)
+	var chosen := Chosen.path_of(digest)
+	if chosen.is_empty() and (not can_read_disk or not _disk_policy(local)): return _private_images.get(digest)
+	var path := _digest_path(digest) if chosen.is_empty() else chosen
 	if _textures.has(path):
 		var cached: Texture2D = _textures[path]
 		_textures.erase(path)
 		_textures[path] = cached
 		_touch(path.get_file())
 		return cached
-	if _index_loaded and not _records.has(path.get_file()): return null
+	if chosen.is_empty() and _index_loaded and not _records.has(path.get_file()): return null
 	if digest != _read_key and not _misses.has(digest) and not _reads.has(digest):
 		_reads[digest] = local
 		if _reads.size() > KEEP_TEXTURES: _reads.erase(_reads.keys()[0])
@@ -162,13 +215,17 @@ static func poll() -> void:
 		if _last_upload_frame == Engine.get_process_frames(): return
 		WorkerThreadPool.wait_for_task_completion(_read_task)
 		_read_task = -1
-		if not _read_discard and _disk_policy(_read_local):
+		var chosen := _read_path != _digest_path(_read_key)
+		if not _read_discard and (chosen or _disk_policy(_read_local)):
 			if _read_result and not _read_result.is_empty():
-				_remember_texture(_digest_path(_read_key), _read_result)
-				_touch(_digest_path(_read_key).get_file())
+				_remember_texture(_read_path, _read_result)
+				_touch(_read_path.get_file())
 				_last_upload_frame = Engine.get_process_frames()
 				loaded_key = _read_key
 				revision += 1
+			elif chosen:
+				# Unreadable: the automatic one is shown again.
+				if not _read_unavailable: _unchoose(_read_key)
 			elif not _read_unavailable:
 				_remove_file(_digest_path(_read_key).get_file(), "invalid_jpeg")
 				_misses[_read_key] = true
@@ -178,9 +235,11 @@ static func poll() -> void:
 	if _reads.is_empty(): return
 	_read_key = _reads.keys().back()
 	_read_local = _reads[_read_key]
-	var path := _digest_path(_read_key)
+	var chosen := Chosen.path_of(_read_key)
+	var path := _digest_path(_read_key) if chosen.is_empty() else chosen
+	_read_path = path
 	_reads.erase(_read_key)
-	if not _records.has(path.get_file()):
+	if chosen.is_empty() and not _records.has(path.get_file()):
 		_read_key = ""
 		return
 	_read_discard = false
@@ -264,6 +323,7 @@ static func _read_index() -> void:
 			records[name] = {"bytes": length, "local": bool(record.get("local", false)),
 				"quality": "speculative" if record.get("quality") == "speculative" else "played",
 				"used": used}
+			if record.has("take"): records[name].take = int(record.take)
 	var ordered := records.keys()
 	ordered.sort_custom(func(a, b): return records[a].used < records[b].used)
 	_index_result = {}
@@ -482,7 +542,7 @@ static func _install_jpeg(key: String, temporary: String, size: int, speculative
 	_textures.erase(path)
 	_untrack(name)
 	_track(name, {"bytes": size, "used": int(Time.get_unix_time_from_system() * 1000.0),
-		"local": Privacy.is_local(key), "quality": "speculative" if speculative else "played"})
+		"local": Privacy.is_local(key), "quality": "speculative" if speculative else "played", "take": TAKE})
 	return true
 
 static func prune(max_images: int = -1, max_bytes: int = MAX_BYTES, keep: String = "") -> void:
@@ -697,7 +757,10 @@ static func _discard_cold_read() -> void:
 	_read_key = ""
 	_read_result = null
 
+## The file is gone. Taking it off the history keeps its picture: that tells files apart and is no list of what
+## was played (the user, 2027-01-02).
 static func forget(uri: String) -> void:
+	unchoose(uri)
 	Facts.forget(uri)
 	_pending_writes.erase(uri)
 	forget_digest(uri.sha1_text())

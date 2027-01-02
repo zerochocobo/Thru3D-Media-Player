@@ -37,14 +37,15 @@ float pano_source(vec2 p, float side) {
 	float latitude = (0.5 - p.y) * PI;
 	float t = clamp((abs(latitude) - radians(50.0)) / radians(35.0), 0.0, 1.0);
 	float fade = 1.0 - t * t * (3.0 - 2.0 * t);
-	float reach = radians(1.2) * depth_strength * fade / max(cos(latitude), 0.15) / TAU * width;
+	float reach = radians(1.2) * depth_strength * fade / max(cos(latitude), 0.15) / TAU * width
+		* (eye_index == 0 ? depth_eyes.x : depth_eyes.y);
 	if (reach < 0.001) { return p.x; }
 	float column = p.x * width - 0.5;
 	float first = floor(side > 0.0 ? column - reach : column);
 	int count = int(ceil(reach)) + 1;
 	float best = -2.0, source = column;
 	float n0 = pano_near(first, p.y, width);
-	for (int i = 0; i <= count && i < 24; i++) {
+	for (int i = 0; i <= count && i < 32; i++) {
 		float x = first + float(i);
 		float n1 = pano_near(x + 1.0, p.y, width);
 		float t0 = x + side * n0 * reach, t1 = x + 1.0 + side * n1 * reach;

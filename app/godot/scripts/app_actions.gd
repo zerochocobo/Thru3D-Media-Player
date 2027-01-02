@@ -73,6 +73,16 @@ func draw_anchor() -> void:
 	var status: Node3D = host.device_status
 	var width: float = status._pill.mesh.size.x
 	host._text_button(STATUS, "", host._footer_centre, Vector2(width, status.HEIGHT))
+	# The eyes open it only with a pinch, so it has to show that they are on it.
+	var tone: Color = Palette.eye_hover(Color(host.PANEL, 0.0), Palette.color("hover"), false, status._pill.material_override.get_shader_parameter("surface_color"))
+	for step in 12: # the name's small print stays readable on it
+		if Palette.Custom.minimum(Palette.color("muted"), Palette.faces(tone)) >= 3.05: break
+		tone = Color(tone.lerp(host.PANEL, 0.1), tone.a)
+	var lit: MeshInstance3D = host._quad(Vector2(width, status.HEIGHT), Vector3(0, 0, -0.003), tone, 11)
+	lit.material_override.set_shader_parameter("corner_radius", status._pill.material_override.get_shader_parameter("corner_radius"))
+	lit.visible = false
+	host._buttons.back().node.add_child(lit)
+	host._buttons.back()["hover_marks"] = [lit]
 	_arrow = host._icon("chevron_down", Vector3(width / 2 - 0.020, 0, 0.006), 0.018, Palette.color("muted"), status)
 	refresh_visuals()
 

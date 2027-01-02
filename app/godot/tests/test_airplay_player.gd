@@ -4,6 +4,7 @@ const Mirror := preload("res://scripts/airplay_window.gd")
 const Caps := preload("res://scripts/cast_capabilities.gd")
 const Receiver := preload("res://tests/test_cast_receiver.gd")
 const Menu := preload("res://scripts/player_menu.gd")
+const Log := preload("res://scripts/diagnostic_log.gd")
 var checks := 0
 var failures: Array[String] = []
 
@@ -11,7 +12,8 @@ class Bridge extends "res://tests/test_cast_listening.gd".Host:
 	var live := false
 	var disconnects := 0
 	var speech: Array = []
-	var live_report := {"state": "ready", "generation": 1, "sequence": 1, "cues": [{"text": "Live speech"}]}
+	var live_report := {"state": "ready", "generation": 1, "sequence": 1, "cues": [{"text": "Live speech"}],
+		"stats": {"load_ms": 640, "runs": 3, "heard_ms": 1310, "work_ms": 660, "lines": 1, "losses": 1, "lost_ms": 2900, "gaps": "x", "said": "Live speech"}}
 	func dlna_receiver_enable(_enabled: bool) -> bool: return true
 	func dlna_receiver_detach() -> void: pass
 	var poll_extra := {}
@@ -42,6 +44,7 @@ func check(value: bool, label: String) -> void:
 func _initialize() -> void: run.call_deferred()
 
 func run() -> void:
+	Log.path = "user://diagnostics/airplay_player_%d.jsonl" % Time.get_ticks_usec(); Log.rotated_path = Log.path + ".1"
 	var bridge := Bridge.new()
 	var video := Player.new(); root.add_child(video); video.set_process(false); video.platform = bridge
 	video.history_enabled = false; video.default_auto_depth = false
@@ -114,12 +117,35 @@ func run() -> void:
 	var speech_count: int = bridge.speech.size()
 	video.listening._poll_at = 0; video.listening.tick()
 	check(bridge.speech.size() == speech_count, "Polling does not restart the recognition model")
+	# The sentence on screen is translated again; recognition goes on with its loaded model.
+	var service := preload("res://tests/test_translation_llm_client.gd").FakeTranslator.new(video, false)
+	video.listening.translator.close(); video.listening.translator = service
+	for wanted in ["zh-Hans", "en"]:
+		check(video.listening.set_option("listening_target", wanted), "The translation language can change while captions run")
+		video.listening._poll_at = 0; video.listening.tick()
+		service._next_at = 0; video.listening.WorkGate.next_at = 0; service.tick(true)
+		check(bridge.speech.size() == speech_count, "A new translation language keeps the recognition model")
+		check(video.listening.text_at(5.0) == "Live speech", "The line on screen stays until its translation arrives")
+		service._reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), JSON.stringify([{"translations": [{"text": "In " + wanted, "to": wanted}]}]).to_utf8_buffer(), service.generation, "edge")
+		check(video.listening.text_at(5.0) == "In " + wanted, "The same line arrives in the new language")
+	check(service.sent.size() == 2, "Each language asks for the line once")
+	check(video.listening.set_option("listening_target", "") and bridge.speech.size() == speech_count, "Turning translation off keeps it as well")
+	video.listening._poll_at = 0; video.listening.tick()
+	check(bridge.speech.size() == speech_count and not video.listening.translator.enabled, "Captions go on untranslated")
+	var measured: Dictionary = video.listening.listening_digest(video.listening.report).live
+	check(measured.load_ms == 640 and measured.lost_ms == 2900 and measured.gaps == 0, "The log tells how long loading took and what was lost")
 	video._waiting_first = false; video.set_alpha(false)
 	video.listening._poll_at = 0; video.listening.tick()
 	check(video.listening.active() and bridge.speech.size() == speech_count, "Processing revision retains the active speech model and live source binding")
 	var rows: Array = video.listening.rows(video.listening.snapshot())
 	check(not rows.any(func(row): return row.get("title", "") == "Audio lookahead"), "Live captions do not offer unavailable lookahead")
 	owner._close_current_media()
+	var ended := []
+	for line in FileAccess.get_file_as_string(Log.path).split("\n", false):
+		var entry: Dictionary = JSON.parse_string(line)
+		if entry.event == "live_captions": ended.append(entry.details)
+	check(ended.size() == 1 and ended[0].live.runs == 3 and ended[0].language == "ja", "One record closes a run, however short")
+	check(not JSON.stringify(ended).contains("Live speech"), "No record holds what was said")
 	check(not mirror.player_mode and not bridge.live and window.visible and video.cast_token == 0, "Normal player close returns to the same PiP")
 	check(mirror.epoch == 7 and bridge.disconnects == 0 and window.global_transform.is_equal_approx(pose) and window.size == size, "Returning retains sender, placement and window size")
 	check(bridge.speech.back() == [7, ""], "Closing player releases live recognition")
@@ -153,6 +179,7 @@ func run() -> void:
 	check(not mirror.player_mode and mirror._remembered(), "A sender that stops keeps the remembered choice")
 	bridge.poll_extra = {}
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(owner.settings_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Log.path))
 	menu.free(); mirror.close(); mirror.free(); video.free()
 	owner.photo.free(); owner.recent_menu.free(); owner.video_menu.free(); owner.airplay_session = null; owner.free()
 	await process_frame

@@ -25,6 +25,15 @@ var current: Callable
 var draft_source: Object
 var draft_base := -1
 var draft_adopted := false
+## Frames left in which the field is asked for its text, after a replayed key was dropped.
+var draft_frames := 0
+const DRAFT_FRAMES := 4
+## The hidden field the system keyboard types into; main.gd finds the session of a focused one through it.
+class Field extends LineEdit:
+	var session: WeakRef
+	func takes(event: InputEventKey) -> bool:
+		var input = session.get_ref() if session else null
+		return input != null and input.replayed(event)
 var mirror := preload("res://scripts/input_mirror.gd").new()
 static var _origin: RegEx
 
@@ -69,7 +78,8 @@ func _clean(value: String) -> String:
 func begin(tag: String, value: String, limit: int, on_change: Callable, on_submit: Callable, on_cancel: Callable = Callable(), is_current: Callable = Callable(), force_system: bool = false, secret: bool = false) -> void:
 	cancel()
 	if not is_instance_valid(editor):
-		editor = LineEdit.new()
+		editor = Field.new()
+		editor.session = weakref(self)
 		editor.name = "SystemSearchEditor"
 		# Keep the native input connection visible/focusable without drawing a 2D
 		# field over the XR view. The ray menu mirrors committed draft changes.
@@ -92,7 +102,7 @@ func begin(tag: String, value: String, limit: int, on_change: Callable, on_submi
 	editor.max_length = clampi(limit, 1, 4096)
 	editor.text = _clean(value)
 	editor.caret_column = editor.text.length()
-	draft_base = -1; draft_adopted = false
+	draft_base = -1; draft_adopted = false; draft_frames = 0
 	if not custom:
 		draft_base = _draft_base()
 	editor.size = Vector2(640, 56)
@@ -142,7 +152,7 @@ func set_text(tag: String, value: String) -> void:
 	editor.text = _clean(value)
 	editor.caret_column = editor.text.length()
 	# The system field still holds the old text until the keyboard reopens with this one.
-	if not custom: draft_base = _draft_base(); draft_adopted = false
+	if not custom: draft_base = _draft_base(); draft_adopted = false; draft_frames = 0
 	_changed(editor.text)
 	if custom:
 		if ChineseInput.active() and ChineseInput.popup.owner_id == keyboard_id(): ChineseInput.popup.ime.clear(); ChineseInput.popup.refresh()
@@ -176,7 +186,7 @@ func _end() -> void:
 	ChineseInput.close(keyboard_id())
 	context = ""; generation += 1
 	custom = false
-	draft_base = -1; draft_adopted = false
+	draft_base = -1; draft_adopted = false; draft_frames = 0
 	changed = Callable(); submitted = Callable(); cancelled = Callable()
 	current = Callable()
 	if is_instance_valid(editor):
@@ -195,6 +205,43 @@ func _changed(value: String) -> void:
 	# Engine keys arrive at Godot's caret; take the system field's text whenever it moved on.
 	if _adopt_android_draft(): value = editor.text
 	if value == editor.text and changed.is_valid(): changed.call(_clean(value))
+
+## JGD275KN, 5Q8SF5CF: for every letter typed the engine replays the whole text, a Backspace and a key for each
+## character of it. Passing all of them on took the headset from 72 frames a second to under 20 with a note of
+## 78 characters. Once the field has shown its own text, those keys say nothing new: they are dropped, and the
+## text is taken whole, once a frame. Enter, arrows and shortcuts are never part of a replay.
+func replayed(event: InputEventKey) -> bool:
+	if not active() or custom or draft_base < 0 or not is_instance_valid(editor) or not editor.has_focus() or not _replay_key(event): return false
+	if not draft_adopted:
+		var draft := _android_draft()
+		if not draft.get("ready", false) or int(draft.revision) <= draft_base: return false
+		draft_adopted = true
+	# The first keys of an edit can arrive before the field reports it, so it is asked for a few frames.
+	draft_frames = DRAFT_FRAMES
+	_next_frame()
+	return true
+
+static func _replay_key(event: InputEventKey) -> bool:
+	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed: return false
+	if event.keycode == KEY_BACKSPACE: return true
+	if event.unicode >= 32: return true
+	for code in [event.keycode, event.physical_keycode]:
+		if code >= KEY_SPACE and code < KEY_SPECIAL: return true
+	return event.keycode == KEY_NONE and event.physical_keycode == KEY_NONE
+
+## process_frame comes after the frame's keys and before anything is drawn.
+func _next_frame() -> void:
+	var frame: Signal = host.get_tree().process_frame
+	if not frame.is_connected(_draft_frame): frame.connect(_draft_frame, CONNECT_ONE_SHOT)
+
+func _draft_frame() -> void:
+	if draft_frames <= 0 or not active(): return
+	draft_frames -= 1
+	_take_draft()
+	if draft_frames > 0 and active() and is_instance_valid(host) and host.is_inside_tree(): _next_frame()
+
+func _take_draft() -> void:
+	if _adopt_android_draft() and changed.is_valid(): changed.call(_clean(editor.text))
 
 func _android_draft() -> Dictionary:
 	if draft_source == null:
@@ -240,6 +287,8 @@ func tick(delta: float) -> void:
 	mirror.tick(delta, editor if active() else null)
 
 func _submitted(_value: String) -> void:
+	if not active(): return
+	if draft_adopted: _take_draft() # Enter can arrive in the same frame as the last letters
 	if not active(): return
 	var callback := submitted
 	var value := finish(context, editor.text)

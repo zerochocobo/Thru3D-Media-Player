@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <deque>
 #include <mutex>
@@ -24,6 +26,18 @@ constexpr bool playback_reset(std::string_view prefix, std::string_view message)
 // decoder is worth another attempt. An unknown size is not remembered.
 inline bool software_can_carry(long long width, long long height) {
     return width > 0 && height > 0 && width * height <= 1920LL * 1088LL;
+}
+
+// MediaCodec KEY_OPERATING_RATE for a film: its own frame rate, rounded up (59.94 -> 60), as ExoPlayer asks; 0 when
+// unknown. H.264 beyond 4K asks for 60 pictures a second at least: the Snapdragon 865 sizes the decoder's clock for an
+// average picture, and the 2 MB key pictures of a 77 Mbit/s 7680x3840 film at 29.97 then came too late, three to four
+// pictures lost every second (PICO 4, 2027-01-02; none at 60). 8K HEVC and 4K H.264 at 82-87 Mbit/s keep up at their own
+// rate and keep it. Never more than the 7,776,000 blocks a second that decoder states (56 at 8192x4320).
+inline int decoder_operating_rate(double fps, std::string_view codec, long long width, long long height) {
+    const int rate = fps >= 1.0 && fps <= 240.0 ? static_cast<int>(std::ceil(fps - 0.01)) : 0;
+    if (rate == 0 || codec != "h264" || width <= 0 || height <= 0 || width * height <= 4096LL * 2304LL) return rate;
+    const long long blocks = ((width + 15) / 16) * ((height + 15) / 16);
+    return std::max(rate, static_cast<int>(std::min(60LL, 7776000LL / blocks)));
 }
 
 // AVI carries no presentation times, and the MediaCodec decoders of the Android 10 headsets (PICO 4, 4 Pro,

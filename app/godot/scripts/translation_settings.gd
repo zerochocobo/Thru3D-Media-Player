@@ -12,6 +12,7 @@ const TITLE := "Translation service"
 const HOME := "Subtitle translation"
 const Home := preload("res://scripts/subtitle_tool_page.gd")
 const Form := preload("res://scripts/translation_form.gd")
+const Computer := preload("res://scripts/listening_form.gd")
 const TaskRows := preload("res://scripts/subtitle_task_rows.gd")
 const FILE_NAME := "thru3d-translation.json"
 const FILE_ERRORS := {
@@ -36,6 +37,7 @@ const LIMITS := {"film_model": 120, "style_custom": Protocol.STYLE_LIMIT}
 var menu: Node3D
 var home: RefCounted
 var form: RefCounted
+var computer: RefCounted
 var opened := false
 var page := "home"
 var _next_refresh := 0
@@ -47,10 +49,15 @@ var _refresh_queued := false
 var file_folders: Array = ["/sdcard/Download", "/sdcard/Documents", "/sdcard"]
 
 func _init(owner: Node3D) -> void:
-	menu = owner; home = Home.new(owner, self); form = Form.new(owner, self)
+	menu = owner; home = Home.new(owner, self); form = Form.new(owner, self); computer = Computer.new(owner, self)
 
 func show_page(name: String) -> void:
 	page = name; notice = ""; _shown = ""; menu.scroll = 0.0; menu.choices.reset(); menu.refresh()
+
+## Where the viewer's own computer is, for recognizing speech on it.
+func open_computer() -> void:
+	opened = true; page = Computer.PAGE; notice = ""
+	menu.scroll = 0.0; menu.choices.reset(); computer.open_service(); menu.refresh()
 
 func open() -> void:
 	opened = true; page = "home"; notice = ""; _expanded = -1; _reset_armed = false
@@ -65,6 +72,7 @@ func back() -> bool:
 		var imported: bool = page == "form" and form.draft.has("imported")
 		if page == "source": home.leave_speech()
 		if page == "form": form.shut()
+		if page == Computer.PAGE: computer.shut()
 		if imported:
 			form.drafts.erase(form.provider); form.draft = {}
 		if page == "settings": form.result = ""
@@ -78,18 +86,19 @@ func back() -> bool:
 func _parent() -> String:
 	match page:
 		"settings", "source", "target": return "home"
+		Computer.PAGE: return "source"
 		"models": return "form"
 	return "settings"
 
 func leave() -> void:
 	if not opened: return
 	if page == "source": home.leave_speech()
-	finish_edit(); form.close()
+	finish_edit(); form.close(); computer.close()
 	opened = false; notice = ""
 
 func title() -> String:
 	if page == "form": return Form.label(form.provider)
-	return I18n.t({"home": HOME, "log": "Log and totals", "models": "Model", "file": "Settings file", "options": "Options", "source": "Speech language", "target": "Translation"}.get(page, TITLE))
+	return I18n.t({"home": HOME, "log": "Log and totals", "models": "Model", "file": "Settings file", "options": "Options", "source": "Speech language", "target": "Translation", Computer.PAGE: "My computer"}.get(page, TITLE))
 
 func _changed(stored: bool = true) -> void:
 	if not stored: notice = "Could not save the key"
@@ -360,4 +369,5 @@ func tick() -> void:
 			var shown := str(home.defaults().get("listening_speech", {}))
 			if shown != _shown: _shown = shown; menu.refresh()
 		return
-	form.tick()
+	if page == Computer.PAGE: computer.tick()
+	else: form.tick()

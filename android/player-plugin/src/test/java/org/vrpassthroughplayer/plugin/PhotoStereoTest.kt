@@ -11,6 +11,8 @@ class PhotoStereoTest {
         assertTrue(PhotoStereo.cachePrefix(1f,0).startsWith("stereo-v9-r0-"))
         assertNotEquals(PhotoStereo.cachePrefix(1f,0),PhotoStereo.cachePrefix(1f,0,stretch = true))
         assertNotEquals(PhotoStereo.cachePrefix(1f,0),PhotoStereo.cachePrefix(1f,0,steady = false))
+        assertEquals(3, (0..2).map { PhotoStereo.cachePrefix(1f,0,eyes = it) }.toSet().size)
+        assertEquals(PhotoStereo.cachePrefix(1f,0), PhotoStereo.cachePrefix(1f,0,eyes = 0)) // pairs kept from before stay valid
         for (rotation in listOf(-90,45,360,450)) {
             assertFalse(PhotoStereo.validRotation(rotation))
             try { PhotoStereo.cachePrefix(1f,rotation); fail("invalid rotation") } catch (_: IllegalArgumentException) { }

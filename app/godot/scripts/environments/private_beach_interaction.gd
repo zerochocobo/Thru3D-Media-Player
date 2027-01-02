@@ -43,6 +43,7 @@ var _seat_arc_end := 0
 const SCREEN_PUSH_RATE := .6
 const SCREEN_PUSH_MIN := 1.5
 const SCREEN_RESIZE_RATE := .6
+const InterfaceMove := preload("res://scripts/interface_move.gd")
 const STICK_DEADZONE := .2
 ## Hand travel is magnified by the screen's distance over a comfortable reach.
 const HAND_REACH := .45
@@ -425,7 +426,7 @@ func scene_stick(left: Vector2,right: Vector2,delta: float) -> bool:
 	var held: Vector2=left if _scene_hand=="left_hand" else right
 	if not held.is_finite() or not is_finite(delta) or delta<=0.0: return true
 	if absf(held.x)>absf(held.y) and absf(held.x)>STICK_DEADZONE:
-		var amount := signf(held.x)*(absf(held.x)-STICK_DEADZONE)/(1.0-STICK_DEADZONE)*SCREEN_RESIZE_RATE*minf(delta,.1)
+		var amount := signf(held.x)*(absf(held.x)-STICK_DEADZONE)/(1.0-STICK_DEADZONE)*SCREEN_RESIZE_RATE*InterfaceMove.far_size_gain(_screen_range())*minf(delta,.1)
 		if is_zero_approx(amount): return true
 		var width := float(beach.screen_layout.parameters.width)*exp(amount)
 		# Reuse corner-resize validation: the feet stay on sand and props/viewer stay clear.

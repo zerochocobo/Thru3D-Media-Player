@@ -7,7 +7,6 @@ import java.nio.file.Files
 import java.io.File
 
 class ListeningCueCacheTest {
-    private val manifest = JSONObject("""{"revision":"r1","models":{"ja":{"files":{"a.ort":{"sha256":"aa"}}},"en":{"files":{"a.ort":{"sha256":"bb"}}}}}""")
     private fun cue(start: Double, end: Double, text: String) = ListeningPolicy.Cue(start, end, text)
 
     @Test fun coveredTimeResumesAtItsEndAndReturnsItsCues() {
@@ -22,10 +21,12 @@ class ListeningCueCacheTest {
         assertEquals(2, cache.cues(0.0, 1000.0).size)
     }
 
-    @Test fun existingCachesKeepTheirIdentityAcrossRecognizerTweaks() {
-        // Pinned to the identity written by earlier releases: changing it would
-        // discard every cache users already built.
-        assertEquals("5a3fb1696a9b83ea6b0820c48157e71440b38ad874d5157f76657297e748f744", ListeningCueCache.modelIdentity(manifest, "ja"))
+    @Test fun cachesKeepTheirIdentityAcrossReleases() {
+        // Pinned: changing how it is made would discard every cache users already built.
+        val files = JSONObject()
+        for ((name, sha) in listOf("encoder.onnx" to "aa", "decoder.onnx" to "bb", "joiner.ja.onnx" to "cc")) files.put(name, JSONObject().put("sha256", sha))
+        assertEquals(java.security.MessageDigest.getInstance("SHA-256").digest("tinyasr-silero8-v1|ja|aa|bb|cc".toByteArray()).joinToString("") { "%02x".format(it) },
+            ListeningModels.Pack("ja", "ja", files).identity)
     }
 
     // A file as written before recognizer versions existed (6s segments).
@@ -94,7 +95,7 @@ class ListeningCueCacheTest {
     @Test fun storedEntryReloadsOnlyForTheSameVideoLanguageAndModel() {
         val dir = Files.createTempDirectory("cues").toFile()
         try {
-            val model = ListeningCueCache.modelIdentity(manifest, "ja")
+            val model = "model-a"
             val key = ListeningCueCache.key("ab".repeat(32), 5400.0, "ja", model)
             val cache = ListeningCueCache.load(dir, key, true)
             cache.add(cue(10.0, 12.0, "こんにちは")); cache.cover(9.0, 30.0)
@@ -104,9 +105,8 @@ class ListeningCueCacheTest {
             assertEquals(30.0, again.coveredEnd(9.5)!!, 0.0)
             assertEquals("こんにちは", again.cues(0.0, 40.0).single().text)
             // A model upgrade, another language or another file never reuses it.
-            val upgraded = JSONObject(manifest.toString()).put("revision", "r2")
-            assertNotEquals(key, ListeningCueCache.key("ab".repeat(32), 5400.0, "ja", ListeningCueCache.modelIdentity(upgraded, "ja")))
-            assertNotEquals(key, ListeningCueCache.key("ab".repeat(32), 5400.0, "en", ListeningCueCache.modelIdentity(manifest, "en")))
+            assertNotEquals(key, ListeningCueCache.key("ab".repeat(32), 5400.0, "ja", "model-b"))
+            assertNotEquals(key, ListeningCueCache.key("ab".repeat(32), 5400.0, "en", model))
             assertNotEquals(key, ListeningCueCache.key("ab".repeat(32), 5401.0, "ja", model))
             assertTrue(ListeningCueCache.load(dir, "other", true).cues(0.0, 40.0).isEmpty())
         } finally { dir.deleteRecursively() }

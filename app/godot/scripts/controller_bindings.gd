@@ -10,8 +10,8 @@ const FILE_CHORDS := ["trash_video", "trash_photo", "undo_trash_video", "undo_tr
 const SCOPES := ["video", "video_flat", "video_immersive", "photo", "web"]
 const FIXED_ACTIONS := ["move_video", "move_photo", "move_web"]
 const WEB_CHORDS := ["web_orientation", "web_rotate_left", "web_rotate_right"]
-## A single key would save pictures or pause on a frame by accident, so only a combination may hold these.
-const CHORD_ONLY := ["capture_screenshot", "frame_back", "frame_forward"]
+## A single key would save or change pictures or pause on a frame by accident, so only a combination may hold these.
+const CHORD_ONLY := ["capture_screenshot", "set_preview", "auto_preview", "frame_back", "frame_forward"]
 var overrides := {}
 var move_scope := "panel"
 var pinch_hand := DEFAULT_PINCH_HAND
@@ -91,6 +91,8 @@ func _init() -> void:
 		entry("eyes", "Swap eyes", "video", []),
 		entry("alpha", "Person passthrough", "video", []),
 		entry("capture_screenshot", "Take screenshot", "video", []),
+		entry("set_preview", "Set as preview picture", "video", []),
+		entry("auto_preview", "Reset preview picture", "video", []),
 		entry("frame_back", "Previous frame", "video", []),
 		entry("frame_forward", "Next frame", "video", []),
 		# A quarter turn per press, as the arrows at the screen's lower-left corner give.

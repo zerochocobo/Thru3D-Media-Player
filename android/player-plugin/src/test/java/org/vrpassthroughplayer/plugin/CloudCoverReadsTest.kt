@@ -60,4 +60,53 @@ class CloudCoverReadsTest {
             assertEquals(true, gate.ifIdle(CloudCancellation()) { true })
         } finally { finishClosing.countDown(); pool.shutdownNow() }
     }
+
+    @Test fun aSmallPictureBelongsToOneUnchangedListedFile() {
+        val path = "/films/a.mp4"
+        val request = LocalThumbnailPrefetch.Request("cloud://test$path", "video", 0, 1, emptyList(), size = 100, cloudId = "9", modified = 7, thumb = true)
+        val file = CloudFile("a.mp4", false, 100, path, modified = 7, objectId = "9", thumb = true)
+        val listed = CloudPlaybackPages.Selection(listOf(file))
+        assertSame(file, listed.pictured(path, request))
+        for (other in listOf(request.copy(size = 99), request.copy(modified = 8), request.copy(cloudId = "10"))) assertNull(listed.pictured(path, other))
+        assertNull(listed.pictured("/films/b.mp4", request))
+        assertNull(CloudPlaybackPages.Selection(listOf(CloudFile("a.mp4", false, 100, path, modified = 7, objectId = "9"))).pictured(path, request))
+        // Pictures are kept by path: of two films of one name neither may lend the other its picture.
+        val pages = CloudPlaybackPages()
+        pages.replace("test", "owner", "/films", listOf(file, CloudFile("a.mp4", false, 100, path, modified = 7, objectId = "10", thumb = true)))
+        assertNull(pages.forVideo("test", "owner", path).pictured(path, request))
+    }
+
+    @Test fun aSmallPictureGivesWayAndMayBeAskedForAgain() {
+        val request = LocalThumbnailPrefetch.Request("cloud://test/a.mp4", "video", 0, 1, emptyList(), thumb = true)
+        val reads = CloudCoverReads()
+        val quiet = LocalThumbnailPrefetch.Work(1, request)
+        assertEquals(5, quiet.givingWay(reads, CloudCancellation()) { 5 })
+        assertEquals("", quiet.outcome)
+        val refused = LocalThumbnailPrefetch.Work(2, request)
+        assertNull(reads.foreground { refused.givingWay(reads, CloudCancellation()) { fail("read beside a folder being opened") } })
+        assertEquals("busy", refused.outcome)
+        val stopped = LocalThumbnailPrefetch.Work(3, request)
+        val started = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val picture = pool.submit<Boolean> {
+                runCatching { stopped.givingWay(reads, CloudCancellation()) { stop ->
+                    stop.attachAction { released.countDown() }
+                    started.countDown()
+                    assertTrue(released.await(3, TimeUnit.SECONDS))
+                    stop.checkActive()
+                } }.isFailure
+            }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            assertEquals(true, pool.submit<Boolean> { reads.foreground { true } }.get(3, TimeUnit.SECONDS))
+            assertTrue(picture.get(3, TimeUnit.SECONDS))
+            assertEquals("busy", stopped.outcome)
+        } finally { released.countDown(); pool.shutdownNow() }
+        // Cancelled by the list itself, the job reports that and nothing else.
+        val cancelled = LocalThumbnailPrefetch.Work(4, request)
+        cancelled.cancelled.set(true)
+        assertTrue(runCatching { cancelled.givingWay(reads, CloudCancellation()) { 5 } }.isFailure)
+        assertEquals("", cancelled.outcome)
+    }
 }

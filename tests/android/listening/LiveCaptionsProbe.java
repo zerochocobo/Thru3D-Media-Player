@@ -103,8 +103,8 @@ public final class LiveCaptionsProbe {
         final Context good = new Fixture(new File(root, "files"), root + "/assets.apk"), damaged = new Fixture(new File(root, "damaged"), root + "/assets.apk");
         final Context[] current = {damaged};
         AirplayCaptions captions = new AirplayCaptions(() -> current[0]);
-        System.out.println("check\tunknown language refused\t" + !captions.configure("de"));
-        File wrong = new File(root, "damaged/listening_live/en/en-ru-uk.tzf");
+        System.out.println("check\tunknown language refused\t" + !captions.configure("../en"));
+        File wrong = new File(root, "damaged/listening_live/en-ru-uk/encoder.onnx");
         captions.configure("en");
         System.out.println("check\tdamaged model\t" + ("model_missing".equals(await(captions, 30000)) && !wrong.exists()));
         captions.configure("zh");

@@ -294,10 +294,20 @@ func request(action_name: String, extra: Dictionary = {}) -> void:
 	elif action_name == "folder_artwork": _cache_folder_artwork(str(extra.get("scene_id", "")), {})
 	else: menu.status = "Server unavailable"
 
-## Servers whose dates and episode numbers EmbyClient passes on: the newer progress wins, the home page
-## asks for what can be resumed, and a season plays on by number.
+## Servers that pass on when something was last watched: the newer progress wins, and the home page lists
+## what was watched on other devices.
 func keeps_progress() -> bool:
+	return server.get("provider") in ["emby", "jellyfin", "stash"]
+
+## Servers whose episode numbers EmbyClient passes on: a season plays on by number.
+func numbers_episodes() -> bool:
 	return server.get("provider") in ["emby", "jellyfin"]
+
+## The groups of a Stash server, and one of them opened: its films keep the order the group gives them.
+func groups_listed() -> bool:
+	return server.get("provider") == "stash" and library_id == "groups" and query.get("mode", "") == "library" and str(query.get("parent_id", "")).is_empty()
+func group_opened() -> bool:
+	return server.get("provider") == "stash" and not str(query.get("parent_id", "")).is_empty()
 
 func emby_home() -> bool:
 	return server.get("provider") == "emby" and gallery.home()
@@ -315,6 +325,8 @@ func browse(reset: bool = true, previous_order: Array = []) -> void:
 	cancel()
 	if shelf.active() and shelf.stars.listed():
 		shelf.stars.fill(); menu.refresh(); return
+	# Stash's groups are no library of films: a tag, a search or "All" leaves them.
+	if server.get("provider") == "stash" and not query.has("mode"): library_id = ""
 	if not query.has("mode") and not library_id.is_empty() and not query.get("all_libraries", false) and capabilities.get("home_layout", "") == "libraries":
 		query.mode = "library"
 		for library in home_data.get("libraries", []):
@@ -335,7 +347,7 @@ func browse(reset: bool = true, previous_order: Array = []) -> void:
 				and str(query.get("q", "")).is_empty() and (query.library_id == "lib-folders" or not str(query.get("parent_id", "")).is_empty()):
 			query.local_default_order = true
 	view = "scenes"; entries = []; loaded_page = 0; _skipped_items = 0; end_reached = false; total_open = false
-	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server":
+	if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server" and not people.listed():
 		entries = _local_favorites_query(); total = entries.size(); end_reached = true
 		menu.status = ""; menu._reset_navigation(); menu.refresh(); return
 	if server.get("provider") != "emby": textures.clear()
@@ -530,6 +542,7 @@ func _receive_data(id: int, data: Variant) -> bool:
 		"home":
 			# Read again in place: the newest rows stay until their own answer, or the page would shrink and lose its scroll.
 			if expected.get("keep_latest", false) and home_data.has("latest"): data.latest = home_data.latest
+			if server.get("provider") == "stash": for library in data.get("libraries", []): library.title = I18n.t(str(library.title))
 			home_data = data; capabilities = data.get("capabilities", capabilities); library_id = str(data.get("library_id", "")); total = int(data.get("total", 0))
 			if not _location_pending.is_empty():
 				var location: Dictionary = _location_pending.duplicate(true); _location_pending.clear()
@@ -617,7 +630,7 @@ func _receive_data(id: int, data: Variant) -> bool:
 				_complete_detail(detail)
 			if local.active(): local.localize(detail)
 			gallery.image_start = 0; gallery.actor_start = 0; gallery.selected_image = 0
-			gallery.part_start = 0; gallery.selected_part = 0
+			gallery.selected_part = clampi(int(detail.get("part_index", 0)), 0, maxi(0, detail.get("parts", []).size() - 1)); gallery.part_start = gallery.selected_part
 			gallery.selected_versions.clear()
 			gallery.detail_start = 0; gallery.tag_start = 0; gallery.overview_start = 0; gallery.chapter_start = 0
 			var resume_part := false
@@ -626,13 +639,13 @@ func _receive_data(id: int, data: Variant) -> bool:
 			for local in _local_resume():
 				if not keeps_progress() and local.id == detail.get("id"): detail.position_ms = local.position_ms
 				for index in detail.get("parts", []).size():
-					if local.id == detail.parts[index].get("id"):
+					if _same_part(detail.parts[index], str(local.id), str(local.get("uri", ""))):
 						if not keeps_progress(): detail.parts[index].position_ms = local.position_ms
 						if not resume_part:
 							gallery.selected_part = index; gallery.part_start = mini((index / 2) * 2, maxi(0, detail.parts.size() - 2)); resume_part = true
 			if expected.has("recent_uri"):
 				for index in detail.get("parts", []).size():
-					if str(detail.parts[index].get("id", "")) == str(expected.scene_id):
+					if _same_part(detail.parts[index], str(expected.scene_id), str(expected.recent_uri)):
 						gallery.selected_part = index; gallery.part_start = mini((index / 2) * 2, maxi(0, detail.parts.size() - 2))
 			_restore_version_progress(str(expected.get("recent_uri", "")))
 			episodes.start(previous)
@@ -653,6 +666,10 @@ func _receive_data(id: int, data: Variant) -> bool:
 	if expected.action == "detail" and menu.compact: menu.set_compact(true)
 	menu.refresh()
 	return true
+
+## The files of one Stash scene share its id and differ in their address only.
+static func _same_part(part: Dictionary, id: String, uri: String) -> bool:
+	return str(part.get("uri", "")) == uri if part.has("source_id") else str(part.get("id", "")) == id
 
 ## Some servers omit the parent identifiers or UserData on the individual item.
 ## Reuse only a matching row in the current account, never a sibling or another cut.
@@ -837,6 +854,8 @@ func back() -> void:
 	cancel(); keyboard = ""
 	if not history.is_empty():
 		var previous: Dictionary = history.pop_back()
+		# What was ticked in a list of tags or people stays ticked on the filters page. Leaving that page without Apply drops it.
+		if view == "candidates": previous.query = query; previous.labels = labels
 		menu._reset_navigation(); restore_context(previous); menu.status = ""
 		if local.active() and previous.get("local_refresh", false): local.refresh_view()
 		people.ask()
@@ -952,7 +971,7 @@ func _save_display_preferences() -> void:
 	if config.save(display_preferences_path) != OK: menu.status = "Unable to save display preferences"
 
 func available_sorts() -> Array:
-	if people.listed(): return [] # by name
+	if people.listed() or group_opened(): return [] # by name; in the group's own order
 	var result: Array = capabilities.get("sorts", DEFAULT_SORTS).filter(func(value): return value in SORTS)
 	if shelf.active():
 		if shelf.fixed_order(): return []
@@ -1082,7 +1101,7 @@ func rows() -> Array[Dictionary]:
 			for category in capabilities.get("facets", []): result.append({"title": I18n.t(FILTER_NAMES.get(category, category)), "detail": str(query.get(category, []).size() + query.get("exclude_" + category, []).size()), "icon": "list", "category": category})
 			if capabilities.get("descendants", false) and not query.get("favorites", false): result.append({"title": I18n.t("Include child tags"), "detail": "", "icon": "check" if query.get("descendants", false) else "circle", "toggle": "descendants"})
 			for flag in capabilities.get("filters", []):
-				if query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server":
+				if groups_listed() or (query.get("favorites", false) and capabilities.get("favorite_scope", "local") != "server"):
 					if flag in ["watched", "resolution"]: continue
 				var caption := ""
 				match flag:
@@ -1262,7 +1281,7 @@ func _play_with_parts(loaded: Dictionary) -> void:
 	var parts: Array = loaded.get("parts", [])
 	var chosen := {}
 	for part in parts:
-		if str(part.get("id", "")) == str(node.id): chosen = part; break
+		if _same_part(part, str(node.id), str(node.get("uri", ""))): chosen = part; break
 	if chosen.is_empty() and not parts.is_empty() and str(loaded.get("id", "")) == str(node.id): chosen = parts[0]
 	if chosen.is_empty():
 		if loaded.get("id") == node.id:
@@ -1318,7 +1337,7 @@ func photo_directory_context() -> Dictionary:
 func _open_whole() -> void:
 	query.q = ""
 	_folder_order()
-	if not emby_like(): return
+	if not emby_like() and server.get("provider") != "stash": return
 	for key in ["favorites", "all_libraries", "unclassified", "min_rating"]: query.erase(key)
 	for category in FILTER_NAMES:
 		query.erase(category); query.erase("exclude_" + category)
@@ -1412,8 +1431,15 @@ func set_filter(category: String, item: Dictionary, negative: bool) -> void:
 	var ids: Array = query.get(key, []).duplicate(); var id := str(item.id)
 	if id in ids: ids.erase(id)
 	else: ids.append(id)
+	# Nothing is both without tags and tagged.
+	if not negative and query.get("unclassified", "") == category: query.erase("unclassified")
 	query[key] = ids; var opposite: Array = query.get(other, []).duplicate(); opposite.erase(id); query[other] = opposite
 	labels[category + "/" + id] = str(item.name)
+
+## Back from the filtered list leads to the list the filters were opened from, not through their pages again.
+func _apply_filters() -> void:
+	while not history.is_empty() and history.back().view in ["filters", "candidates"]: history.pop_back()
+	browse()
 
 func get_candidates(append: bool = false) -> void:
 	if not append: cancel(); candidates = []; candidate_page = 1; candidate_end = false; menu._reset_navigation()
@@ -1528,7 +1554,7 @@ func action(target: int) -> bool:
 			if capabilities.get("tag_match_all", false): query.all_tags = not query.get("all_tags", true)
 		9: keyboard = "save"; text = ""
 		10: _remember(); cancel(); view = "saved"; menu._reset_navigation()
-		11: browse()
+		11: _apply_filters()
 		12:
 			if busy: return true
 			if view == "servers": load_servers()
@@ -1582,7 +1608,7 @@ func _keyboard_action(target: int) -> bool:
 					if saved.size() > 100: saved.pop_front()
 					_save_filters()
 			elif view in ["candidates", "facets"]: candidate_q = text; get_candidates()
-			elif shelf.active() or people.listed():
+			elif shelf.active() or people.listed() or groups_listed():
 				query.q = text
 				browse()
 			else:
@@ -2064,7 +2090,7 @@ func draw() -> void:
 			var name: String = {"home": "Home", "all": "All", "folders": "Folders"}.get(tabs[i], FILTER_NAMES.get(tabs[i], tabs[i]))
 			if shelf.active(): name = shelf.TABS.get(tabs[i],name)
 			menu._button(ACTION + 100 + i, I18n.t(name), Vector2(-0.37 - (menu._media_reach() if focused() else 0.0) + i * 0.263, 0.49 if focused() else 0.345), Vector2(0.25, 0.063), view != "filters")
-			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == (shelf.selected_tab() if shelf.active() else ("folders" if query.get("mode", "") == "folders" else "" if people.tabbed() else "all"))) or (view == "facets" and tabs[i] == kind))
+			menu._lit((view == "home" and tabs[i] == "home") or (view == "scenes" and tabs[i] == (shelf.selected_tab() if shelf.active() else ("folders" if query.get("mode", "") == "folders" else "" if people.tabbed() or groups_listed() else "all"))) or (view == "facets" and tabs[i] == kind))
 		if not tabs.is_empty(): menu._style_tabs(menu._buttons.slice(-tabs.size()), true)
 		if media_content() and people.tabbed(): people.draw_tabs()
 		elif media_content() and people.shown(): people.draw_person()
@@ -2094,7 +2120,7 @@ func draw() -> void:
 				menu._lit(query.starred == ["series","books"][i])
 		elif shelf.active() and query.get("sample",false):
 			menu._button(ACTION+91,I18n.t("Random batch"),Vector2(0.045+menu._media_reach(),0.365),Vector2(0.37,0.065),not busy)
-		else:
+		elif not group_opened():
 			menu._button(ACTION + 4, sort_caption(true) if media_content() else "", Vector2(0.045 + menu._media_reach() if media_content() else 0.68, 0.365 if media_content() else 0.245), Vector2(0.37, 0.065) if media_content() else Vector2(0.08, 0.06), not busy and not available_sorts().is_empty(), "" if media_content() else "sort")
 			if media_content(): menu.set_label_size(menu._buttons.back().node.get_child(0), 17)
 			menu._style_action(menu._buttons.back())
@@ -2116,8 +2142,9 @@ func draw() -> void:
 		if view == "scenes" and not (shelf.active() and (shelf.stars.listed() or query.get("sample",false))):
 			menu._button(ACTION + 9, "", Vector2(0.52, bottom), Vector2(0.08, 0.065), not busy, "bookmark_add"); menu._tips[ACTION + 9] = I18n.t("Save search"); menu._style_action(menu._buttons.back())
 		menu._align_end(menu._buttons.slice(foot))
-	elif view == "filters":
-		menu._button(ACTION + 11, I18n.t("Apply"), Vector2(0.55, -0.345), Vector2(0.30, 0.065)); menu._style_action(menu._buttons.back())
+	if view in ["filters", "candidates"]:
+		# Without the large panel the last candidate reaches a little lower.
+		menu._button(ACTION + 11, I18n.t("Apply"), Vector2(0.55, -0.345 if view == "filters" or focused() else -0.355), Vector2(0.30, 0.065)); menu._style_action(menu._buttons.back())
 	if not menu.status.is_empty() and menu.status != "Server authentication required":
 		menu._label(I18n.t(menu.status), Vector3(0.15, -0.57, 0.004), 15)
 		if not busy and menu.status != "File deleted": menu._button(ACTION + 12, "", Vector2(0.79, -0.565), Vector2(0.08, 0.06), true, "refresh")

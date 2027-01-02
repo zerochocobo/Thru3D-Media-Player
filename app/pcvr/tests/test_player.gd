@@ -45,8 +45,12 @@ func run() -> void:
 	for tick in range(1,451): adaptive.note_frame(tick*20000,90.0,true)
 	check(is_equal_approx(adaptive.render_fraction(),1.0),"Auto never compounds startup below 80 percent")
 	adaptive.render_scale = 1.0
-	for tick in range(451,900): adaptive.note_frame(tick*20000,90.0,true)
-	check(adaptive.render_fraction()<1.0,"Unprotected scene can adapt")
+	var least := 1.0
+	for tick in range(451,900):
+		adaptive.note_frame(tick*20000,90.0,true)
+		least = minf(least,adaptive.render_fraction())
+	check(least<1.0,"Unprotected scene can adapt")
+	check(is_equal_approx(adaptive.render_fraction(),1.0),"And is given back its size where that brings no frames")
 	adaptive.set_scale_allowed(false)
 	check(adaptive.render_fraction()==1.0,"Eye-buffer media immediately restores resolution")
 	adaptive.set_scale_allowed(true)

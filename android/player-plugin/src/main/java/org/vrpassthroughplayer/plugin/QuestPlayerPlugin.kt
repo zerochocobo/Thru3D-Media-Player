@@ -139,9 +139,15 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         signalsReady && playbackPrivacyConfigured && !closed.get() && activity?.hasWindowFocus() == true
     @UsedByGodot fun external_playback_poll(): String {
         if (!externalPlaybackProbeHostReady()) return "{}"
-        val pending = ExternalPlaybackPending.claim() ?: return "{}"
-        return runCatching { sources.externalPlayback(pending.first.request, pending.second) }.getOrDefault("{}")
+        val refused = activity?.let(ExternalPlaybackRefusals::take)
+        val request = ExternalPlaybackPending.claim()?.let { pending ->
+            runCatching { sources.externalPlayback(pending.first.request, pending.second) }.getOrNull()
+        } ?: "{}"
+        return if (refused == null) request else JSONObject(request).put("refused", refused).toString()
     }
+    /** Settings > General > Files. False when Android did not take it. */
+    @UsedByGodot fun external_playback_offer(wanted: Boolean): Boolean =
+        activity?.let { ExternalPlaybackActivity.offer(it.applicationContext, wanted) } ?: false
     // The renderer (cast ownership/state) outlives the network receiver: backgrounding (e.g. the
     // headset taken off) stops LAN exposure, and resuming reopens it on the same port.
     private var dlnaRenderer: DlnaRenderer? = null
@@ -571,13 +577,27 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
             readingPages.window(list("keep"), list("ahead"))
         }
     }
+    private val photoOriginals by lazy { activity?.applicationContext?.let { PhotoOriginals(it.cacheDir) } }
+    /** Before an opening: the original may stay on the headset afterwards ([allowed], the history policy), and what its
+     * folder says about it now (zero: unknown), which tells a kept one from a changed one. */
+    @UsedByGodot fun keep_photo_original(uri: String, allowed: Boolean, size: Long, modified: Long) {
+        if (!closed.get()) photoOriginals?.allow(uri, if (allowed) PhotoOriginals.Facts(size, modified) else null)
+    }
+    /** Deleting gigabytes stays off the render thread, and a count asked for afterwards sees it done. */
+    private val photoOriginalsWork by lazy { java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "PhotoOriginals").apply { isDaemon = true } } }
+    @UsedByGodot fun set_photo_originals_limit(megabytes: Int) {
+        if (closed.get()) return
+        runCatching { photoOriginalsWork.execute { runCatching { photoOriginals?.setLimit(megabytes.coerceAtLeast(0) * 1024L * 1024) } } }
+    }
     private val photos = PhotoBridge({ activity?.applicationContext }, sources::photoPlayable, ::releaseImage,
-        resolveRequest = { id, uri -> if (ReadingPageCache.supported(uri)) readingPages.resolve(id, uri) else resolveImage(uri, 3072) }) { name, id, json ->
+        resolveRequest = { id, uri -> if (ReadingPageCache.supported(uri)) readingPages.resolve(id, uri) else resolveImage(uri, 3072) },
+        originals = { photoOriginals }) { name, id, json ->
         if (!closed.get()) emitSignal(name, id, json)
     }
     private val photoPreloads = PhotoBridge({ activity?.applicationContext }, sources::photoPlayable, ::releaseImage,
         "photo-preloads", true,
-        resolveRequest = { _, uri -> if (ReadingPageCache.supported(uri)) readingPages.acquireCached(uri) else sources.photoPlayable(uri) }) { name, id, json ->
+        resolveRequest = { _, uri -> if (ReadingPageCache.supported(uri)) readingPages.acquireCached(uri) else sources.photoPlayable(uri) },
+        originals = { photoOriginals }) { name, id, json ->
         if (!closed.get()) emitSignal(if (name == "photo_depth") "photo_preload_depth" else name, id, json)
     }
     private val decorStereo = DecorStereo({ activity?.applicationContext },
@@ -595,7 +615,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         readingPages.select(id, uri)
         return if (photos.open(id, uri)) id else -1
     }
-    @UsedByGodot fun get_photo_loading_status(id: Int): String = if (closed.get()) "" else photos.loadingStatus(id)
+    @UsedByGodot fun get_photo_loading_status(id: Int): String = if (closed.get()) "" else photos.loadingStatus(id).ifEmpty { photoPreloads.loadingStatus(id) }
     @UsedByGodot fun get_photo_animation_frame(id: Int): String = if(closed.get()) "" else photos.animationFrame(id)
     @UsedByGodot fun pause_photo_animation(id: Int,paused: Boolean) = photos.pauseAnimation(id,paused)
     @UsedByGodot fun restart_photo_animation(id: Int) = photos.restartAnimation(id)
@@ -728,7 +748,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun background_resource_policy(): String {
         val value = BackgroundResourceBudget.snapshot(if (closed.get()) null else activity?.applicationContext)
         return JSONObject().put("spare_bytes", value.spare).put("retain", value.retain)
-            .put("work", value.work).put("cache_limit", value.cacheLimit).put("reserve_bytes", value.reserve)
+            .put("work", value.work).put("ahead", value.ahead).put("thermal", value.thermal)
+            .put("cache_limit", value.cacheLimit).put("reserve_bytes", value.reserve)
             .put("photo_model_ready", PhotoDepthRuntime.alive()).toString()
     }
     // Invoked only through RenderingServer.call_on_render_thread with its EGL context current.
@@ -823,6 +844,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** fill (default) | stretch: how a still's pair covers what the near content uncovers. */
     @UsedByGodot fun set_photo_fill_mode(mode: String) { if (mode == "fill" || mode == "stretch") PhotoStereo.stretch = mode == "stretch" }
     @UsedByGodot fun set_photo_edge_steady(enabled: Boolean) { PhotoStereo.steady = enabled }
+    @UsedByGodot fun set_photo_depth_eyes(mode: Int) { PhotoStereo.eyes = mode.coerceIn(0, 2) }
     /** Quality map for the picture on screen, shown with the fast one; reported as photo_depth_refined. */
     @UsedByGodot fun refine_photo_3d(id: Int, strength: Double, convergence: Double, rotation: Int): Boolean = !closed.get() &&
         (photos.depth(id,strength.toFloat(),true,false,rotation=rotation,convergence=convergence.toFloat(),refine=true)
@@ -859,11 +881,17 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         return runCatching {
             val (files, bytes) = PhotoCache.usage(app.cacheDir, "photo")
             val (readingFiles, readingBytes) = PhotoCache.usage(app.cacheDir, "reading")
+            val (originalFiles, originalBytes) = photoOriginalsWork.submit(java.util.concurrent.Callable { photoOriginals?.usage() }).get() ?: (0L to 0L)
             JSONObject().put("files", files + readingFiles).put("bytes", bytes + readingBytes)
-                .put("reading_files", readingFiles).put("reading_bytes", readingBytes).toString()
+                .put("reading_files", readingFiles).put("reading_bytes", readingBytes)
+                .put("original_files", originalFiles).put("original_bytes", originalBytes).toString()
         }.getOrDefault("{}")
     }
-    @UsedByGodot fun clear_photo_cache(): Boolean = clearPhotoCache(false)
+    @UsedByGodot fun clear_photo_cache(): Boolean = clear_photo_originals() and clearPhotoCache(false)
+    @UsedByGodot fun clear_photo_originals(): Boolean {
+        if (closed.get()) return false
+        return runCatching { photoOriginalsWork.execute { runCatching { photoOriginals?.clear() } } }.isSuccess
+    }
     @UsedByGodot fun clear_photo_preview_cache(): Boolean = clearPhotoCache(false, "photo")
     @UsedByGodot fun clear_reading_cache(): Boolean = clearPhotoCache(false, "reading")
     @UsedByGodot fun media_server_cache_usage(): String {
@@ -1245,6 +1273,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Video 2D->3D steady edges (with edge stretching): depth contours follow the picture's own. */
     @UsedByGodot fun set_depth_edge_steady(enabled: Boolean) { mpv.setDepthSteady(enabled); WebBrowserDepthBridge.steadyChanged() }
     @UsedByGodot fun set_depth_edge_fade(enabled: Boolean) { mpv.setDepthFade(enabled); WebBrowserDepthBridge.steadyChanged() }
+    /** The "3D shift" setting: 0 both eyes, 1 the left alone, 2 the right alone. Web pages and scene pictures follow it
+     * here; films and photos are told by their displays, which may show them flipped. */
+    @UsedByGodot fun set_depth_eyes(mode: Int) { MpvVideoBridge.depthEyes = mode.coerceIn(0, 2); WebBrowserDepthBridge.steadyChanged() }
     /** Video 2D->3D "4K full resolution": pairs up to 3840 wide an eye; playing videos follow from their next frame. */
     @UsedByGodot fun set_depth_full_size(enabled: Boolean) { MpvVideoBridge.depthFullSize = enabled }
     @UsedByGodot fun set_depth_motion(mode: Int) { MpvVideoBridge.depthMotion = mode.coerceIn(0, 3) }
@@ -1361,6 +1392,9 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun create_layer_image(slot: Int, width: Int, height: Int, levels: Int, isStatic: Boolean): Boolean =
         runCatching { VideoLayerNative.createImage(slot, width, height, levels, isStatic) }.getOrDefault(false)
     @UsedByGodot fun destroy_layer_image(slot: Int) { runCatching { VideoLayerNative.destroyImage(slot) } }
+    /** The picture filled ahead in one slot for the one shown in the other. Submit the layers again in the same frame. */
+    @UsedByGodot fun swap_layer_images(first: Int, second: Int): Boolean =
+        runCatching { VideoLayerNative.swapImages(first, second) }.getOrDefault(false)
     @UsedByGodot fun acquire_layer_image(slot: Int): Int = runCatching { VideoLayerNative.acquireImage(slot) }.getOrDefault(0)
     @UsedByGodot fun upload_layer_rows(slot: Int, y: Int, rows: Int, pixels: ByteArray, channels: Int): Boolean =
         runCatching { VideoLayerNative.uploadRows(slot, y, rows, pixels, channels) }.getOrDefault(false)
@@ -1505,6 +1539,19 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     /** Where Godot puts the reading voice's downloads (narration_models.gd), beside the saved voices. */
     @UsedByGodot fun narration_model_directory(): String =
         activity?.filesDir?.let { java.io.File(it, "narration").absolutePath }.orEmpty()
+    /** Speech recognition on the viewer's own computer (RemoteListening): where it is, without its key. */
+    @UsedByGodot fun listening_service_state(): String =
+        activity?.let { RemoteListeningClient.state(it.applicationContext).toString() } ?: "{}"
+    /** {"base","model","key"}; empty forgets the computer. */
+    @UsedByGodot fun listening_service_save(json: String): Boolean =
+        !closed.get() && activity?.let { RemoteListeningClient.save(it.applicationContext, json) } == true
+    /** Sends one recorded sentence there; 0 when it could not start. */
+    @UsedByGodot fun listening_service_test(json: String): Int = if (closed.get()) 0 else runCatching {
+        val app = activity!!.applicationContext
+        RemoteListeningClient.test(app, json, app.assets.open("listening/test.wav").use { it.readBytes() }, "en")
+    }.getOrDefault(0)
+    @UsedByGodot fun listening_service_test_result(id: Int): String = RemoteListeningClient.tested(id).toString()
+    @UsedByGodot fun listening_service_test_stop() { RemoteListeningClient.stopTest() }
     @UsedByGodot fun subtitle_tasks_request(json: String): Boolean = !closed.get() && runCatching {
         val request=JSONObject(json)
         if(request.optString("operation")=="enqueue") {
@@ -1649,6 +1696,7 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot fun subtitle_storage_bytes(clear: Boolean): Long =
         if (closed.get()) -1L else mpv.subtitleStorage(clear)
     @UsedByGodot fun set_mpv_subtitle_delay(id: Int, seconds: Double): Boolean = !closed.get() && mpv.setSubtitleDelay(id, seconds)
+    @UsedByGodot fun set_mpv_subtitle_picture(id: Int, eyeShape: Double): Boolean = !closed.get() && mpv.setSubtitlePicture(id, eyeShape)
     @UsedByGodot fun set_mpv_subtitle_encoding(id: Int, request: Int, trackId: Int, encoding: String): Boolean =
         !closed.get() && mpv.setSubtitleEncoding(id, request, trackId, encoding)
     @UsedByGodot fun set_mpv_audio_delay(id: Int, seconds: Double): Boolean = !closed.get() && mpv.setAudioDelay(id, seconds)
@@ -1665,6 +1713,8 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         !closed.get() && mpv.setDepthForeground(id, scale)
     @UsedByGodot fun set_mpv_depth_turns(id: Int, turns: Int): Boolean =
         !closed.get() && mpv.setDepthTurns(id, turns)
+    @UsedByGodot fun set_mpv_depth_eyes(id: Int, mode: Int): Boolean =
+        !closed.get() && mpv.setDepthEyes(id, mode)
     @UsedByGodot fun set_mpv_depth_trim(id: Int, left: Double, top: Double, right: Double, bottom: Double): Boolean =
         !closed.get() && mpv.setDepthTrim(id, left, top, right, bottom)
     @UsedByGodot fun set_mpv_portrait_depth(id: Int, enabled: Boolean): Boolean =
@@ -1886,6 +1936,10 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
     override fun onMainDestroy() { coWatchVoice.stop(); close() }
     override fun onGodotTerminating() { close() }
 
+    /** What the hardware decoder claims for a film whose picture stopped; see [PlaybackFailure.stalledDecoder]. */
+    @UsedByGodot fun stalled_decoder(stream: String, early: Boolean): String =
+        PlaybackFailure.stalledDecoder(runCatching { JSONObject().put("video_stream", JSONObject(stream)) }.getOrNull(), early).toString()
+
     /** The system keyboard's own text and caret; see [SystemKeyboardDraft]. */
     @UsedByGodot fun system_keyboard_draft(): String = keyboardDraft.read()
 
@@ -1921,6 +1975,6 @@ class QuestPlayerPlugin(godot: Godot) : GodotPlugin(godot) {
         WebBrowserDepthBridge.closeAll()
         WebBrowserQualityBridge.closeAll()
         activity?.let { ExternalInputProbe.close(it); CaptureProbe.close(it) }
-        if (closed.compareAndSet(false, true)) { photoDetail.close(); proxyTest.close(); localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); decorStereo.close(); photos.close(); photoPreloads.close(); photoPreviews.close(); comicPages.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
+        if (closed.compareAndSet(false, true)) { photoDetail.close(); proxyTest.close(); localThumbnails.close(); dlna_receiver_enable(false); airplayReceiver.close(); listeningTasks.close(); readingPages.close(); archives.close(); pdfs.close(); books.close(); komgaProgress.close(); originalCapture.close(); embeddedCover.close(); systemVolume.close(); favoritesTasks.close(); accounts.close(); panoramaBrowser.close(); panoramaRegions.close(); panoramaPictures.close(); panoramaOriginals.close(); musicPlayback.close(); musicPreview.close(); backgroundAudio.close(); sceneFiles.close(); decorStereo.close(); photos.close(); photoPreloads.close(); photoOriginalsWork.shutdown(); photoPreviews.close(); comicPages.close(); pipImages.close(); backgroundImages.close(); PhotoDepthRuntime.release(); picker.close(); localAccess.close(); probe.shutdownNow(); media.shutdown(); controlled.shutdown(); mpv.shutdown(); rvm.close(); sources.close() }
     }
 }

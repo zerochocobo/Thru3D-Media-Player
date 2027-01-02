@@ -237,6 +237,7 @@ func run() -> void:
 	grip_chord_arbitration()
 	await tracked_grip_drag()
 	await video_triggers()
+	await preview_chord()
 	await back_navigation()
 	for failure in failures: push_error(failure)
 	print("Controller bindings: %d checks, %d failures" % [checks, failures.size()])
@@ -768,6 +769,64 @@ func screenshot_chord(main: Node3D, video: Node3D, menu: Node3D, library: Node3D
 	check(captures.shots == 0 and not library.visible, "Unavailable or still saving: nothing happens and B does not go back")
 	video.captures = original; video.geometry = 0; video._apply_geometry(); keys.restore_all()
 
+class PreviewHost extends "res://tests/test_player_menu.gd".Host:
+	var asked := 0
+	func request_mpv_layer_thumbnail(_id: int, _w: int, _h: int, _r: int, _crop: PackedFloat32Array, _tw: int, _th: int, _whole: bool) -> int:
+		asked += 1; return asked
+	func get_mpv_layer_thumbnail_state(_request: int) -> String: return "ready"
+	func take_mpv_layer_thumbnail(_request: int) -> PackedByteArray:
+		var pixels := PackedByteArray(); pixels.resize(320 * 180 * 4); pixels.fill(150); return pixels
+
+## "Set as preview picture" is optional and held by combinations only. One press takes one picture, with the
+## controls open or closed, and says so; the other combination takes it back.
+func preview_chord() -> void:
+	const Fixtures := preload("res://tests/test_layer_thumbnail.gd")
+	const Chosen := preload("res://scripts/chosen_preview.gd")
+	const URI := "smb://fixture/preview-chord.mp4"
+	var directory := ProjectSettings.globalize_path("res://../../build/output/controller-controls/preview-chord")
+	DirAccess.make_dir_recursive_absolute(directory)
+	var video := preload("res://scripts/mpv_video_display.gd").new(); video.history_enabled = false
+	video.mode_memory = preload("res://scripts/file_mode_memory.gd").new(directory.path_join("modes"))
+	root.add_child(video); video.set_process(false)
+	var host := PreviewHost.new(); video.platform = host
+	var main := InputMain.new(); main.video = video; main.settings_path = directory.path_join("settings.cfg")
+	var menu := preload("res://scripts/player_menu.gd").new(); menu.state_provider = main._menu_state
+	root.add_child(menu); menu.set_process(false); main.player_menu = menu; main.video_menu = menu
+	var library := preload("res://scripts/library_menu.gd").new()
+	root.add_child(library); library.set_process(false); main.recent_menu = library; library.dismiss()
+	var keys: RefCounted = main.controller_bindings
+	var pair := {"session_id": 7, "slot_token": 9, "color_target": "layer", "pts_us": 12000000, "source_epoch": 1, "width": 1920, "height": 1080}
+	Chosen.clear(false)
+	for hand in Bindings.HANDS:
+		keys.restore_all()
+		main.rays[hand] = [Vector3(0, 1.6, 0), Vector3(3, 0, -1).normalized()]
+		for id in ["set_preview", "auto_preview"]:
+			check(keys.bindings(id).is_empty() and not keys.place(id, Bindings.bind(hand, "by_button"), "video_flat").ok, "No single key and none to begin with: " + id)
+		check(keys.place("set_preview", Bindings.bind(hand, "by_button", Bindings.MODIFIERS), "video_flat").ok and keys.place("auto_preview", Bindings.bind(hand, "ax_button", Bindings.MODIFIERS), "video_flat").ok, "Both take a combination")
+		for visible in [false, true]:
+			video.local_uri = URI; video.media.begin(7); video.media.state = "paused"; video.media.last_pair = pair
+			video._waiting_first = false; video._pending_revision = {}
+			video._binding = Fixtures.BindingProbe.new(); video._binding.bind(ShaderMaterial.new(), pair); video.video_layer_shown = true
+			video.flat_pose = Transform3D(Basis(), Vector3(0, 1.6, -2)); video._apply_geometry()
+			if visible: main._show_player_menu()
+			else: menu.dismiss()
+			host.asked = 0; main._bookmark_hint = {}
+			media_chord(main, hand, "ax_button")
+			check(not Chosen.has(URI), "Nothing to take back yet")
+			media_chord(main, hand)
+			for frame in 4: await process_frame
+			check(host.asked == 1 and Chosen.has(URI) and menu.visible == visible and not library.visible, "One press, one preview: %s/%s, asked %d" % [hand, visible, host.asked])
+			check(visible or main._bookmark_hint.get("caption") == preload("res://scripts/i18n.gd").t("Preview picture set"), "and it says so without the controls: %s" % main._bookmark_hint)
+			media_chord(main, hand, "ax_button")
+			for frame in 2: await process_frame
+			check(not Chosen.has(URI) and (visible or main._bookmark_hint.get("caption") == preload("res://scripts/i18n.gd").t("Automatic preview restored")), "The other one takes it back: %s" % main._bookmark_hint)
+		video.local_uri = "medialib://server/item/1"; host.asked = 0
+		media_chord(main, hand)
+		for frame in 2: await process_frame
+		check(host.asked == 0 and not library.visible, "A server's film keeps its poster, and the keys do nothing else")
+	video.media.last_pair = {}; video._binding = preload("res://scripts/pair_texture_binding.gd").new()
+	library.free(); menu.free(); video.free(); main.free()
+
 func video_triggers() -> void:
 	var Video := preload("res://scripts/mpv_video_display.gd")
 	var Player := preload("res://scripts/player_menu.gd")
@@ -1097,9 +1156,9 @@ func back_navigation() -> void:
 		main._process_sticks(Vector2.ZERO, Vector2(0.99, 0), 0.1)
 		check(host.calls.size() == before, "A stick held across Back cannot leak a playback action")
 		main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1); main._process_sticks(Vector2.ZERO, Vector2(0.99, 0), 0.1)
-		check(host.calls.size() == before and main.seek_feedback.phase == "preview", "Ordinary playback stick seeking previews after recentering")
+		check(host.calls.size() > before and main.seek_feedback.phase == "preview", "Ordinary playback stick seeking jumps on the push after recentering")
 		main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
-		check(host.calls.size() > before, "Releasing the recentered playback stick commits its preview")
+		check(main.seek_feedback.phase == "waiting" and video.control.target_ms == main.seek_feedback.target_ms, "Releasing the recentered playback stick keeps that one jump")
 		# Grip-first B/Y chords retain priority, including no ordinary Back fallback when blocked.
 		video.control.reject(); menu._reset_navigation(); menu.refresh(); main.controller_bindings.restore_all()
 		main.controller_bindings.assign("subtitles", Bindings.bind(hand, "by_button", Bindings.MODIFIERS), true)

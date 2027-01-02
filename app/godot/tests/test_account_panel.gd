@@ -353,14 +353,13 @@ func _run() -> void:
 		if entry.id in ["godot", "godot-third-party"]: continue
 		check(not menu._desktop_license_text(entry.id).is_empty(), "Bundled license text is readable: " + str(entry.id))
 	check(menu._desktop_license_text("yt-dlp").contains("Meriyah") or menu._desktop_license_text("yt-dlp").contains("meriyah"), "yt-dlp includes its EJS dependency notices")
-	check(menu._desktop_license_text("moonshine").contains("kaldi-native-fbank"), "Moonshine runtime keeps its dependency notices")
-	var asr := menu.rows.filter(func(row): return row.license_id == "moonshine-asr")
-	check(asr.size() == 1 and asr[0].detail == "MIT", "Moonshine ASR models have their own MIT row")
+	check(menu._desktop_license_text("speech-features").contains("Apache License") and menu._desktop_license_text("speech-features").contains("Mark Borgerding"), "Speech features keep both notices")
+	var asr := menu.rows.filter(func(row): return row.license_id == "tinyasr")
+	check(asr.size() == 1 and asr[0].detail.begins_with("TinyASR authors") or asr.size() == 1 and asr[0].detail == "Apache-2.0", "The listening models have a row of their own")
 	if not asr.is_empty():
 		menu._choose(asr[0])
 		var asr_text := "".join(panel.license_lines)
-		check(panel.view == "license" and asr_text.contains("tiny-streaming-ja") and asr_text.contains("tiny-streaming-ar"), "Reader names the downloadable models")
-		check(asr_text.contains("Copyright (c) 2025 Useful Sensors, Inc.") and asr_text.contains("Permission is hereby granted"), "Reader shows the Moonshine model copyright and MIT grant")
+		check(panel.view == "license" and asr_text.contains("github.com/dkaraush/tinyasr") and asr_text.contains("Apache License"), "Reader shows where they come from and their license")
 		panel.action(Accounts.BASE)
 	check(menu._desktop_license_text("moss-tts").contains("INT8"), "Narration identifies the adapted bundled model")
 	menu.close_settings_page(); menu.open_settings_page("credits")

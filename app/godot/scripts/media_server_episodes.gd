@@ -31,13 +31,13 @@ func _init(owner: RefCounted) -> void:
 	_owner = weakref(owner)
 
 func needs_identity(node: Dictionary) -> bool:
-	return browser.keeps_progress() and node.get("recent_source") == "local" and not node.has("type")
+	return browser.numbers_episodes() and node.get("recent_source") == "local" and not node.has("type")
 
 ## Freeze the selected file, not the list being browsed. The latter can be a
 ## history, a search, or even the history behind a different "Latest" card.
 func playback_episode() -> Dictionary:
 	var selected: Dictionary = browser.selection
-	if not browser.keeps_progress(): return {}
+	if not browser.numbers_episodes(): return {}
 	if selected.get("type") != "Episode" and not needs_identity(selected): return {}
 	# A Jellyfin episode without a number or a season keeps playing on through its list, as it always has.
 	if browser.server.get("provider") != "emby" and selected.get("type") == "Episode" and not identified(selected): return {}

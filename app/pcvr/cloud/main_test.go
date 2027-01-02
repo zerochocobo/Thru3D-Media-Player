@@ -263,6 +263,15 @@ func TestCloudcore(t *testing.T) {
 	if resp.StatusCode != 206 || string(data) != "4567" {
 		t.Fatal("range", resp.StatusCode, len(data))
 	}
+	// Only the drives that have small pictures say so in a row, and one that is not known has to be listed again.
+	rows := listed("quark_open", []any{obj{"name": "a.mp4", "id": "7", "size": 9.0, "modified_ms": 5.0, "thumb": true}, obj{"name": "b.mp4", "id": "8"}})
+	if len(rows) != 2 || rows[0]["thumb"] != true || rows[1]["thumb"] != nil {
+		t.Error("small pictures in a listing", rows)
+	}
+	small := handle(ctx, obj{"op": "thumbnail", "provider": "quark_open", "mount": mount, "object_id": "7", "size": 9, "modified": 5})
+	if str(small, "result") != "expired" || small["picture"] != nil {
+		t.Error("small picture", small)
+	}
 	// A subtitle beside a film: in its folder, never over another file.
 	text := base64.StdEncoding.EncodeToString([]byte("1\n"))
 	os.Mkdir(filepath.Join(media, "电影"), 0700)

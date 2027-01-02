@@ -933,6 +933,8 @@ func _playback_routes(label: String, zoom_expected: bool) -> void:
 	main._process_sticks(Vector2.ZERO, Vector2(0.99, 0), 0.05)
 	check(main.seek_feedback.phase == "preview" and main.seek_feedback.owner == "right_hand", label + " right stick enters real seek preview")
 	main.stick_controls.suspend(); _neutral()
+	# The push already asked for its frame, which nothing decodes here.
+	main.video.control.reject(); main.video._pending_revision.clear(); main.video._waiting_first = false
 	if zoom_expected:
 		var scale: float = main.video.screen_scale
 		main._process_sticks(Vector2.ZERO, Vector2(0, 0.99), 0.05)

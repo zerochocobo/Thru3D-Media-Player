@@ -1,12 +1,16 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 #include "res://shaders/qiyu_menu_decode.gdshaderinc"
+#include "res://shaders/menu_glass.gdshaderinc"
 
 uniform sampler2D panorama : source_color, filter_linear_mipmap;
 uniform vec4 panel : source_color;
 uniform vec2 surface_size = vec2(1.37, 0.25);
 // 0: library panorama, 1: widescreen artwork, 2: picture with a bottom caption.
 uniform int artwork = 0;
+varying vec3 glass_at;
+
+void vertex() { glass_at = menu_glass_at((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz); }
 
 void fragment() {
 	vec2 p = abs((UV - vec2(0.5)) * surface_size) - surface_size * 0.5 + vec2(0.026);
@@ -23,6 +27,7 @@ void fragment() {
 			: mix(1.0, 0.08, smoothstep(0.36, 0.98, UV.y));
 	}
 	vec3 photo = texture(panorama, uv).rgb;
-	ALBEDO = qiyu_menu_color(mix(panel.rgb, photo, wash), FRAGCOORD.xy);
+	vec3 ground = artwork == 0 ? menu_glass_face(panel.rgb, glass_at) : panel.rgb;
+	ALBEDO = qiyu_menu_color(mix(ground, photo, wash), FRAGCOORD.xy);
 	ALPHA = (1.0 - smoothstep(-aa, aa, d)) * panel.a;
 }

@@ -36,7 +36,7 @@ static func rows(report: Dictionary) -> Array[Dictionary]:
 			actions.append({"operation": "remove", "icon": "trash", "tip": "Remove"})
 		var progress := float(job.get("progress", 0)) / 100.0
 		if job.state == "translating": progress = float(job.get("translated", 0)) / maxf(1, float(job.get("total", 0)))
-		var model := "SenseVoice" if job.get("backend", "moonshine") == "sensevoice" else "Moonshine"
+		var model := "SenseVoice" if job.get("backend", "") == "sensevoice" else "TinyASR"
 		var detail := model + " · " + Tasks.caption(job)
 		if float(job.get("speed", 0)) > 0 and job.state == "listening": detail += " · %.1f×" % float(job.speed)
 		detail += outcome(job)

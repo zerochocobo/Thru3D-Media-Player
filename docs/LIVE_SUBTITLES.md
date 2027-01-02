@@ -4,7 +4,7 @@ Automatic start is off by default. Choose **If no subtitles** or **Always** to s
 
 Microsoft needs no API key. Test an OpenAI-compatible service before activating it, including configurations saved in older versions. When live captions start automatically with a custom provider, translation uses only the selected model. The full-video queue has a separate fallback policy.
 
-For eligible videos, including those with existing subtitle tracks or external subtitle files, enable Live subtitles and choose the original language explicitly. Select English, Japanese, Mandarin, German, Spanish or Arabic to download the corresponding Moonshine pack. Existing private Mandarin files are reused after verification. German, Spanish and Arabic are available for on-demand playback and whole-film jobs. Media casts retain the original three Moonshine languages. AirPlay screen mirroring uses TinyASR, with a separate download for each of English, Japanese and Mandarin. SenseVoice is a separate optional model for Japanese, Mandarin, English, Korean and Cantonese. The player saves the model and its input language globally and keeps their subtitles separate. Existing subtitle style/line controls support original and optional translated text. No microphone capture or synthesized interpretation is added.
+For eligible videos, including those with existing subtitle tracks or external subtitle files, enable Live subtitles and choose the original language explicitly. TinyASR recognizes 74 languages in videos, whole-film jobs, media casts and AirPlay screen mirroring. Each language is a separate download, and languages that share a model are downloaded once. SenseVoice is a separate optional model for Japanese, Mandarin, English, Korean and Cantonese. The player saves the model and its input language globally and keeps their subtitles separate. Existing subtitle style/line controls support original and optional translated text. No microphone capture or synthesized interpretation is added.
 
 Video keeps playing while recognition prepares an 8/12/20-second lead. Seeking restarts work at the target and keeps the loaded model; progress and source errors are exposed. Some cloud sources and seeks still have long first-cue delays. Recognition completeness, accuracy, latency and minimum-device throughput are not guaranteed.
 
@@ -24,13 +24,13 @@ Enter your own key on the headset, import a local configuration or use the tempo
 
 ## Separate runtime and models
 
-`third_party/moonshine/model.json` pins the upstream source and model inputs. `app/godot/i18n/listening_packs.json` pins the downloads and their contents. Activate the Android toolchain before running `tools/environment/Prepare-Listening.ps1`. The normal build prepares the runtime. The optional `-Models` switch prepares English and Japanese inputs for pack generation. See [model hosting](MODELS.md#hosting-optional-model-downloads).
+`third_party/tinyasr/model.json` pins the upstream source, model inputs and converted files. `app/godot/i18n/listening_packs.json` pins the downloads and their contents. Activate the Android toolchain before running `tools/environment/Prepare-Listening.ps1`. The normal build runs it. See [model hosting](MODELS.md#hosting-optional-model-downloads).
 
-`native/tinyasr` holds the TinyASR source used for screen mirroring, with its changes noted at the top of each changed file. `tools/environment/prepare_live_captions.py` builds it for Android with Rust 1.91.0. `app/godot/i18n/live_caption_packs.json` pins its model downloads.
+`tools/tinyasr/export_onnx.py` converts the TinyASR models to ONNX, and `native/narration/transducer.h` runs them.
 
-The retained upstream LICENSE expressly covers these streaming speech models under MIT; the same file separately describes non-streaming legacy models and TTS data with other terms. Do not infer those other models have the same grant. This Git source includes metadata, header, license and preparation tools, without model payloads, native binaries, private transcripts, recordings, credentials or device captures. The existing narration/reference-recording provenance limitation remains; see [models](MODELS.md).
+TinyASR and its models are Apache-2.0. This Git source includes metadata, notices and preparation tools, without model payloads, native binaries, private transcripts, recordings, credentials or device captures. The existing narration/reference-recording provenance limitation remains; see [models](MODELS.md).
 
-实时字幕也可用于已有字幕的视频。Moonshine 的英语、日语、普通话、德语、西班牙语和阿拉伯语模型可按需下载。SenseVoice 支持普通话、粤语、日语、英语和韩语。AirPlay 屏幕镜像使用 TinyASR，英语、日语、普通话模型另行下载。识别在本机进行，翻译可选联网。逐片原文缓存遵循配置隐私策略；首次准备和跳转后可能等待较久。源码仓库不含模型权重、个人字幕／录音、设备数据或凭据。
+实时字幕也可用于已有字幕的视频。TinyASR 支持 74 种语言，影片、整片任务、投屏和 AirPlay 屏幕镜像都能用，模型按需下载，共用模型的语言只需下载一次。SenseVoice 支持普通话、粤语、日语、英语和韩语。识别在本机进行，翻译可选联网。逐片原文缓存遵循配置隐私策略；首次准备和跳转后可能等待较久。源码仓库不含模型权重、个人字幕／录音、设备数据或凭据。
 
 ## Full-film subtitle tasks (0.14.1)
 
@@ -60,7 +60,7 @@ Eligible seekable DLNA cast audio can enable live recognition/translation manual
 
 ## 0.18.8 recognition and narration
 
-Japanese look-ahead and whole-film tasks use Silero speech segments with the existing Moonshine recognition runtime. Live captions tolerate short playback-position delays and reduce duplicates. Subtitle narration reuses voice prompts and stops retries after a cue's speech deadline. Users can choose the downloadable SenseVoice model for Japanese on demand. Recordings, transcripts, diagnostic exports and model weights remain excluded.
+Japanese look-ahead and whole-film tasks use Silero speech segments. Live captions tolerate short playback-position delays and reduce duplicates. Subtitle narration reuses voice prompts and stops retries after a cue's speech deadline. Users can choose the downloadable SenseVoice model for Japanese on demand. Recordings, transcripts, diagnostic exports and model weights remain excluded.
 
 ## 0.18.9 translation scheduling and transport
 
@@ -69,3 +69,7 @@ Live and whole-film translation prioritize upcoming captions, preserve completed
 ## Online subtitle search
 
 Search by title and language. For a TV series, supply the season and episode to narrow the results. Select a result to download it for offline use. Searching uses an online service and is separate from on-device speech recognition. The public client uses the reserved host subtitles.example.invalid. Set your own relay in SubtitleSearchClient.kt before testing network searches. The APK client expects the /v1/subtitles/ routes. No relay deployment configuration or credentials are distributed.
+
+## Local server check
+
+Use `python tools/listening/check_api.py http://127.0.0.1:8080/v1 --audio sample.wav --language en` to test a server you control. This sends the selected recording to that server. See [build requirements](BUILD.md) for the Android test clip.

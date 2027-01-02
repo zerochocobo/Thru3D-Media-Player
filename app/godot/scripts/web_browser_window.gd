@@ -7,6 +7,7 @@ const Bend := preload("res://scripts/web_browser_bend.gd")
 const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 const RECT := Rect2(-0.59, -0.48, 1.44, 0.90)
 const HEADER := Rect2(-0.60, 0.42, 1.46, 0.416)
 const TOOL_SIZE := Vector2(0.12, 0.12)
@@ -922,7 +923,7 @@ func _depth_changed(key: String, value: Variant) -> void:
 		# Kept with the saved passwords in the browser's own sealed store.
 		browser.menu.platform.web_browser_command(JSON.stringify({"action": "logins_offer", "window": window_id, "on": bool(value)}))
 		browser.data["login_offer"] = bool(value); browser.next_poll = 0; refresh(); return
-	if key in ["web_clarity", "web_webxr", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", "alpha_keep_background", DepthModel.KEY, DepthBackend.KEY, DepthMotion.KEY]:
+	if key in ["web_clarity", "web_webxr", "web_pause_on_handoff", "web_cinema_screen", "web_picture_quality", "web_picture_sharpness", "web_picture_denoise", "alpha_keep_background", DepthModel.KEY, DepthBackend.KEY, DepthMotion.KEY, DepthEyes.KEY]:
 		browser.menu.setting_changed.emit(key, value); refresh(); return
 	depth.change(key, float(value) / 100.0 if key == "strength" else value)
 	if key == "auto_3d_hidden":
@@ -983,6 +984,7 @@ func _draw_depth_settings() -> void:
 		["Keep background during passthrough",{"key":"alpha_keep_background","value":browser.keep_background,
 			"switch":true,"choices":[],"hint":"Keep background during passthrough"}]]
 	var depth_fields := [["3D strength", rows[0]], [depth.Position.TITLE, rows[1]], [depth.Foreground.TITLE, rows[2]], ["3D rendering", rows[3]],
+		[DepthEyes.TITLE, DepthEyes.choice()],
 		["3D when menus hide", {"key":"auto_3d_hidden", "value":depth.auto_3d_hidden, "switch":true,
 			"choices":[{"value":false,"label":"Off"},{"value":true,"label":"On"}],
 			"hint":"Automatically enable 2D to 3D when browser menus are hidden."}],
@@ -1560,6 +1562,7 @@ func grip_zoom(stick_x: float, delta: float, target: Dictionary) -> bool:
 		projection_scale = next
 		return true
 	if on_screen(): return false
+	amount *= Move.far_size_gain(to_global(CENTRE).distance_to(head().origin))
 	var current := global_basis.get_scale().x
 	var factor := clampf(current * exp(amount), minimum_scale(), maximum_scale())
 	if is_equal_approx(factor, current): return false

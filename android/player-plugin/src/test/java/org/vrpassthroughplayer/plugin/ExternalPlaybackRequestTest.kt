@@ -54,11 +54,76 @@ class ExternalPlaybackRequestTest {
     }
 
     @Test fun badInputsCannotBecomePlaybackOrRevealTheirValueInErrors() {
-        for (uri in listOf("intent://video", "https://user:secret@media.example/stream", "file://host/etc/file", "content:///missing", "https://media.example/\nsecret")) {
+        for (uri in listOf("intent://video", "content://user:secret@media.example/stream", "http://nas_secret:8080/stream", "file://host/etc/file", "content:///missing", "https://media.example/\nsecret")) {
             val failure = assertThrows(IllegalArgumentException::class.java) { request(uri) }
             assertFalse(failure.message.orEmpty().contains("secret"))
         }
         assertThrows(IllegalArgumentException::class.java) { ExternalPlaybackRequest.parse("android.intent.action.MAIN", "https://media.example/video") }
+    }
+
+    @Test fun fileNamesAsAppsKeepThemAreEscapedAndRightAddressesKeepEveryCharacter() {
+        val host = "http://192.168.1.5:8080"
+        for ((given, sent) in listOf(
+            "/[site]ABC-123.mp4" to "/%5Bsite%5DABC-123.mp4",
+            "/My Movie {1}|2.mp4" to "/My%20Movie%20%7B1%7D%7C2.mp4",
+            "/100%.mp4" to "/100%25.mp4",
+            "/50%25 off%2.mp4" to "/50%25%20off%252.mp4",
+            "/\u7535\u5f71 \uD83C\uDFAC.mp4?path=/a b.mp4" to "/%E7%94%B5%E5%BD%B1%20%F0%9F%8E%AC.mp4?path=/a%20b.mp4",
+        )) assertEquals(host + sent, request(host + given).uri)
+        for (right in listOf("/a%2fb%20c.mp4?sign=a%2Bb/c=&x=[1]&e=u@h#t=1", "/plain.mp4", "?id=3&api_key=secret", ""))
+            assertEquals(host + right, request(host + right).uri)
+        assertEquals("http://[::1]:9978/a%5B1%5D.mp4", request("http://[::1]:9978/a[1].mp4").uri)
+        assertEquals("file:///sdcard/Movies/My%20Movie.mp4", request("file:///sdcard/Movies/My Movie.mp4").uri)
+        // The permission to read was given for this very address.
+        assertEquals("content://files/a b[1].mp4", request("content://files/a b[1].mp4").uri)
+    }
+
+    @Test fun accountBeforeTheHostBecomesASignInHeaderAndLeavesTheAddress() {
+        fun decoded(r: ExternalPlaybackRequest) = String(java.util.Base64.getDecoder().decode(r.headers.getValue("authorization").removePrefix("Basic ")))
+        val r = request("http://admin:p%40ss%20\u5bc6@192.168.1.5:8080/a b.mp4")
+        assertEquals("http://192.168.1.5:8080/a%20b.mp4", r.uri)
+        assertEquals("admin:p@ss \u5bc6", decoded(r))
+        assertEquals("me@home:a@b", decoded(request("https://me@home:a@b@nas.example/v.mp4")))
+        assertEquals("guest:", decoded(request("http://guest@nas.example/v.mp4")))
+        assertTrue(request("http://@nas.example/v.mp4").headers.isEmpty())
+        assertTrue(request("http://nas.example/a@b.mp4").headers.isEmpty())
+        val own = ExternalPlaybackRequest.parse(view, "http://admin:one@nas.example/v.mp4", headers = mapOf("Authorization" to "Bearer two"))
+        assertEquals("Bearer two", own.headers["authorization"])
+    }
+
+    @Test fun bracketedNameAndAccountReachTheServerAndItsBytesComeBack() {
+        val bytes = ByteArray(4096) { (it % 251).toByte() }
+        val asked = AtomicReference<String>()
+        Fixture { line, headers, _ ->
+            asked.set(line.split(' ')[1])
+            val range = LocalStreamServer.parseRange(headers["range"], bytes.size.toLong())!!
+            if (headers["authorization"] != "Basic dTpw") Reply(401, body = byteArrayOf())
+            else Reply(206, "Content-Range: bytes ${range.first}-${range.second}/${bytes.size}\r\n",
+                bytes.copyOfRange(range.first.toInt(), range.second.toInt() + 1))
+        }.use { origin -> LocalStreamServer().use { local -> ExternalPlaybackStreams { local }.use { streams ->
+            val request = ExternalPlaybackRequest.parse(view, origin.url.replace("://", "://u:p@") + "/[site] A 100%.mp4", mime = "video/*")
+            val url = streams.playable(JSONObject(streams.receive(request, 0)).getString("uri"))!!
+            assertArrayEquals(bytes, java.net.URL(url).openStream().use { it.readBytes() })
+            assertEquals("/%5Bsite%5D%20A%20100%25.mp4", asked.get())
+        } } }
+    }
+
+    @Test fun refusalsAreFixedWordsKeptInABoundedList() {
+        val secret = "http://nas_private:80/secret name.mp4"
+        val failure = assertThrows(IllegalArgumentException::class.java) { request(secret) }
+        val entry = ExternalPlaybackRefusals.entry(failure, "HTTP", "video/*", "VIEW", 5)
+        assertEquals("INVALID_HOST", entry.getString("code"))
+        assertEquals("http", entry.getString("source_scheme"))
+        assertFalse(entry.toString().contains("secret")); assertFalse(entry.toString().contains("private"))
+        assertEquals("OTHER", ExternalPlaybackRefusals.code(IllegalStateException(secret)))
+        assertEquals("OTHER", ExternalPlaybackRefusals.code(java.net.URISyntaxException(secret, "secret")))
+        assertEquals("PERMISSION_DENIED", ExternalPlaybackRefusals.code(SecurityException(secret)))
+        assertEquals("other", ExternalPlaybackRefusals.entry(failure, "secret-scheme", "none", "VIEW", 5).getString("source_scheme"))
+        assertEquals("none", ExternalPlaybackRefusals.entry(failure, null, "none", "VIEW", 5).getString("source_scheme"))
+        var saved: String? = "damaged"
+        for (i in 1..12) saved = ExternalPlaybackRefusals.append(saved, ExternalPlaybackRefusals.entry(failure, "http", "none", "VIEW", i.toLong()))
+        val rows = org.json.JSONArray(saved)
+        assertEquals((5L..12L).toList(), (0 until rows.length()).map { rows.getJSONObject(it).getLong("at") })
     }
 
     @Test fun parsedEmbyCredentialsReachOnlyTheOriginalOrigin() {

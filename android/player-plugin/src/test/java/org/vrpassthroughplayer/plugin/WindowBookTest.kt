@@ -109,6 +109,10 @@ class WindowBookTest {
         WindowLeft(null, null, books).leave(folder.root, 1_000)
         assertEquals("1/0/0", JSONObject(WindowLeft.take(folder.root, 500_000)).getJSONArray("books").getJSONObject(0).getString("at"))
         assertTrue(WindowLeft().empty)
+        // The eye chosen for 2D to 3D belongs to the whole app: it goes back alone, too, and however late.
+        WindowLeft(eyes = 1).leave(folder.root, 1_000)
+        assertEquals(1, JSONObject(WindowLeft.take(folder.root, 500_000)).getInt("depth_eyes"))
+        assertFalse(JSONObject(WindowLeft(null, null, books).json()).has("depth_eyes"))
     }
 
     @Test fun lateBookKeepsItsPlaceButDoesNotOpen() {

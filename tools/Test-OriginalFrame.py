@@ -4,6 +4,7 @@ Run prepare on Windows, tools/Test-OriginalFrameHost.sh and execute in WSL,
 then verify on Windows. All fixtures and outputs are disposable, synthetic media.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 from pathlib import Path
@@ -21,6 +22,15 @@ VIDEO_FIXTURES = [('video.mov', 'copy', 'mov'), ('video.m4v', 'copy', 'mp4'),
                   ('video.ts', 'copy', 'mpegts'), ('video.m2ts', 'copy', 'mpegts'),
                   ('video.mpg', 'mpeg2video', 'mpeg'), ('video.vob', 'mpeg2video', 'vob'),
                   ('video.avi', 'mpeg4', 'avi'), ('video.wmv', 'wmv2', 'asf'), ('video.flv', 'flv', 'flv')]
+
+# List pictures: a minute of film whose opening is black and then a logo. [file, source, what is asked of ffmpeg,
+# the seconds the picture may come from]. 'again' is black at 20 %; 'logo' is a small logo from end to end.
+FILMS = {'film': "between(t,0,9)", 'again': "between(t,0,9)+between(t,10,15)"}
+PLACES = [('film.mp4', 'film', [], (11, 13)), ('film-front.mp4', 'film', ['-movflags', '+faststart'], (11, 13)),
+          ('film.mkv', 'film', [], (11, 13)), ('film.ts', 'film', [], (10, 20)),
+          ('film.m2ts', 'film', ['-mpegts_m2ts_mode', '1', '-f', 'mpegts'], (10, 20)),
+          ('film.avi', 'film', [], (-1, 13)), ('film.mov', 'film', [], (11, 13)),
+          ('again.mp4', 'again', [], (20, 22)), ('again.mkv', 'again', [], (20, 22)), ('again.ts', 'again', [], (15, 30))]
 
 
 def run(args):
@@ -52,6 +62,21 @@ def prepare():
          '-frames:v', '1', '-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le',
          '-x265-params', 'pools=2:frame-threads=1', OUT / 'video-8k.mkv'])
     (OUT / 'invalid.mp4').write_bytes(b'not a video')
+    for name, black in FILMS.items():
+        run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-f', 'lavfi', '-i', 'sine=r=48000',
+             '-t', '60', '-vf', f"drawbox=c=black:t=fill:enable='{black}'", '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '2M',
+             '-pix_fmt', 'yuv420p', '-g', '24', '-c:a', 'aac', OUT / (name + '-source.mp4')])
+    for file, source, extra, _ in PLACES:
+        run(['ffmpeg', '-y', '-v', 'error', '-i', OUT / (source + '-source.mp4'), '-c', 'copy', *extra, OUT / file])
+    # A Matroska file that lost its index: the name of the index and the pointer to it are overwritten.
+    (OUT / 'film-lost.mkv').write_bytes((OUT / 'film.mkv').read_bytes().replace(b'\x1c\x53\xbb\x6b', b'\x1c\x53\xbb\x6c'))
+    run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:size=640x360:rate=24', '-t', '60',
+         '-vf', "drawbox=x=280:y=150:w=80:h=60:c=white:t=fill:enable='gt(t,25)'", '-c:v', 'libx264', '-preset', 'veryfast',
+         '-pix_fmt', 'yuv420p', '-g', '24', OUT / 'logo.mp4'])
+    run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=720x576:rate=25', '-t', '60', '-c:v', 'mpeg2video',
+         '-b:v', '5M', '-flags', '+ildct+ilme', '-g', '12', '-f', 'vob', OUT / 'interlaced.vob'])
+    run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=720x576:rate=25', '-t', '60', '-c:v', 'libx264',
+         '-preset', 'veryfast', '-flags', '+ildct+ilme', '-x264-params', 'open-gop=1', '-g', '50', '-f', 'mpegts', OUT / 'interlaced.ts'])
     for name, fixture, _, frame in CASES + KEY_CASES:
         run(['ffmpeg', '-y', '-v', 'error', '-i', OUT / (fixture + '.mp4'),
              '-vf', f'select=eq(n\\,{frame}),scale=iw:ih:flags=bilinear:in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgba',
@@ -59,7 +84,7 @@ def prepare():
     print('Prepared B-frame AVC, nonzero timeline origin, 10-bit HEVC and independent RGBA references')
 
 
-def execute():
+def stills():
     reports = []
     for name, fixture, position, frame in CASES + KEY_CASES:
         only = ['keyframe'] if (name, fixture, position, frame) in KEY_CASES else []
@@ -73,6 +98,11 @@ def execute():
         result = subprocess.run([str(OUT / 'frame-host'), str(OUT / (fixture + '.mp4')), str(position), str(target), *extra], capture_output=True)
         assert result.returncode != 0 and not target.exists(), name
         reports.append({'name': name, 'rejected': True})
+    (OUT / 'reports.json').write_text(json.dumps(reports, indent=2))
+    print(f'Decoded {len(CASES + KEY_CASES)} full-size stills; rejected cancellation, invalid input and out-of-range time')
+
+
+def thumbnails():
     for fixture, budget, extra, decoded in [
         ('no-cover-avc.mkv', 4 * 1024**2, [], True),
         ('no-cover-hevc.mkv', 4 * 1024**2, [], True),
@@ -92,11 +122,30 @@ def execute():
         result = json.loads(run([OUT / 'frame-host', OUT / fixture, 'prefix', 4 * 1024**2]).stdout)
         assert result['decoded'] and result['bytes'] <= 4 * 1024**2, (fixture, result)
         print(f'Non-seekable thumbnail {fixture}: {result}')
+
+
+def openings():
+    for fixture, (first, last) in [(file, span) for file, _, _, span in PLACES] + [
+            ('film-lost.mkv', (0, 60)), ('logo.mp4', (29, 31)), ('interlaced.vob', (0, 60)), ('interlaced.ts', (0, 60))]:
+        result = json.loads(run([OUT / 'frame-host', OUT / fixture, 'thumbnail', 12 * 1024**2]).stdout)
+        assert result['decoded'] and (result['detail'] > (0.01 if fixture == 'logo.mp4' else 0.5) or fixture == 'film-lost.mkv'), (fixture, result)
+        assert result['bytes'] <= 12 * 1024**2 and first <= result['at'] <= last, (fixture, result)
+        if fixture.endswith('ts'): assert result['bytes'] < 2 * 1024**2, (fixture, result) # not the sound beside it
+        print(f'Past the opening, {fixture}: {result}')
+    # Too little to look further: the first picture is still there. A server without ranges only has that one.
+    for mode, budget in [('thumbnail', 192 * 1024), ('prefix', 8 * 1024**2)]:
+        result = json.loads(run([OUT / 'frame-host', OUT / 'film.ts', mode, budget]).stdout)
+        assert 0 <= result['at'] < 3 and result['edge'] == 640 and result['bytes'] <= budget, (mode, budget, result)
+        print(f'The first picture, {mode} {budget}: {result}')
     embedded = json.loads(run([OUT / 'frame-host', OUT / 'embedded-cover.mkv', 'thumbnail', 4 * 1024**2]).stdout)
     assert not embedded['decoded'] and embedded['cover_bytes'] == (OUT / 'cover.jpg').stat().st_size, embedded
     print(f'Embedded image selected without video decoding: {embedded}')
-    (OUT / 'reports.json').write_text(json.dumps(reports, indent=2))
-    print(f'Decoded {len(CASES + KEY_CASES)} full-size stills; rejected cancellation, invalid input and out-of-range time')
+
+
+def execute():
+    # Three groups that share nothing but the fixtures.
+    with ThreadPoolExecutor(3) as pool:
+        for group in [pool.submit(stills), pool.submit(thumbnails), pool.submit(openings)]: group.result()
 
 
 def verify():

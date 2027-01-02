@@ -263,7 +263,8 @@ func open_cast(uri: String, title: String, token: int, start_ms: int, playing: b
 	_subtitle_auto_pending = subtitle_auto_load
 	return opened
 
-const DEPTH_STRENGTHS := [0.5, 0.75, 1.0]
+const DEPTH_STRENGTHS := [0.5, 1.0, 1.5, 2.0]
+const PORTRAIT_STRENGTHS := [0.5, 0.75, 1.0]
 const DepthStrength := preload("res://scripts/depth_strength.gd")
 ## Eye-width fraction of the full parallax at strength 1, and the near value kept on the screen
 ## plane (nearer content comes out of the screen). 100% is the former 50% of PTMediaServer's 0.035
@@ -280,6 +281,8 @@ static var debug_color_levels := -1
 var _color_levels_sent := ""
 var _portrait_depth_sent := ""
 var _debug_portrait_shots: Array[Dictionary] = []
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
+var _depth_eyes_seen := DepthEyes.DEFAULT
 var depth_strength := DepthStrength.VIDEO_DEFAULT
 var preferred_depth_strength := DepthStrength.VIDEO_DEFAULT # Global choice; diagnostic opens cannot replace it.
 ## Pick the clone-voice track (an extra M4A beside the video) whenever a video has one.
@@ -409,6 +412,7 @@ const ProjectedSubtitles := preload("res://scripts/projected_subtitles.gd")
 var projected_subtitles: Node
 const CAPTION_DROP := 0.244 # radians below the line of sight (14 degrees)
 var _subtitle_poll_ms := 0
+var _caption_picture := [-1, 0.0] # session and shape last told to the player; see _sync_caption_picture
 var _subtitle_received_ms := 0
 var mode_memory := ModeMemory.new()
 var chroma_memory := ChromaMemory.new()
@@ -572,8 +576,8 @@ var _silent_failed_uri := ""
 ## Proved once in this run: the next film does not wait for a second freeze.
 var _sound_stopped := false
 var _silent_notice_until := 0
-## [session, position, sound clock] where the playback clock last moved.
-var _still_since := [0, "", ""]
+## [session, position, sound clock, when] where the playback clock last moved; a pause or sleep there does not count.
+var _still_since := [0, "", "", 0]
 var _software_files: Array[String] = []
 ## An AVI carries no display times, and some hardware decoders then hold every picture back (GX9T2AZP: PICO 4 Ultra,
 ## 720x480 H.264, 15 s of nothing with the film in the buffer). With data waiting this long there is no picture to come.
@@ -923,12 +927,68 @@ func _maybe_record_facts() -> void:
 	_facts_uri = local_uri
 	Thumbnails.Facts.remember(local_uri, facts)
 
+## A frame is on show and nothing else is reading it.
+func preview_ready() -> bool: return _thumbnail_frame_ready()
+
+func _thumbnail_frame_ready() -> bool:
+	return not (_thumbnail_busy or _layer_thumbnail_busy or _pixel_busy or _waiting_first or not _pending_revision.is_empty() \
+		or media.state not in ["playing", "paused", "ended"] or media.last_pair.is_empty() \
+		or not (video_layer_shown if _binding.layer else _binding.material != null))
+
+## Why the picture on show cannot become this film's preview in the library: "" when it can.
+func preview_needs() -> String:
+	if local_uri.begins_with("medialib://"): return "This video's poster comes from its server"
+	if local_uri.is_empty() or cast_token > 0 or _web_handoff or disc.menu_session or not _thumbnail_source(local_uri): return "Unavailable for this video"
+	if Thumbnails.Chosen.allowed(local_uri): return ""
+	return "Per-file settings are turned off" if Thumbnails.Chosen.Privacy.file_settings != Thumbnails.Chosen.Privacy.ALL else "Unavailable for this video"
+
+## Returns what to tell the user.
+func choose_preview() -> String:
+	var uri := local_uri
+	var copied: Array = await _preview_image(media.last_pair.duplicate(true))
+	if uri != local_uri: return ""
+	if not Thumbnails.choose(uri, copied[0]): return "Could not set the preview picture"
+	thumbnail_ready.emit(uri)
+	return "Preview picture set"
+
+func restore_preview() -> String:
+	if not Thumbnails.unchoose(local_uri): return "Could not set the preview picture"
+	# With none of its own left the film gets one from what plays now.
+	if _thumb_after_ms < 0 and not Thumbnails.has(local_uri): _thumb_tries = 0; _thumb_after_ms = 0
+	thumbnail_ready.emit(local_uri)
+	return "Automatic preview restored"
+
+## The frame on show as a list picture: the left eye, the middle of a VR film. Returns [Image or null, failure].
+func _preview_image(pair: Dictionary) -> Array:
+	if _binding.layer:
+		_layer_thumbnail_busy = true
+		var copied: Array = await _layer_thumbnail(pair)
+		_layer_thumbnail_busy = false
+		return copied
+	if not platform.pin_mpv_pair(int(pair.session_id), int(pair.slot_token)): return [null, "pin"]
+	_thumbnail_busy = true
+	# Own wrappers/ExternalTexture, so a close cannot detach/rebind our readback source.
+	var binding := Binding.new()
+	var target := ShaderMaterial.new()
+	if not binding.bind(target, pair):
+		platform.release_mpv_pair_pin(int(pair.session_id), int(pair.slot_token))
+		_thumbnail_busy = false
+		return [null, "bind"]
+	var stereo := bool(pair.get("stereo_sbs", false)) or binding.warped
+	var tb := stereo and bool(pair.get("top_bottom", false))
+	var full := Vector2(Binding.warp_size(pair)) if binding.warped else Vector2(pair.width, pair.height)
+	var eye := Vector2(full.x * (0.5 if stereo and not tb else 1.0), full.y * (0.5 if tb else 1.0))
+	var scale: Array = pair.get("color_uv_scale", [1.0, 1.0])
+	var image: Image = await Thumbnails.capture(self, binding.color_texture(), str(binding.ticket.get("color_target", "")) == "external",
+		stereo, Thumbnails.crop_for(geometry, eye), Vector2(float(scale[0]), float(scale[1])), tb)
+	binding.unbind()
+	platform.release_mpv_pair_pin(int(pair.session_id), int(pair.slot_token))
+	_thumbnail_busy = false
+	return [image, ""]
+
 func _maybe_capture_thumbnail() -> void:
 	if cast_token > 0: return
-	if _thumb_after_ms < 0 or _thumbnail_busy or _layer_thumbnail_busy or _pixel_busy or _waiting_first or not _pending_revision.is_empty() \
-		or media.state not in ["playing", "paused", "ended"] or media.last_pair.is_empty() \
-		or not (video_layer_shown if _binding.layer else _binding.material != null):
-		return
+	if _thumb_after_ms < 0 or not _thumbnail_frame_ready(): return
 	if not _cover_checked:
 		_cover_checked = true
 		if _wants_embedded_cover() and PlatformMethods.supports(platform, "request_embedded_cover"):
@@ -954,35 +1014,13 @@ func _maybe_capture_thumbnail() -> void:
 	var cache_generation := Thumbnails.generation
 	var pair := media.last_pair.duplicate(true)
 	var layer := _binding.layer
-	var image: Image
-	var failure := ""
-	if layer:
-		_layer_thumbnail_busy = true
-		_thumb_after_ms = -1
-		var copied: Array = await _layer_thumbnail(pair)
-		_layer_thumbnail_busy = false
-		image = copied[0]; failure = copied[1]
-	else:
-		if not platform.pin_mpv_pair(int(pair.session_id), int(pair.slot_token)): return
-		_thumbnail_busy = true
-		_thumb_after_ms = -1
-		# Own wrappers/ExternalTexture, so a close cannot detach/rebind our readback source.
-		var binding := Binding.new()
-		var target := ShaderMaterial.new()
-		if not binding.bind(target, pair):
-			platform.release_mpv_pair_pin(int(pair.session_id), int(pair.slot_token))
-			_thumbnail_busy = false
-			return
-		var stereo := bool(pair.get("stereo_sbs", false)) or binding.warped
-		var tb := stereo and bool(pair.get("top_bottom", false))
-		var full := Vector2(Binding.warp_size(pair)) if binding.warped else Vector2(pair.width, pair.height)
-		var eye := Vector2(full.x * (0.5 if stereo and not tb else 1.0), full.y * (0.5 if tb else 1.0))
-		var scale: Array = pair.get("color_uv_scale", [1.0, 1.0])
-		image = await Thumbnails.capture(self, binding.color_texture(), str(binding.ticket.get("color_target", "")) == "external",
-			stereo, Thumbnails.crop_for(geometry, eye), Vector2(float(scale[0]), float(scale[1])), tb)
-		binding.unbind()
-		platform.release_mpv_pair_pin(int(pair.session_id), int(pair.slot_token))
-	_thumbnail_busy = false
+	var after := _thumb_after_ms
+	_thumb_after_ms = -1
+	var copied: Array = await _preview_image(pair)
+	var image: Image = copied[0]
+	var failure := str(copied[1])
+	if failure == "pin": _thumb_after_ms = after
+	if failure in ["pin", "bind"]: return
 	if sequence != _thumbnail_sequence or uri != local_uri or cache_generation != Thumbnails.generation: return
 	if not image or image.is_empty():
 		_thumbnail_result = {"state": "capture_failed", "layer": layer, "reason": failure}
@@ -1400,7 +1438,7 @@ func open_local(uri: String, title: String, start_ms: int = 0, restore_mode: boo
 	if uri.begins_with("file://"):
 		var source := FileAccess.open(MediaUri.decode_path(uri.trim_prefix("file://")), FileAccess.READ)
 		if source: _bookmark_metadata.size = source.get_length()
-	if not _web_handoff and cast_token == 0 and not disc.menu_session:
+	if danmaku.cid.is_empty() and cast_token == 0 and not disc.menu_session:
 		danmaku.open_api(self)
 	_bookmark_resolve()
 	_request_timeline_points(uri)
@@ -1574,7 +1612,8 @@ func unpark(position_ms: int, playing: bool, depth: Variant = null) -> void:
 func close_video() -> void:
 	if not pip.reopening: _clear_layout_match()
 	parked = false
-	danmaku.close()
+	if pip.reopening: danmaku.park(local_uri)
+	else: danmaku.close()
 	network.finish()
 	_read_hold = false # the hold belongs to the session that is closing
 	_cast_speed_pending = false
@@ -1738,11 +1777,6 @@ var resume_override := {}
 func _resume(uri: String) -> int:
 	if resume_override.get("uri", "") == uri: return int(resume_override.position_ms)
 	return recent_files.resume_position(uri) if history_enabled else 0
-
-func discard_history_thumbnail() -> void:
-	_cancel_embedded_cover()
-	_thumbnail_sequence += 1
-	_thumb_after_ms = -1
 
 func discard_file_settings() -> void:
 	file_rotation = 0.0
@@ -2092,6 +2126,44 @@ func set_chroma_preset(value: String) -> bool:
 	changed.emit()
 	return true
 
+# --- The eyedropper (key_color_picker.gd) -----------------------------------------------------
+
+## The film shows whole while its backdrop is looked for.
+func begin_key_pick() -> bool:
+	if not chroma.is_active(): return false
+	chroma.begin_pick()
+	_redraw_key()
+	return true
+
+func try_key_pick(color: Color, spread: float) -> void:
+	if not chroma.picking(): return
+	chroma.try_pick(color, spread)
+	_redraw_key()
+
+func show_whole_key_pick() -> void:
+	if not chroma.picking() or chroma.raw: return
+	chroma.show_whole()
+	_redraw_key()
+
+func end_key_pick(keep: bool) -> void:
+	if not chroma.picking(): return
+	chroma.end_pick(keep)
+	if keep: _remember_chroma()
+	_redraw_key()
+	changed.emit()
+
+## Binds the eyedropper's material to the picture on show. release_key_pick lets go of it.
+func share_key_pick(target: ShaderMaterial) -> bool:
+	return chroma.share_pick(target, _binding)
+
+func release_key_pick(target: ShaderMaterial) -> void:
+	_binding.unshare(target)
+
+func _redraw_key() -> void:
+	_chroma_stamp.clear()
+	_sync_portrait()
+	_update_layer()
+
 func preview_chroma_parameter(key: String, percent_value: float) -> bool:
 	if not chroma.wanted() or not is_finite(percent_value): return false
 	if not chroma.set_parameter(key, percent_value / 100.0): return false
@@ -2213,7 +2285,10 @@ func _send_color_levels() -> void:
 
 ## The bridge renders the stereo pair: tell it the strength once per session and change.
 func _send_depth_view() -> void:
-	if material: material.set_shader_parameter("depth_convergence", DepthPosition.convergence(depth_position))
+	_depth_eyes_seen = DepthEyes.current
+	if material:
+		material.set_shader_parameter("depth_convergence", DepthPosition.convergence(depth_position))
+		material.set_shader_parameter("depth_eyes", DepthEyes.shares(active_mirror().x != 0))
 	if not depth_enabled or media.session_id <= 0 or not platform:
 		return
 	# JNISingleton.has_method() cannot see Java plugin methods. Only inspect host test doubles.
@@ -2223,7 +2298,8 @@ func _send_depth_view() -> void:
 	# The renderer owns the full source in coded orientation. A turned view
 	# changes the parallax axis, not the source coordinates of the four cuts.
 	var trim := BlackBars.turned(BlackBars.mirrored(_trim, active_mirror()), int(media.last_pair.get("rotation_degrees", 0)))
-	var key := [media.session_id, strength, depth_position, depth_foreground, turns, trim]
+	var eyes := DepthEyes.mode(active_mirror().x != 0)
+	var key := [media.session_id, strength, depth_position, depth_foreground, turns, trim, eyes]
 	if key == _depth_view_sent: return
 	if Engine.has_singleton("QuestPlayer") or platform.has_method("set_mpv_depth_trim"):
 		if not platform.set_mpv_depth_trim(media.session_id, trim.x, trim.y, trim.z, trim.w): return
@@ -2232,6 +2308,7 @@ func _send_depth_view() -> void:
 	# Before the view: a held (paused) frame is redrawn once, with both.
 	if Engine.has_singleton("QuestPlayer") or platform.has_method("set_mpv_depth_turns"):
 		platform.set_mpv_depth_turns(media.session_id, turns)
+	if PlatformMethods.supports(platform, "set_mpv_depth_eyes"): platform.set_mpv_depth_eyes(media.session_id, eyes)
 	if platform.set_mpv_depth_view(media.session_id,
 		DEPTH_SHIFT * strength, DepthPosition.convergence(depth_position)):
 		_depth_view_sent = key
@@ -2325,7 +2402,7 @@ func set_text_protection(enabled: bool) -> void:
 
 func cycle_depth_strength() -> void:
 	if portrait_requested():
-		set_depth_strength(DEPTH_STRENGTHS[(DEPTH_STRENGTHS.find(portrait.strength) + 1) % DEPTH_STRENGTHS.size()])
+		set_depth_strength(PORTRAIT_STRENGTHS[(PORTRAIT_STRENGTHS.find(portrait.strength) + 1) % PORTRAIT_STRENGTHS.size()])
 		_remember_mode()
 		return
 	if set_depth_strength(DEPTH_STRENGTHS[(DEPTH_STRENGTHS.find(depth_strength) + 1) % DEPTH_STRENGTHS.size()]):
@@ -2444,19 +2521,19 @@ func toggle_play() -> void:
 		_set_backend_playing(media.session_id, requested_play and not _waiting_first and not mode_transition.active() and not _scrub_hold)
 	changed.emit()
 
-## The seek stick jumps on its push only in plain compositor-layer playback, whose surface
-## keeps its picture across a seek. The eye buffers capture a frame before every seek, and a
-## capture right after a landed frame can fail and cancel the seek (Quest 2); Alpha rebuilds
-## its model, and narration and live interpretation restart, on every seek. Those keep the
-## single seek on release.
+## The seek stick jumps on its push, so a tap shows its picture at once; a longer hold seeks once more on
+## release. Only Alpha (its model is rebuilt), narration and live interpretation (both restart) pay so much
+## for that second seek that they keep the single one on release, as do a cast source and reverse play.
+## The eye buffers capture a frame before every seek; that could fail and cancel the seek until the captured
+## frame was counted instead of owned (62f47aa9: 200 seeks in a row on Quest 2, none lost).
 func scrub_push() -> bool:
-	if not _layer_session or alpha_requested or depth_requested: return false
+	if alpha_requested or cast_token > 0 or reverse.active: return false
 	return not (NarrationSettings.FEATURE_ENABLED and narration.enabled) and not listening.enabled
 
 ## A held stick may also ask for a frame per step where a seek costs a local read and nothing
 ## else; a disc title seeks through its own container.
 func scrub_live() -> bool:
-	if not scrub_push(): return false
+	if not _layer_session or depth_requested or not scrub_push(): return false
 	if not (ModeMemory.Privacy.is_local(local_uri) or local_uri.begins_with("smb://")): return false
 	# disc.uri names every opened file; only a disc reports the title it plays.
 	return disc.playing < 0 and not disc.menu_session and not MediaUri.filename(local_uri).to_lower().ends_with(".iso")
@@ -2598,6 +2675,7 @@ func select_disc_title(playlist: int) -> bool:
 func _open_disc_title(playlist: int, position_ms: int, disc_tracks: Dictionary = {}) -> void:
 	disc.request(local_uri, playlist)
 	_title_audio = true
+	danmaku.close() # another title is another episode
 	# A menu session ran in the eye buffers; a title may return to the compositor layer.
 	_reopen_at(position_ms, true if disc.menu_session else (_layer_session or _layer_requested), "disc_title")
 	# The disc menu's language choice replaces the menu session's own track state.
@@ -2641,6 +2719,7 @@ func open_disc_menu() -> bool:
 	if local_uri.is_empty() or local_uri != disc.uri or not disc.menu_available() or disc.menu_session: return false
 	if not disc.extra(): _record_history(true)
 	disc.request(local_uri, DiscTitles.MENU)
+	danmaku.close()
 	_reopen_at(0, false, "disc_menu")
 	return true
 
@@ -3438,7 +3517,9 @@ func _poll_subtitles() -> void:
 		if _subtitle_surface: _subtitle_surface.visible = false
 		return
 	var now := Time.get_ticks_msec()
-	if now >= _subtitle_poll_ms:
+	if now >= _subtitle_poll_ms and _sync_caption_picture():
+		_subtitle_poll_ms = now + 50 # a caption laid out for the previous picture is not read
+	elif now >= _subtitle_poll_ms:
 		_subtitle_poll_ms = now + 50
 		var payload: String = platform.get_mpv_subtitles(media.session_id, subtitles.sequence)
 		var snapshot: Variant = JSON.parse_string(payload) if not payload.is_empty() else null
@@ -4818,6 +4899,7 @@ func _skip_suspension(now_ms: int) -> void:
 		# Taking the headset off and on again reopened the film at once (56 times in 40 reports): the
 		# hours asleep counted as a clock standing still.
 		_stall_watch.slept(away)
+		_still_since[3] = int(_still_since[3]) + away
 		if int(_starved_stall[0]) > 0: _starved_stall[2] = int(_starved_stall[2]) + away
 	if away < SUSPENSION_GAP_MS: return
 	var waiting := false
@@ -4995,6 +5077,41 @@ func _read_wait(reading: Dictionary) -> Dictionary:
 ## Sound can keep playing while the picture and MPV's clock stand still (decoder or audio-clock
 ## stall). Reopen once at the shown position, keeping every choice, instead of freezing for good.
 var _stall_decoding := [0, ""] # session, and how it decodes
+## H33VXU98: an AVI can hold one picture for seconds, its frames empty chunks that say "no change". The picture's
+## clock stands still, the sound goes on, and the next picture comes by itself; twice the film was called stuck
+## and closed there. A hardware decoder that died looks the same, so this is for software decoding only.
+const SOUND_MOVES_MS := 2000
+## A film without sound has nothing to tell the two apart by: it gets this much longer.
+const SILENT_HOLD_MS := 8000
+var _sound_moved := [0, "", 0] # session, the sound's position, when it last changed
+var _held_logged := [0, ""] # session, position
+func _picture_held(details: Dictionary, now_ms: int) -> bool:
+	var sound := str(details.get("audio_pts_us", ""))
+	if _sound_moved[0] != media.session_id: _sound_moved = [media.session_id, sound, 0]
+	elif _sound_moved[1] != sound: _sound_moved = [media.session_id, sound, now_ms]
+	if str(details.get("hwdec_current", "")) != "no": return false
+	var cached := str(details.get("cache_duration", ""))
+	if cached.is_valid_float() and _output_starving({"cache_seconds": float(cached)}): return false
+	if not sound.is_valid_float(): return now_ms - int(_still_since[3]) < SILENT_HOLD_MS
+	return int(_sound_moved[2]) > 0 and now_ms - int(_sound_moved[2]) < SOUND_MOVES_MS
+
+## Q4ZSKWGC: an 8192x4096 film at 60 a second gave its first pictures and no more, at every opening, and the log did
+## not say what that decoder claims to manage. {video, decoder, over}; {} for software, or an older plugin.
+const EARLY_PICTURES := 30 # it never got going, as against one that stopped after minutes of playing
+var _stall_pictures := 0 # shown by the opening that froze first
+func _stalled_decoder(details: Dictionary, early: bool) -> Dictionary:
+	var stream: Variant = details.get("video_stream", {})
+	if str(details.get("hwdec_current", "")) in ["", "no"] or not stream is Dictionary or not PlatformMethods.supports(platform, "stalled_decoder"): return {}
+	var told: Variant = JSON.parse_string(str(platform.stalled_decoder(JSON.stringify(stream), early)))
+	return told if told is Dictionary else {}
+
+func _note_held_picture(at: String, now_ms: int) -> void:
+	var spot := [media.session_id, at]
+	if spot == _held_logged or now_ms - int(_still_since[3]) < StallWatch.TIMEOUT_MS: return
+	_held_logged = spot
+	Log.record("mpv_playback_stall", {"session_id": media.session_id, "position_ms": int(float(at) * 1000.0), "layer": _layer_session,
+		"decoder": media.decoder, "verdict": "held"}.merged(_stall_reading()))
+
 func _check_playback_stall(now_ms: int) -> void:
 	# A static phone screen can legitimately stop producing frames. Its pipe cannot seek/reopen.
 	if local_uri.begins_with("airplayvideo://"): return
@@ -5012,7 +5129,11 @@ func _check_playback_stall(now_ms: int) -> void:
 		_stall_decoding = decoding
 	var position := str(details.get("position_seconds", ""))
 	if _still_since[1] != position or _still_since[0] != media.session_id:
-		_still_since = [media.session_id, position, str(details.get("audio_pts_us", ""))]
+		_still_since = [media.session_id, position, str(details.get("audio_pts_us", "")), now_ms]
+	if not active: _still_since[3] = now_ms
+	elif _picture_held(details, now_ms):
+		_note_held_picture(position, now_ms)
+		active = false
 	var verdict := _stall_watch.observe(active, float(position) if position.is_valid_float() else NAN, now_ms)
 	if verdict == StallWatch.NONE: return
 	var at := int(float(position) * 1000.0)
@@ -5039,7 +5160,9 @@ func _check_playback_stall(now_ms: int) -> void:
 		_silent_uri = ""; _silent_from_ms = -1
 	var silent := (verdict == StallWatch.STUCK or _sound_stopped) and _silent_retry_ready()
 	var software := not silent and verdict == StallWatch.STUCK and _software_retry_ready()
-	Log.record("mpv_playback_stall", {"session_id": media.session_id, "position_ms": at, "layer": _layer_session,
+	_stall_pictures = maxi(_stall_pictures, media.frame_counter) if verdict == StallWatch.STUCK else media.frame_counter
+	var claim := _stalled_decoder(details, _stall_pictures < EARLY_PICTURES)
+	Log.record("mpv_playback_stall", {"session_id": media.session_id, "position_ms": at, "layer": _layer_session, "claim": claim,
 		"decoder": media.decoder, "verdict": "silent_retry" if silent else "software_retry" if software else verdict}.merged(_stall_reading()))
 	if silent:
 		call_deferred("_reopen_stalled_silent", media.session_id, at, _layer_session, audio_track_id)
@@ -5053,7 +5176,11 @@ func _check_playback_stall(now_ms: int) -> void:
 		return
 	# The reopen froze at the same spot again: stop instead of reopening every minute.
 	var id: int = media.session_id
-	_on_error(id, JSON.stringify({"code": "MPV_PLAYBACK_STUCK", "stage": "output"}))
+	var stuck := {"code": "MPV_PLAYBACK_STUCK", "stage": "output"}
+	for part in ["video", "decoder"]:
+		if claim.has(part): stuck[part] = claim[part]
+	if claim.get("over", false): stuck.merge({"reason": "decoder_capacity_exceeded", "stage": "decoding"}, true)
+	_on_error(id, JSON.stringify(stuck))
 	if platform: platform.close_mpv_video(id)
 
 func _reopen_stalled(id: int, at: int, layer: bool, track: int) -> void:
@@ -5308,7 +5435,7 @@ func _reopen_after_context_loss(uri: String, title: String, position_ms: int, re
 	var reopened := open_local(uri, title, position_ms, false, alpha_wanted(), "",
 		{"web_handoff": _web_handoff, "bilibili_cid": danmaku.cid})
 	pip.reopening = false
-	if not reopened: pip.clear()
+	if not reopened: pip.clear(); danmaku.close()
 	if reopened:
 		narration.restore_reopen(narration_state)
 		_encoding_choices = encoding_state
@@ -5526,6 +5653,16 @@ func software_decode_limited() -> bool:
 
 func _source_size() -> Vector2:
 	return Vector2(float(media.format.width), float(media.format.height))
+
+## Captions that come as pictures (PGS, DVD) keep their shape on the picture they are laid out for. A
+## full-size 3D frame holds two pictures: laid out for the whole frame they came out half as wide.
+## Half-size 3D and every other film are laid out for the frame (0). True when the player was told anew.
+func _sync_caption_picture() -> bool:
+	var shape := _eye_aspect() if geometry == Geometry.Geometry.FLAT and stereo_sbs and not stereo_half else 0.0
+	var wanted := [media.session_id, shape]
+	if wanted == _caption_picture or (shape == 0.0 and _caption_picture[1] == 0.0) or not PlatformMethods.supports(platform, "set_mpv_subtitle_picture"): return false
+	_caption_picture = wanted
+	return platform.set_mpv_subtitle_picture(media.session_id, shape)
 
 ## Physical eye visibility is independent of swapped source halves. Duplicating a
 ## single movie view is 2D. Disc menu buttons also share the PGS path.
@@ -6043,6 +6180,7 @@ func _apply_geometry() -> void:
 	material.set_shader_parameter("depth_enabled", depth_enabled and not _binding.warped)
 	material.set_shader_parameter("depth_convergence", DepthPosition.convergence(depth_position))
 	material.set_shader_parameter("depth_shift", DEPTH_SHIFT * depth_strength if depth_requested else 0.0)
+	material.set_shader_parameter("depth_eyes", DepthEyes.shares(active_mirror().x != 0))
 	_sync_portrait()
 
 func layout_snapshot() -> Dictionary:
@@ -6153,6 +6291,9 @@ func _process(_delta: float) -> void:
 
 func _process_frame(_delta: float) -> void:
 	if video_layer: video_layer.sync_qiyu_passthrough()
+	if _depth_eyes_seen != DepthEyes.current:
+		_send_depth_view()
+		_picture_refresh = 6
 	_send_color_levels()
 	# Monochrome film's grain where the eye buffers grade: a new pattern each frame.
 	if color_grade.mono.size() > 10 and color_grade.mono[9] > 0.0:
@@ -6820,8 +6961,19 @@ func _chroma_fail(stage: String, size: Vector2i) -> bool:
 ## blending as AI passthrough. Some runtimes advertise it but fail to preserve
 ## the mask. Follow the platform policy there and fade the movie itself.
 func _feather_needs_eye_buffer() -> bool:
-	return _screen_over_passthrough and _screen_edge.w > 0.0 and geometry == Geometry.Geometry.FLAT \
-		and not (_layer_alpha_allowed and video_layer != null and video_layer.alpha_blend) \
+	return _soft_edge_needs_eye_buffer() or _rounded_quality_needs_eye_buffer()
+
+func _soft_edge_needs_eye_buffer() -> bool:
+	return _screen_edge.w > 0.0 and not (_layer_alpha_allowed and video_layer != null and video_layer.alpha_blend) and _edge_over_camera()
+
+## Hard rounded corners keep the mask layer, which holds under the decoder's own pictures. Space Pro's
+## December system loses it once picture quality draws them (the layer copy): the room then shows through
+## the whole film (2027-01-02, seen on the headset). Only that pair leaves the layer, and only there.
+func _rounded_quality_needs_eye_buffer() -> bool:
+	return _alpha_picture_allowed and _screen_edge.z > 0.0 and _edge_over_camera() and _eye_quality_possible() and _quality_wanted()
+
+func _edge_over_camera() -> bool:
+	return _screen_over_passthrough and geometry == Geometry.Geometry.FLAT \
 		and not alpha_wanted() and not chroma.wanted() and (passthrough_window == null or not passthrough_window.on())
 
 func _layer_presentation() -> bool:
@@ -6885,7 +7037,7 @@ func layer_block_reason() -> String:
 	if LayerRoute.eye_buffer: return "setting"
 	if video_layer == null or not video_layer.available(): return "xr"
 	if chroma.wanted(): return "chroma"
-	if _feather_needs_eye_buffer(): return "feather"
+	if _feather_needs_eye_buffer(): return "feather" if _soft_edge_needs_eye_buffer() else "round"
 	# Alpha itself blocks the layer only where it may not use it; otherwise name the real blocker.
 	if alpha_requested and not _layer_alpha_allowed: return "alpha"
 	if alpha_requested and not video_layer.alpha_blend: return "blend" # runtime without XR_FB_composition_layer_alpha_blend
@@ -7550,7 +7702,7 @@ var alpha_copy_packed := false
 ## user asked for it at any size, 4K too, with the frame rate it costs; 2026-11-21).
 func picture_quality_available(uri: String = "") -> bool:
 	if uri.is_empty(): uri = local_uri
-	if not _layer_session and _feather_needs_eye_buffer() and not _eye_quality_possible(): return false
+	if not _layer_session and _soft_edge_needs_eye_buffer() and not _eye_quality_possible(): return false
 	return picture_quality_supported() and (not alpha_requested or (not alpha_copy_packed if _layer_alpha() else _eye_quality_possible())) \
 		and (not depth_requested or (_eye_quality_possible() and PlatformMethods.supports(platform, "enhance_layer_texture"))) \
 		and not packed_file and not chroma.wanted() and not insta360_recording() and not oversized_source() \
@@ -8760,7 +8912,7 @@ func _reopen_at(position_ms: int, layer: bool, trigger: String = "", preserve_fr
 	mode_transition.reopening = false
 	mode_transition.preparing()
 	pip.reopening = false
-	if not capture_reopened: pip.clear()
+	if not capture_reopened: pip.clear(); danmaku.close()
 	if not capture_reopened: captures.stop()
 	if capture_reopened:
 		narration.restore_reopen(narration_state)

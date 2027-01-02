@@ -45,6 +45,7 @@ var _feed_from := 0
 var _space := Space.new()
 var _report_visible := false
 var _played := 0.0
+var _parked := "" # the film another session is about to show again
 
 func _init() -> void:
 	add_child(api)
@@ -140,6 +141,9 @@ func preferences() -> Dictionary:
 		"danmaku_api_auto": api.automatic, "danmaku_api_host": api.host_of(api.address)}
 
 func open(platform: Object, media_cid: String) -> void:
+	if not cid.is_empty() and cid == media_cid and not _parked.is_empty():
+		_parked = ""
+		return
 	close()
 	if media_cid.is_empty(): return
 	if (Methods.supports(platform, "bilibili_danmaku_fetch")
@@ -157,10 +161,18 @@ func open_sidecar(platform: Object) -> void:
 		_platform = platform
 
 func open_api(video: Node) -> void:
-	if video.local_uri.get_slice("://", 0) not in ["file", "content", "usb", "smb", "cloud", "medialib", "dlna", "externalvideo"]: return
+	if eligible and _parked == video.local_uri:
+		_parked = ""
+		return
+	var scheme: String = video.local_uri.get_slice("://", 0)
+	var page: bool = scheme in ["http", "https", "webvideo"]
+	if not page and scheme not in ["file", "content", "usb", "smb", "cloud", "medialib", "dlna", "externalvideo"]: return
 	eligible = true
 	_played = 0.0
-	api.begin(video.subtitle_search.describe(), video.local_uri)
+	var film: Dictionary = video.subtitle_search.describe()
+	# What an app or a page calls a film is not its file's name.
+	film.titled = page or scheme == "externalvideo"
+	api.begin(film, video.local_uri, page, bool(video._bookmark_metadata.get("private_window", false)))
 
 func _use_api(parts: Dictionary) -> void:
 	_report_visible = OS.is_debug_build() and not parts.is_empty()
@@ -170,7 +182,20 @@ func _use_api(parts: Dictionary) -> void:
 	_status = ""
 	_reset_timeline()
 
+## The same film is about to open again, for another picture mode or after a fault. Its comments, the choice made for it
+## and a request on its way stay; only what belongs to the session goes.
+func park(uri: String) -> void:
+	_parked = uri
+	_reset_timeline()
+	_failed.clear()
+	_played = 0.0
+	if cid.is_empty():
+		# The next session names the comment file beside the film again.
+		_sidecar = false
+		_platform = null
+
 func close() -> void:
+	_parked = ""
 	api.reset()
 	_report_visible = false
 	eligible = false
@@ -219,7 +244,7 @@ func tick(video: Node3D, delta: float) -> void:
 		else:
 			if playable and video.media.state == "playing" and not video.disc.menu_session:
 				_played += delta
-				if api.automatic and not api.attempted and not api.discreet and not api.excerpt:
+				if api.automatic and not api.attempted and not api.discreet and not api.excerpt and not api.vague:
 					if _sidecar and not api.has_selection(): api.attempted = true
 					elif _sidecar or _played >= SIDECAR_GRACE or not Methods.supports(video.platform, "mpv_danmaku_segment"): api.match_video()
 			if not _sidecar: return

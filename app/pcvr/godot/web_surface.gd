@@ -220,11 +220,12 @@ func _process(_delta: float) -> void:
 		_identity = key
 	var stereo: bool = depth.enabled and not menu.selecting
 	var matte: bool = depth.matte and not menu.selecting
-	_shift = 0.0175*clampf(depth.strength,0.0,2.0)
+	_shift = 0.0175*clampf(depth.strength,0.0,depth.Strength.VIDEO_MAX)
 	_plane = depth.Position.convergence(depth.position)
 	_foreground = depth.Foreground.scale(depth.foreground)
 	_layered = depth.render_mode=="fill"
 	page.set_shader_parameter("pc_parallax",Vector2(_shift*0.5,_plane))
+	page.set_shader_parameter("pc_eyes",_web_pair.DepthEyes.shares())
 	if _mask_made!=mask:
 		_release_effect("mask") # Chosen anew while the page is open.
 		_mask_made = mask.duplicate()

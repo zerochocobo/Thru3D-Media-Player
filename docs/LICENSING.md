@@ -23,7 +23,7 @@ The project license does not replace third-party notices or claim ownership of u
 | Depth Anything V2 Small | Upstream Small weights are Apache-2.0. The ONNX export and graph/MNN modifications are recorded separately. Other Depth Anything model sizes can have different licenses. |
 | MNN / ncnn | Upstream Apache-2.0 / BSD-3-Clause respectively; preserve exact-version notices and the MNN modification record. |
 | Godot | MIT engine and corresponding template notices. |
-| Hand fallback meshes and texture | Unmodified MIT Godot OpenXR hand demo assets; full license and pinned upstream provenance in `app/godot/models/hands`. These glTF buffers are runtime visuals, not AI weights. |
+| Hand fallback meshes and texture | MIT Godot OpenXR hand demo assets, meshes subdivided once by this project; full license and pinned upstream provenance in `app/godot/models/hands`. These glTF buffers are runtime visuals, not AI weights. |
 | Godot OpenXR Vendors | External addon; preserve the addon and each vendor component's actual license. No vendor SDK binaries are vendored here. |
 | AndroidX Media3 | Apache-2.0; retain applicable dependency/transitive notices when distributing an APK. |
 | CodeLibs JCIFS | LGPL-2.1; keep its source/license obligations and those of transitive dependencies. |
@@ -59,7 +59,7 @@ The read-only BitQiu adapter incorporates code from [AList v3.68.0](https://gith
 
 ## Additional 0.14.0 components
 
-Moonshine v0.1.5 retains its full upstream license; the selected Tiny Streaming en/ja/zh/de/es/ar models are explicitly covered by its MIT section, while enumerated legacy and TTS data have separate terms. The Git source publishes only preparation code, header and metadata. TinyASR source and models are Apache-2.0. The modified source is in `native/tinyasr` and its notices are in `third_party/tinyasr`, without weights. OkHttp/Okio retain Apache-2.0 notices, including the public-suffix attribution. Provider icon sources/derivatives retain GPL-3.0, AGPL-3.0, CC BY/CC BY-SA and original attributions under third_party/provider-icons; these terms apply to the respective assets and do not replace project-owned code GPL-3.0-only. Marks do not imply endorsement or a trademark grant.
+TinyASR is Apache-2.0. Its audio features come from kaldi-native-fbank (Apache-2.0) and KISS FFT (BSD-3-Clause), with their notices in `third_party/speech-features`. Its models are converted to ONNX by `tools/tinyasr/export_onnx.py`. Notices and model pins are in `third_party/tinyasr`, without weights. OkHttp/Okio retain Apache-2.0 notices, including the public-suffix attribution. Provider icon sources/derivatives retain GPL-3.0, AGPL-3.0, CC BY/CC BY-SA and original attributions under third_party/provider-icons; these terms apply to the respective assets and do not replace project-owned code GPL-3.0-only. Marks do not imply endorsement or a trademark grant.
 
 Kuromoji/IPADIC 0.9.0 source/dependency metadata retain Apache-2.0 and the full IPADIC/NAIST notice in third_party/kuromoji. The reader/dictionary binaries are external build inputs; no license is replaced by project GPL. The auxiliary manga detector remains an excluded model with pinned provenance; see [comic resources](COMIC_READING.md).
 

@@ -10,14 +10,15 @@ const TARGET := 989680
 const KEYS := ["video.skip_back", "video.skip_forward", "video.frame_back", "video.frame_forward",
 	"video.mute", "video.audio_next", "video.subtitle_next", "video.narration",
 	"video.grade_next", "video.mirror", "video.rotate", "video.eyes", "video.reset_view",
-	"video.recenter_head", "video.turn_180", "video.space_lock", "video.reverse"]
+	"video.recenter_head", "video.turn_180", "video.space_lock", "video.reverse",
+	"video.set_preview", "video.auto_preview"]
 ## Results that cannot be seen or heard for certain at once: the status line names them.
 const SPOKEN := ["video.audio_next", "video.subtitle_next", "video.narration", "video.grade_next", "video.mirror", "video.eyes", "video.space_lock"]
 ## A button that moves on to the next one names what is chosen now by what it is a choice of.
 const CHOICE_OF := {"video.audio_next": "Audio track", "video.subtitle_next": "Subtitles", "video.grade_next": "Picture quality & color"}
 const PROJECTION_360 := 3
 ## In More whether the film can take it or not: resting there it says why. Looked for and gone, it seemed to be broken.
-const ALWAYS := ["video.reverse"]
+const ALWAYS := ["video.reverse", "video.set_preview"]
 var menu: Node3D
 
 func _init(owner: Node3D) -> void: menu = owner
@@ -51,6 +52,11 @@ func look(key: String) -> Dictionary:
 		"video.reverse":
 			var needs := str(ready.get("reverse", "Unavailable for this video"))
 			return _switch("reverse", film and needs.is_empty(), state.get("reversing", false), needs)
+		"video.set_preview":
+			var wants := str(ready.get("preview", "Unavailable for this video"))
+			return _item("set_preview", film and wants.is_empty(), "", film and ready.get("preview_chosen", false), wants)
+		"video.auto_preview":
+			return _item("auto_preview", film and ready.get("preview_chosen", false), "", false, "No preview picture of your own is set")
 		"video.mute":
 			return _switch("mute", menu._enabled("mute") and state.get("volume_writable", true), menu._volume_level() == 0)
 		"video.audio_next":

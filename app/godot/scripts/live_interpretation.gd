@@ -19,21 +19,26 @@ const AUTO_START_MODES := ["off", "missing", "always"]
 const FAILURES := ["listening_error", "unsupported_audio", "source_busy", "source_error", "audio_error"]
 const Model := preload("res://scripts/listening_model.gd")
 const Packs := preload("res://scripts/listening_packs.gd")
-const LivePacks := preload("res://scripts/live_caption_packs.gd")
-## Two recognizers, never named to the viewer: a small one per language, and one large file for five.
-const BUILTIN := "moonshine"
+const Spoken := preload("res://scripts/spoken_languages.gd")
+## Two recognizers, never named to the viewer: a small one for every language of listening_packs.json,
+## and one large file for five of them. Casts and screen mirroring use the small ones.
+const BUILTIN := "tinyasr"
 const SENSE := "sensevoice"
-## Screen mirroring has its own, again one per language.
-const LIVE := "tinyasr"
-const LANGUAGES := [
-	{"value":"ja","label":"Japanese","versions":[SENSE, BUILTIN]}, {"value":"en","label":"English","versions":[BUILTIN, SENSE]},
-	{"value":"zh","label":"Mandarin","versions":[SENSE, BUILTIN]}, {"value":"ko","label":"Korean","versions":[SENSE]},
-	{"value":"yue","label":"Cantonese","versions":[SENSE]}, {"value":"de","label":"German","versions":[BUILTIN]},
-	{"value":"es","label":"Spanish","versions":[BUILTIN]}, {"value":"ar","label":"Arabic","versions":[BUILTIN]}]
+## What choices and tasks saved before called the small one.
+const EARLIER := "moonshine"
+## The large file's languages, and whether it is offered before the small one.
+const SENSE_LANGUAGES := {"ja": true, "en": false, "zh": true, "ko": true, "yue": true}
 ## Languages whose picker marks the large version. English stays on the small one until films are compared.
 const RECOMMENDS_SENSE := ["ja", "zh"]
-const CAST_LANGUAGES := ["ja", "en", "zh"]
-const VERSION_NAMES := {BUILTIN: "Lite", SENSE: "High accuracy"}
+## The viewer's own computer, where one is set up: a further version of these languages of films, and not of casts.
+const REMOTE := "remote"
+const COMPUTER_LANGUAGES := ["ja", "en", "zh", "ko", "yue", "de", "es", "ar"]
+const VERSION_NAMES := {BUILTIN: "Lite", SENSE: "High accuracy", REMOTE: "My computer"}
+const Computer := preload("res://scripts/listening_form.gd")
+## Why the computer does not answer; the headset's own model goes on meanwhile.
+const COMPUTER_PROBLEMS := {"offline": "No answer", "timeout": "Timed out", "network": "No connection", "refused": "Key rejected", "busy": "Busy. Try again shortly"}
+const COMPUTER_NOTICE_MS := 6000
+const COMPUTER_STATS := ["sent", "seconds", "answered", "silent", "dropped", "skipped", "stood", "median_ms"]
 var video: Node3D
 var memory := Memory.new()
 var enabled := false
@@ -43,14 +48,18 @@ var translation_only := true
 var _auto_mode := "off"
 var model: Model
 var packs: Packs
-var live_packs: LivePacks # None on the PC, which mirrors with its small ones.
 var _downloaded := []
 var _pack_files := []
-var _live_downloaded := []
-var _live_files := []
 var _failed_packs := {}
 var _installed := false
 var _has_files := false
+## listening_service_state() of the plugin: which computer, never its key.
+var computer := {}
+## The language a computer is being set up for, while its form is open.
+var _computer_for := ""
+## Told once a film, for a few seconds.
+var _computer_told := false
+var _computer_until := 0
 ## Says whether a whole-film task still needs a version of a language: (language, version) -> bool.
 var held := Callable()
 ## The language listened to, and the version chosen per language. A cast keeps its own language.
@@ -71,7 +80,7 @@ var source: String:
 	get:
 		if not is_cast_source(): return _spoken
 		if not _cast_language.is_empty(): return _cast_language
-		return _spoken if _spoken in CAST_LANGUAGES else "ja"
+		return _spoken if offers(_spoken) else "ja"
 	set(value):
 		if is_cast_source(): _cast_language = value
 		else: _spoken = value
@@ -107,49 +116,72 @@ var _mirror_cues: Array = []
 var _shown := {}
 var _missed := {}
 var _stats_logged_at := 0
+# What LiveCaptionMeter counts since the model was loaded.
+const LIVE_STATS := ["load_ms", "runs", "heard_ms", "work_ms", "longest_work_ms", "lines", "delay_ms", "longest_delay_ms", "losses", "lost_ms", "gaps"]
 
-# A cast that can be read ahead stays on the small films' recognizer.
 func backend() -> String:
-	if is_mirror() and live_packs: return LIVE
 	return BUILTIN if is_cast_source() else preferred
 
-static func languages(id: String) -> Array:
-	return LANGUAGES.filter(func(row): return id in row.versions)
+## The languages to choose from, in the picker's order.
+static func offered() -> Array:
+	return Spoken.order().filter(offers)
+
+static func offers(lang: String) -> bool:
+	return Packs.catalog.has(lang) and not Spoken.english(lang).is_empty()
 
 static func supports_language(id: String, lang: String) -> bool:
-	return id in versions_of(lang)
+	return id in versions_of(lang) or (id == REMOTE and lang in COMPUTER_LANGUAGES)
 
 static func versions_of(lang: String) -> Array:
-	for row in LANGUAGES:
-		if row.value == lang: return row.versions
-	return []
+	if not offers(lang): return []
+	if not SENSE_LANGUAGES.has(lang): return [BUILTIN]
+	return [SENSE, BUILTIN] if SENSE_LANGUAGES[lang] else [BUILTIN, SENSE]
 
 func attach_model(folder: String) -> void:
 	if folder.is_empty() or model != null: return
 	model = Model.new(folder)
 	video.add_child(model)
-	packs = Packs.new(folder.get_base_dir().path_join("listening"))
+	packs = Packs.new(folder.get_base_dir().path_join("listening_live"))
 	video.add_child(packs)
-	live_packs = LivePacks.new(folder.get_base_dir().path_join("listening_live"))
-	video.add_child(live_packs)
 	_refresh_installation()
 	_refresh_packs()
+	_refresh_computer()
 
-func _store(id: String) -> Node: return live_packs if id == LIVE else packs
+func _refresh_computer() -> void:
+	computer = Computer.state(video.platform)
+
+## Whether the picker offers the viewer's computer for a language here.
+func _computer_offered(lang: String) -> bool:
+	return lang in COMPUTER_LANGUAGES and not is_cast_source() and Computer.supported(video.platform)
+
+## The card asks for the computer's address first: there is none yet, or it is to be changed.
+func opens_computer(value: Variant) -> bool:
+	var lang := _look if not _look.is_empty() else source
+	if not _computer_offered(lang) or not (value is String and (value == "edit_" + REMOTE or (value == REMOTE and not ready(lang, REMOTE)))): return false
+	_computer_for = lang
+	return true
+
+## The headset's own version of a language: for whole films, and when the computer does not answer.
+func own_version(lang: String) -> String:
+	var options := versions_of(lang)
+	for id: String in options:
+		if ready(lang, id): return id
+	return str(options[0]) if not options.is_empty() else BUILTIN
+
+## Whole films are always done on the headset.
+func film_backend() -> String:
+	return own_version(source) if backend() == REMOTE else backend()
 
 func _refresh_packs() -> void:
-	if live_packs:
-		_live_downloaded = LivePacks.catalog.keys().filter(func(code): return not _failed_packs.has(LIVE + code) and live_packs.installed(code))
-		_live_files = LivePacks.catalog.keys().filter(func(code): return live_packs.has_files(code))
 	if not packs: return
-	_downloaded = Packs.catalog.keys().filter(func(code): return not _failed_packs.has(code) and packs.installed(code))
+	_downloaded = Packs.catalog.keys().filter(func(code): return not _failed_packs.has(Packs.model_of(code)) and packs.installed(code))
 	_pack_files = Packs.catalog.keys().filter(func(code): return packs.has_files(code))
 
 func _needs_pack(code: String) -> bool:
 	return packs != null and Packs.catalog.has(code) and not _downloaded.has(code)
 
 func ready(lang: String, id: String) -> bool:
-	if id == LIVE: return lang in _live_downloaded
+	if id == REMOTE: return lang in COMPUTER_LANGUAGES and computer.get("saved", false)
 	return (model != null and _installed) if id == SENSE else not _needs_pack(lang)
 
 ## The viewer's choice while it is there, else a version that is, else the choice or the first one listed.
@@ -159,12 +191,13 @@ func version_of(lang: String) -> String:
 	if not ready(lang, chosen):
 		for id: String in options:
 			if ready(lang, id): return id
+		if ready(lang, REMOTE): return REMOTE
 	return chosen
 
 func _missing() -> bool: return not ready(source, backend())
 
 func downloading() -> bool:
-	return (model and model.busy()) or (packs and packs.busy()) or (live_packs and live_packs.busy())
+	return (model and model.busy()) or (packs and packs.busy())
 
 func _refresh_installation() -> void:
 	if not model: return
@@ -173,25 +206,24 @@ func _refresh_installation() -> void:
 
 func model_state() -> Dictionary:
 	return {"listening_auto_start": auto_start, "listening_translation_only": translation_only,
-		"listening_model_available": model != null, "listening_model":backend(), "listening_speech": speech_state()}
+		"listening_model_available": model != null, "listening_model":backend(), "listening_film_model": film_backend(), "listening_speech": speech_state()}
 
 static func bytes_of(lang: String, id: String) -> int:
 	if id == SENSE: return Model.SIZE
-	return int((LivePacks.catalog if id == LIVE else Packs.catalog).get(lang, {}).get("bytes", 0))
+	return int(Packs.catalog.get(lang, {}).get("bytes", 0))
 
 ## What the picker shows: every language, and the versions of the one looked at.
 func speech_state() -> Dictionary:
 	var cast := is_cast_source()
 	var shown := _look if not _look.is_empty() else source
 	var rows := []
-	for row in LANGUAGES:
-		if cast and row.value not in CAST_LANGUAGES: continue
-		var versions: Array = [backend()] if cast else row.versions
-		rows.append({"value": row.value, "ready": versions.any(func(id): return ready(row.value, id))})
+	for lang: String in offered():
+		var own: bool = ([BUILTIN] if cast else versions_of(lang)).any(func(id): return ready(lang, id))
+		rows.append({"value": lang, "ready": own or (not cast and ready(lang, REMOTE)), "films": own})
 	var cards := []
-	for id: String in ([backend()] if cast else versions_of(shown)):
+	for id: String in ([BUILTIN] if cast else versions_of(shown)):
 		if id == SENSE and model == null: continue
-		var here: bool = _pending.version == id and (id == SENSE or _pending.language == shown)
+		var here: bool = _pending.version == id and (id == SENSE or Packs.model_of(_pending.language) == Packs.model_of(shown))
 		var present := ready(shown, id)
 		var used := present and shown == source and id == backend()
 		var state := "current" if used else ("ready" if present else "missing")
@@ -200,23 +232,38 @@ func speech_state() -> Dictionary:
 		elif here and _action == "remove": state = "remove"
 		cards.append({"id": id, "state": state, "bytes": bytes_of(shown, id), "percent": maxi(0, _progress) if state == "loading" else 0,
 			"problem": _problem if state == "failed" or (here and _action == "remove_failed") else "",
-			"recommended": id == SENSE and shown in RECOMMENDS_SENSE, "removable": (state in ["ready", "missing", "failed"] or (id == LIVE and state == "current")) and _removable(shown, id)})
-	return {"languages": rows, "language": shown, "versions": cards, "needed": _needed, "busy": _action == "loading"}
+			"recommended": id == SENSE and shown in RECOMMENDS_SENSE, "removable": state in ["ready", "missing", "failed", "current"] and _removable(shown, id)})
+	if _computer_offered(shown): cards.append(_computer_card(shown))
+	return {"languages": rows, "language": shown, "versions": cards, "needed": _needed, "busy": _action == "loading", "cast": cast}
+
+func _computer_card(shown: String) -> Dictionary:
+	var saved := ready(shown, REMOTE)
+	var used: bool = saved and shown == source and backend() == REMOTE
+	var problem := str(report.get("remote", {}).get("problem", "")) if used and report.get("remote") is Dictionary else ""
+	var host := str(computer.get("base", "")).get_slice("://", 1).get_slice("/", 0)
+	var removing: bool = saved and _pending.version == REMOTE and _action == "remove"
+	return {"id": REMOTE, "state": "remove" if removing else "current" if used else "ready" if saved else "missing", "bytes": 0, "percent": 0,
+		"caption": I18n.t("Forget this computer?") if removing else I18n.t(COMPUTER_PROBLEMS.get(problem, "Service error")) if not problem.is_empty() else I18n.t("Set up") if not saved else (I18n.t("In use") + " · " if used else "") + host,
+		"problem": problem, "recommended": false, "mark": "next" if not saved else "", "editable": saved, "removable": saved and not used and _action != "loading",
+		"hint": I18n.t("Recognized on your own computer, for live captions. Whole films are still done by the headset")}
 
 func _removable(lang: String, id: String) -> bool:
+	if id == REMOTE: return ready(lang, REMOTE) and _action != "loading" and not (lang == source and backend() == REMOTE)
 	if _action == "loading" or model == null: return false
-	if id == LIVE: return lang in _live_files and not (enabled and lang == source)
-	if is_cast_source(): return false
-	if id == preferred and (id == SENSE or lang == _spoken): return false
-	if held.is_valid() and held.call(lang, id): return false
-	return _has_files if id == SENSE else lang in _pack_files
+	if id == SENSE: return not is_cast_source() and preferred != SENSE and _has_files and not (held.is_valid() and held.call(lang, id))
+	# One file may serve several languages: it stays while any of them is in use, for a cast or for films.
+	var shared := Packs.together(lang)
+	if is_cast_source() and enabled and source in shared: return false
+	if preferred == BUILTIN and _spoken in shared and ready(_spoken, BUILTIN): return false
+	if held.is_valid() and shared.any(func(other): return held.call(other, id)): return false
+	return lang in _pack_files
 
 static func version_name(id: String) -> String: return I18n.t(VERSION_NAMES[id])
 
 ## "Japanese · High accuracy": the language alone when it has one version.
 static func speech_label(state: Dictionary) -> String:
 	var lang := str(state.get("listening_source", "ja"))
-	if versions_of(lang).size() < 2 or not state.get("listening_model_available", false) or state.get("listening_model") == LIVE: return language_name(lang)
+	if (versions_of(lang).size() < 2 and state.get("listening_model") != REMOTE) or not state.get("listening_model_available", false) or state.get("listening_speech", {}).get("cast", false): return language_name(lang)
 	return language_name(lang) + " · " + version_name(str(state.get("listening_model", BUILTIN)))
 
 func _use(lang: String, id: String) -> void:
@@ -230,26 +277,36 @@ func _use(lang: String, id: String) -> void:
 ## A version of the language looked at: used when it is here, fetched when it is not.
 func _version_option(value: String) -> bool:
 	var lang := _look if not _look.is_empty() else source
-	if value in [BUILTIN, SENSE, LIVE]:
-		if value not in ([backend()] if is_cast_source() else versions_of(lang)) or _action == "loading": return false
+	if value in [REMOTE, "use_" + REMOTE]:
+		# "use_": its form has just been filled in, for the language looked at when it opened.
+		if value != REMOTE and not _computer_for.is_empty(): lang = _computer_for
+		_refresh_computer(); _computer_for = ""
+		if not _computer_offered(lang) or not ready(lang, REMOTE): return false
+		if _action != "loading": _action = ""
+		var action := _action
+		_use(lang, REMOTE)
+		_action = action
+		return true
+	if value in [BUILTIN, SENSE]:
+		if value not in ([BUILTIN] if is_cast_source() else versions_of(lang)) or _action == "loading": return false
 		if value == SENSE and model == null: return false
 		_action = ""
 		_refresh_installation(); _refresh_packs()
 		if ready(lang, value): _use(lang, value); return true
 		_pending = {"language": lang, "version": value, "cast": _cast_token, "select": true}
 		_problem = "Download failed"; _progress = 0
-		_action = "loading" if (model.start() if value == SENSE else _store(value).start(lang)) else "failed"
+		_action = "loading" if (model.start() if value == SENSE else packs.start(lang)) else "failed"
 		return true
 	match value:
 		"stop":
 			if _action != "loading": return false
 			_pending.select = false
 			if _pending.version == SENSE: model.cancel(Model.ID)
-			else: _store(_pending.version).cancel(_pending.language)
+			else: packs.cancel(_pending.language)
 		"dismiss":
 			if _action != "loading": _action = ""; _look = ""
 			_needed = false
-		"remove_" + BUILTIN, "remove_" + SENSE, "remove_" + LIVE:
+		"remove_" + BUILTIN, "remove_" + SENSE, "remove_" + REMOTE:
 			var id := value.trim_prefix("remove_")
 			if not _removable(lang, id): return false
 			_pending = {"language": lang, "version": id, "cast": 0, "select": false}
@@ -261,7 +318,10 @@ func _version_option(value: String) -> bool:
 			if _action != "remove": return false
 			_action = ""
 			if not _removable(_pending.language, _pending.version): return false
-			if not (model.remove() if _pending.version == SENSE else _store(_pending.version).remove(_pending.language)):
+			if _pending.version == REMOTE:
+				if not video.platform.listening_service_save(""): _action = "remove_failed"
+				_refresh_computer(); return true
+			if not (model.remove() if _pending.version == SENSE else packs.remove(_pending.language)):
 				_action = "remove_failed"; _problem = "Delete failed"
 			_refresh_installation(); _refresh_packs()
 		_: return false
@@ -272,15 +332,14 @@ func poll_download() -> bool:
 	if _action != "loading": return false
 	var sense: bool = _pending.version == SENSE
 	var lang: String = _pending.language
-	var store: Node = null if sense else _store(_pending.version)
-	if model.busy() if sense else store.busy():
-		var percent: int = model.percent() if sense else store.percent(lang)
+	if model.busy() if sense else packs.busy():
+		var percent: int = model.percent() if sense else packs.percent(lang)
 		if percent == _progress: return false
 		_progress = percent
 		return true
 	_progress = -1
-	var result: Dictionary = model.states.get(Model.ID, {}) if sense else store.states.get(lang, {})
-	if not sense and result.get("state") == Packs.READY: _failed_packs.erase(LIVE + lang if _pending.version == LIVE else lang)
+	var result: Dictionary = model.states.get(Model.ID, {}) if sense else packs.states.get(lang, {})
+	if not sense and result.get("state") == Packs.READY: _failed_packs.erase(Packs.model_of(lang))
 	_refresh_installation(); _refresh_packs()
 	_action = ""
 	if ready(lang, _pending.version):
@@ -294,16 +353,13 @@ func poll_download() -> bool:
 	_pending.select = false
 	return true
 
-static func language_name(code: String) -> String:
-	for row in LANGUAGES:
-		if row.value == code: return I18n.t(row.label)
-	return code
+static func language_name(code: String) -> String: return Spoken.name(code)
 
-static func name_list(list: Array) -> String:
-	return ("、" if I18n.language in ["zh", "zh_Hant", "ja"] else ", ").join(list.map(func(row): return I18n.t(row.label)))
+static func name_list(codes: Array) -> String:
+	return ("、" if I18n.language in ["zh", "zh_Hant", "ja"] else ", ").join(codes.map(Spoken.name))
 
 func _source_option(value: String) -> bool:
-	if versions_of(value).is_empty() or (is_cast_source() and value not in CAST_LANGUAGES): return false
+	if not offers(value): return false
 	if _action != "loading": _action = ""
 	var id := backend() if is_cast_source() else version_of(value)
 	if not ready(value, id): _look = value if value != source else ""; return true
@@ -324,6 +380,7 @@ func forget_translations() -> void:
 	translator.reset(true); _stored.clear(); _cache_instance = -1; _poll_at = 0
 
 func _reset_output() -> void:
+	_log_mirror_end()
 	_failure_state = ""; _failure_until = 0
 	translator.reset(true); _stored.clear(); report = {}; _epoch = -1; _payload = ""
 	_cache_instance = -1; _poll_at = 0; _shown.clear(); _missed.clear()
@@ -361,7 +418,8 @@ func _load_speech(settings: ConfigFile) -> void:
 		var kept: Variant = settings.get_value(SECTION, "versions", {})
 		if kept is Dictionary:
 			for lang: Variant in kept:
-				if lang is String and supports_language(str(kept[lang]), lang): _versions[lang] = str(kept[lang])
+				var version := BUILTIN if str(kept[lang]) == EARLIER else str(kept[lang])
+				if lang is String and supports_language(version, lang): _versions[lang] = version
 		return
 	var sense: bool = settings.get_value(SECTION, "model", "") == SENSE
 	var old := str(settings.get_value(SECTION, "source", "ja"))
@@ -370,8 +428,8 @@ func _load_speech(settings: ConfigFile) -> void:
 	_spoken = old if not versions_of(old).is_empty() else "ja"
 	# The old choice counts where it was one: with the large file here, or its picker already used.
 	if sense or _installed:
-		for row in LANGUAGES:
-			if row.versions.size() > 1: _versions[row.value] = SENSE if sense else BUILTIN
+		for lang: String in SENSE_LANGUAGES:
+			if lang in ["ja", "en", "zh"]: _versions[lang] = SENSE if sense else BUILTIN # Those had both then.
 
 # Global preferences must not create a new per-film entry when the model changes.
 func save(settings: ConfigFile, remember_activation: bool = true) -> void:
@@ -387,6 +445,7 @@ func is_cast_source() -> bool:
 	return _cast_token > 0 or video.cast_token > 0
 
 func reset_source(uri: String = "", allow_auto: bool = true) -> void:
+	_log_mirror_end()
 	if is_mirror() and Methods.supports(video.platform, "airplay_receiver_captions"):
 		video.platform.airplay_receiver_captions(_cast_token, "")
 	var token := int(video.cast_token) if not uri.is_empty() else 0
@@ -400,6 +459,7 @@ func reset_source(uri: String = "", allow_auto: bool = true) -> void:
 	_stored.clear()
 	_mirror_sequence = -1; _mirror_cues.clear()
 	if not same:
+		_computer_told = false; _computer_until = 0
 		_cast_language = ""; _look = ""; _needed = false
 		if _action != "loading": _action = ""
 		var saved := {} if uri.is_empty() or is_cast_source() else memory.lookup(uri)
@@ -501,11 +561,20 @@ func set_option(key: String, value: Variant) -> bool:
 		"listening_target":
 			if value != "" and value not in Protocol.LANGUAGES: return false
 			target = value
+			if _translate_anew(): return true
 		"listening_lead":
 			if not (value is int or value is float) or float(value) not in [8.0, 12.0, 20.0]: return false
 			lead = int(value)
+			if _translate_anew(): return true
 		_: return false
 	_reset_output()
+	return true
+
+## Mirrored speech is recognized the same whatever it is translated into: keep the loaded model
+## and the line on screen, and only translate again. Starting over would miss what is being said.
+func _translate_anew() -> bool:
+	if not (is_mirror() and enabled and _payload == "mirror:" + source): return false
+	translator.reset(true); _shown.clear(); _missed.clear(); _poll_at = 0
 	return true
 
 func active() -> bool: return enabled and _allowed()
@@ -521,8 +590,13 @@ func _configure(wanted: bool) -> bool:
 		return true
 	# Recognized original text is stored per video only where per-file settings may persist.
 	var media := "" if is_cast_source() else Memory.key_for(_source)
-	var payload := JSON.stringify({"enabled": wanted, "backend":backend(), "request": _request, "language": source, "lead": lead, "target": target,
-		"media": media, "persist": not media.is_empty() and Privacy.persist_allowed(_source), "network": is_cast_source() or not Privacy.is_local(_source)})
+	var config := {"enabled": wanted, "backend":backend(), "request": _request, "language": source, "lead": lead, "target": target,
+		"media": media, "persist": not media.is_empty() and Privacy.persist_allowed(_source), "network": is_cast_source() or not Privacy.is_local(_source)}
+	if backend() == REMOTE:
+		# The headset's own model says the first lines, and all of them while the computer does not answer.
+		config.service = str(computer.get("id", ""))
+		config.stand = own_version(source) if ready(source, own_version(source)) else ""
+	var payload := JSON.stringify(config)
 	if payload != _payload or _session != video.media.session_id:
 		# A seek starts a new player session over the same video: keep its
 		# translations and the anonymous Bing session (reset_source clears both).
@@ -565,13 +639,12 @@ func tick() -> void:
 	elif int(incoming.get("request",_request)) != _request or incoming.get("backend",BUILTIN) != backend() or incoming.get("language", source) != source: return
 	if incoming.get("state") == "model_missing":
 		if backend() == SENSE and _installed: _refresh_installation()
-		elif backend() == LIVE and _live_downloaded.has(source):
-			_failed_packs[LIVE + source] = true
-			_refresh_packs()
 		elif backend() == BUILTIN and _downloaded.has(source):
-			_failed_packs[source] = true
+			_failed_packs[Packs.model_of(source)] = true
 			_refresh_packs()
 	report = incoming
+	if report.get("remote") is Dictionary and not _computer_told and not str(report.remote.get("problem", "")).is_empty():
+		_computer_told = true; _computer_until = Time.get_ticks_msec() + COMPUTER_NOTICE_MS
 	if is_cast_source() and str(report.get("state", "")) in FAILURES:
 		_stop_cast(str(report.state)); return
 	if int(report.get("cache_instance", -1)) != _cache_instance:
@@ -620,7 +693,7 @@ func _mirror_report(incoming: Dictionary) -> Dictionary:
 			if not line.is_empty(): lines.append(line)
 		if not lines.is_empty(): _mirror_cues = [{"start": position, "end": position + 6.0, "text": " ".join(lines)}]
 	return {"state": incoming.get("state", "off"), "phase": "recognition", "epoch": incoming.get("generation", 0), "cues": _mirror_cues,
-		"position": position, "playing": true, "buffered": true, "cache_persistent": false}
+		"position": position, "playing": true, "buffered": true, "cache_persistent": false, "language": source, "live": incoming.get("stats", {})}
 
 ## Lines showing now or within 4 s that still lack a translation, by cache key.
 func _due_untranslated(cues: Array) -> Dictionary:
@@ -670,6 +743,13 @@ func _log_minute(translate: bool) -> void:
 			"legacy": WorkGate.legacy, "service": Service.diagnostics()})
 	DiagnosticLog.record("live_translation", details)
 
+## Mirrored speech often ends within the minute: keep what the whole run took and lost.
+func _log_mirror_end() -> void:
+	if not is_mirror() or not report.get("live") is Dictionary or report.live.is_empty(): return
+	var digest := listening_digest(report)
+	report = {}
+	if digest.live.runs > 0 or digest.state in FAILURES: DiagnosticLog.record("live_captions", {"language": digest.language, "state": digest.state, "live": digest.live})
+
 ## Diagnostic digest of a native listening report: fixed keys and numbers only.
 static func listening_digest(value: Dictionary) -> Dictionary:
 	var number := func(key: String, fallback: float, step: float) -> float:
@@ -695,6 +775,21 @@ static func listening_digest(value: Dictionary) -> Dictionary:
 				var count: Variant = value[key][name]
 				if name is String and (count is int or count is float): counts[(name as String).left(32)] = int(count)
 		digest[key] = counts
+	if value.get("live") is Dictionary:
+		var live := {}
+		for key in LIVE_STATS:
+			var item: Variant = value.live.get(key)
+			live[key] = int(item) if (item is float or item is int) and is_finite(float(item)) else 0
+		digest["live"] = live
+	if value.get("remote") is Dictionary:
+		# Counts, seconds and why it failed; never where the computer is.
+		var remote := {"problem": str(value.remote.get("problem", "")).left(16)}
+		for key in COMPUTER_STATS:
+			var item: Variant = value.remote.get(key)
+			if (item is float or item is int) and is_finite(float(item)): remote[key] = int(item)
+		if value.remote.get("failures") is Dictionary:
+			for name: Variant in (value.remote.failures as Dictionary).keys().slice(0, 8): remote["failed_" + str(name).left(16)] = int(value.remote.failures[name])
+		digest["remote"] = remote
 	return digest
 
 ## -1 when no line shows at [position], 0 when it shows untranslated, 1 when translated.
@@ -714,11 +809,12 @@ func text_at(position: float) -> String:
 	if not result.is_empty(): _cost("text_us", Time.get_ticks_usec() - began)
 	return result
 
-# The two lines share one Label3D paragraph. Isolate Arabic at display time
-# so its punctuation follows its own direction, without changing cache keys.
+# The two lines share one Label3D paragraph. Isolate a language written from the right at display
+# time so its punctuation follows its own direction, without changing cache keys.
+const FROM_THE_RIGHT := ["ar", "he", "fa", "ur", "ku"]
 static func _bilingual_line(text: String, language: String) -> String:
 	var line := text.replace("\n", " ")
-	return "\u2067" + line + "\u2069" if language == "ar" else line
+	return "\u2067" + line + "\u2069" if language in FROM_THE_RIGHT else line
 
 func _text_at(position: float) -> String:
 	if not active() or not is_finite(position): return ""
@@ -794,6 +890,7 @@ func status_caption(position: float) -> String:
 		return I18n.t(status_label(state))
 	var shown := translation_at(position)
 	if shown >= 0: _empty_caption_since = -1
+	if Time.get_ticks_msec() < _computer_until: return _computer_notice()
 	# Current text wins over preparation of future lines. These observations do
 	# not change the native ready handshake, queue, or subtitle display timing.
 	if shown == 1 or (shown == 0 and not needs_translation(source, target)): return ""
@@ -819,6 +916,12 @@ func status_caption(position: float) -> String:
 		if pending > 0: return I18n.t("Translating · %d pending") % pending + (" · " + Service.label() if Service.ready() else "")
 		if shown == 0: return I18n.t("Some lines untranslated · showing original")
 	return ""
+
+func _computer_notice() -> String:
+	var problem := str(report.get("remote", {}).get("problem", "")) if report.get("remote") is Dictionary else ""
+	if problem.is_empty(): return ""
+	var text := I18n.t("My computer") + " · " + I18n.t(COMPUTER_PROBLEMS.get(problem, "Service error"))
+	return text + " · " + I18n.t("recognizing on the headset") if report.remote.get("stand", false) else text
 
 ## Read-only report summary. Audio progress is not a promise of subtitle coverage.
 func detail_caption(position: float) -> String:

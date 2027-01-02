@@ -133,6 +133,7 @@ func send(id: int, op: String, account: Dictionary, args: Dictionary) -> void:
 			data.remote = "/" + Sources.MediaUri.decode_path(str(args.uri).trim_prefix("cloud://" + str(account.id) + "/"))
 			if args.dvd: data.remote = data.remote.get_base_dir()
 			data.folder_id = _hints.get(args.uri,{}).get("folder_id","")
+		"thumbnail": data.merge(args)
 		"stream","caption","photo","beside":
 			data.op = "beside" if op=="beside" else "stream"
 			if args.has("ticket"):
@@ -213,7 +214,8 @@ static func dav_search_page(q: Dictionary,found: Array,key: String,offset: int) 
 
 static func orders(provider: String) -> Array:
 	if provider == "guangya": return ["source"]
-	if provider in ["123_open","pikpak","thunder"]: return ["source","name_asc","name_desc"]
+	if provider == "pikpak": return ["source","name_asc","name_desc","modified_desc","modified_asc"]
+	if provider in ["123_open","thunder"]: return ["source","name_asc","name_desc"]
 	var values := ["source","name_asc","name_desc","modified_desc","modified_asc"]
 	if provider=="webdav":
 		values.append_array(["size_desc","size_asc"])
@@ -248,6 +250,7 @@ func page(q: Dictionary, result: Dictionary) -> Dictionary:
 		row.cloud_id = str(item.id)
 		row.modified = int(item.modified)
 		row.created = int(item.created)
+		if item.get("thumb",false) and not row.container and not row.has("disc_uri"): row.thumb = true # the drive has a picture of it
 		var whole: bool = not q.subtitle and not Sources.DiscTitles.folder_index(item.name) # a disc is not renamed by one of its files
 		row.can_delete = whole and item.get("can_delete",false)
 		row.can_rename = whole and item.get("can_rename",false)

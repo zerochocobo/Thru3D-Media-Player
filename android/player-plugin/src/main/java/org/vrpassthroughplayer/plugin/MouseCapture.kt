@@ -15,20 +15,24 @@ import android.view.Window
 internal class MouseCapture(private val window: Window, private val deliver: (MotionEvent) -> Boolean) {
     private val mice = HashSet<Int>()
     private var requested = false
+    private var refused = false // by the scene, which has asked at least once
+    private var touchpad = false
     private var focused = window.decorView.hasWindowFocus()
     private var listening: View? = null
     private val focusMoved = ViewTreeObserver.OnGlobalFocusChangeListener { _, next -> listen(next) }
 
-    fun request(enabled: Boolean) { requested = enabled; update() }
+    fun request(enabled: Boolean) { requested = enabled; refused = !enabled; update() }
+    /** The touchpad of a PS5 controller that plays: only captured does it tell where its fingers are. */
+    fun touchpad(enabled: Boolean) { touchpad = enabled; update() }
     fun focus(active: Boolean) { focused = active; update() }
     fun device(id: Int, mouse: Boolean) { if (if (mouse) mice.add(id) else mice.remove(id)) update() }
     fun owns(id: Int) = id in mice
 
-    fun close() { requested = false; update() }
+    fun close() { requested = false; touchpad = false; update() }
 
     private fun update() {
         val decor = window.decorView
-        val want = wanted(requested, focused, mice.size)
+        val want = wanted(requested, focused, mice.size) || (touchpad && focused && !refused)
         if (want == decor.hasPointerCapture()) return
         if (want) decor.requestPointerCapture() else decor.releasePointerCapture()
     }

@@ -30,7 +30,7 @@ func attach_model(folder: String) -> void:
 	if model or folder.is_empty(): return
 	model = Model.new(folder)
 	video.add_child(model)
-	packs = preload("res://pcvr/language_packs.gd").new(folder)
+	packs = preload("res://pcvr/language_packs.gd").new(folder,Inference.program().get_base_dir())
 	video.add_child(packs)
 	_refresh_installation()
 	_refresh_packs()

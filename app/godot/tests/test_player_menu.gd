@@ -293,14 +293,14 @@ func _run() -> void:
 		check(click(menu,104) and not video.alpha_requested and video.stereo_layout() == layout,
 			"Leaving cutout retains original stereo layout: " + str(layout))
 	video.set_stereo_layout(0); menu.refresh()
-	check(not menu._mode_open and click(menu, 112, "left_hand") and video.depth_requested and video.depth_strength == .5 and menu._depth_open,
-		"Single 3D click enables conversion at default 50% and opens adjustment")
+	check(not menu._mode_open and click(menu, 112, "left_hand") and video.depth_requested and video.depth_strength == 1.0 and menu._depth_open,
+		"Single 3D click enables conversion at default 100% and opens adjustment")
 	menu.release_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, true)
 	check(click(menu, 112, "right_hand") and video.depth_requested, "A second hand cannot turn 3D off with its icon")
 	menu.release_pointer("right_hand", Vector3.ZERO, Vector3.ZERO, true)
 	check(click(menu, 112) and video.depth_requested, "Separated clicks preserve conversion")
 	check(double_click(menu, 112, "left_hand") and video.depth_requested, "Rapid 3D clicks only fold/open the rail")
-	check(choose_depth(menu, .5) and video.depth_requested and video._pending_revision.depth and video.depth_strength == .5, "Choosing 50% enables video 3D")
+	check(choose_depth(menu, .25) and video.depth_requested and video._pending_revision.depth and video.depth_strength == .5, "Choosing 50% enables video 3D")
 	click(menu,112)
 	click(menu, 112)
 	menu.update_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
@@ -313,48 +313,48 @@ func _run() -> void:
 	video.depth_enabled = true # Native first depth pair accepted; exercise live bridge values.
 	menu.refresh_values()
 	check(not menu._depth_busy.visible, "The ring stops once depth frames arrive")
-	check(is_equal_approx(menu._depth_knob.position.y, lerpf(Menu.DEPTH_SPAN.x, Menu.DEPTH_SPAN.y, .5))
-		and is_equal_approx(menu._depth_fill.mesh.size.y, (Menu.DEPTH_SPAN.y - Menu.DEPTH_SPAN.x) * .5)
-		and menu._depth_label.text == "50%", "Restored 50% video strength occupies half of the slider")
+	check(is_equal_approx(menu._depth_knob.position.y, lerpf(Menu.DEPTH_SPAN.x, Menu.DEPTH_SPAN.y, .25))
+		and is_equal_approx(menu._depth_fill.mesh.size.y, (Menu.DEPTH_SPAN.y - Menu.DEPTH_SPAN.x) * .25)
+		and menu._depth_label.text == "50%", "Restored 50% video strength occupies a quarter of the slider, which ends at 200%")
 	var revisions := host.calls.filter(func(call): return call[0] == "revise").size()
 	# Use physical track positions, not the conversion helper: a wrong forward/inverse pair can agree.
 	var depth_y := func(fraction: float) -> float: return lerpf(Menu.DEPTH_SPAN.x, Menu.DEPTH_SPAN.y, fraction)
-	check(press_at(menu, Menu.DEPTH_X, depth_y.call(.75), "left_hand") and is_equal_approx(video.depth_strength, .75)
+	check(press_at(menu, Menu.DEPTH_X, depth_y.call(.375), "left_hand") and is_equal_approx(video.depth_strength, .75)
 		and host.calls.back()[0] == "depth_view" and is_equal_approx(host.calls.back()[2], .013125), "Slider sets 75% and sends actual native parallax")
-	for sample in [[.25, "25%", .004375], [.5, "50%", .00875], [.75, "75%", .013125]]:
-		menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, depth_y.call(sample[0]), 1)), -menu.global_basis.z, true)
+	for sample in [[.25, "25%", .004375], [1.0, "100%", .0175], [1.6, "160%", .028], [.75, "75%", .013125]]:
+		menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, depth_y.call(sample[0] / 2), 1)), -menu.global_basis.z, true)
 		check(is_equal_approx(video.depth_strength, sample[0]) and menu._depth_label.text == sample[1]
-			and is_equal_approx(menu._depth_knob.position.y, depth_y.call(sample[0]))
-			and is_equal_approx(menu._depth_fill.mesh.size.y, (Menu.DEPTH_SPAN.y - Menu.DEPTH_SPAN.x) * sample[0])
+			and is_equal_approx(menu._depth_knob.position.y, depth_y.call(sample[0] / 2))
+			and is_equal_approx(menu._depth_fill.mesh.size.y, (Menu.DEPTH_SPAN.y - Menu.DEPTH_SPAN.x) * sample[0] / 2)
 			and host.calls.back()[0] == "depth_view" and is_equal_approx(host.calls.back()[2], sample[2])
 			and is_equal_approx(float(video.material.get_shader_parameter("depth_shift")), sample[2]),
 			"Video track position, label, fill and native/shader parallax agree at " + sample[1])
 	menu.update_pointer("right_hand", menu.to_global(Vector3(Menu.DEPTH_X, depth_y.call(1), 1)), -menu.global_basis.z, true)
 	check(is_equal_approx(video.depth_strength, .75) and not press_at(menu, Menu.DEPTH_X, depth_y.call(1)), "Other hand cannot move or steal an active depth drag")
 	menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, Menu.DEPTH_SPAN.y + .2, 1)), -menu.global_basis.z, true)
-	check(video.depth_strength == 1.0 and menu._depth_label.text == "100%" and is_equal_approx(float(video.material.get_shader_parameter("depth_shift")), .0175), "Drag beyond top clamps to 100% and updates shader")
+	check(video.depth_strength == 2.0 and menu._depth_label.text == "200%" and is_equal_approx(float(video.material.get_shader_parameter("depth_shift")), .035), "Drag beyond top clamps to 200% and updates shader")
 	menu.release_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
-	check(click(menu, Menu.DEPTH_BOOST) and video.depth_strength == 1.0 and is_instance_valid(menu._depth_boost_fill), "Boost expands the rail without changing strength")
+	check(click(menu, Menu.DEPTH_BOOST) and video.depth_strength == 2.0 and is_instance_valid(menu._depth_boost_fill), "Boost expands the rail without changing strength")
 	check(press_at(menu, Menu.DEPTH_X, Menu.DEPTH_SPAN.y, "left_hand"), "Capture expanded depth rail")
-	# The boost rail keeps its length: 100% to the video maximum (250%) lies along it.
-	for sample in [[1.3, .02275], [1.6, .028], [2.2, .0385], [2.5, .04375]]:
-		var y: float = Menu.DEPTH_SPAN.y + Menu.BOOST_HEIGHT * (sample[0] - 1.0) / 1.5
+	# The boost rail keeps its length: 200% to the video maximum (300%) lies along it.
+	for sample in [[2.2, .0385], [2.5, .04375], [2.8, .049], [3.0, .0525]]:
+		var y: float = Menu.DEPTH_SPAN.y + Menu.BOOST_HEIGHT * (sample[0] - 2.0)
 		menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, y, 1)), -menu.global_basis.z, true)
 		check(is_equal_approx(video.depth_strength, sample[0]) and menu._depth_label.text == "%d%%" % roundi(sample[0] * 100)
 			and is_equal_approx(menu._depth_knob.position.y, y) and menu._depth_label.modulate == Menu.WARNING
 			and host.calls.back()[0] == "depth_view" and is_equal_approx(host.calls.back()[2], sample[1])
 			and is_equal_approx(float(video.material.get_shader_parameter("depth_shift")), sample[1]), "Boost position, label and real bridge/shader parallax are linear at " + str(sample[0]))
-	check(not click(menu, Menu.DEPTH_OFF, "right_hand") and not click(menu, Menu.DEPTH_BOOST, "right_hand") and video.depth_strength == 2.5, "Other hand cannot turn off or collapse a captured 3D rail")
+	check(not click(menu, Menu.DEPTH_OFF, "right_hand") and not click(menu, Menu.DEPTH_BOOST, "right_hand") and video.depth_strength == 3.0, "Other hand cannot turn off or collapse a captured 3D rail")
 	menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, Menu.DEPTH_SPAN.y + Menu.BOOST_HEIGHT + .2, 1)), -menu.global_basis.z, true)
-	check(video.depth_strength == 2.5, "Enhanced drag clamps at 250%")
+	check(video.depth_strength == 3.0, "Enhanced drag clamps at 300%")
 	check(host.calls.filter(func(call): return call[0] == "revise").size() == revisions, "Nonzero drag never restarts depth inference or playback")
 	menu.release_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
-	check(click(menu, Menu.DEPTH_OFF) and not video.depth_requested and video.depth_strength == 2.5 and not menu._depth_open, "X closes enhanced 3D and retains 250%")
-	check(click(menu,112) and video.depth_requested and video.depth_strength == 2.5 and menu._depth_open and is_instance_valid(menu._depth_boost_fill), "One 3D click restores 250% with the orange extension open")
-	check(click(menu, Menu.DEPTH_BOOST) and video.depth_strength == 1.0 and not is_instance_valid(menu._depth_boost_fill), "Turning boost off returns to 100% and removes the extension")
+	check(click(menu, Menu.DEPTH_OFF) and not video.depth_requested and video.depth_strength == 3.0 and not menu._depth_open, "X closes enhanced 3D and retains 300%")
+	check(click(menu,112) and video.depth_requested and video.depth_strength == 3.0 and menu._depth_open and is_instance_valid(menu._depth_boost_fill), "One 3D click restores 300% with the orange extension open")
+	check(click(menu, Menu.DEPTH_BOOST) and video.depth_strength == 2.0 and not is_instance_valid(menu._depth_boost_fill), "Turning boost off returns to 200% and removes the extension")
 	press_at(menu, Menu.DEPTH_X, Menu.DEPTH_SPAN.y, "left_hand")
 	menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, Menu.DEPTH_SPAN.x - .2, 1)), -menu.global_basis.z, true)
-	check(not video.depth_requested and not video.auto_depth and video.depth_strength == 1.0 and menu._depth_label.text == "Off", "Bottom disables 3D and retains last nonzero strength")
+	check(not video.depth_requested and not video.auto_depth and video.depth_strength == 2.0 and menu._depth_label.text == "Off", "Bottom disables 3D and retains last nonzero strength")
 	menu.release_pointer("left_hand", Vector3.ZERO, Vector3.ZERO, false)
 	var depth_calls := host.calls.size()
 	menu.update_pointer("left_hand", menu.to_global(Vector3(Menu.DEPTH_X, depth_y.call(1), 1)), -menu.global_basis.z, true)
@@ -363,9 +363,9 @@ func _run() -> void:
 	saved_strength.load(main.settings_path)
 	check(video.mode_memory.lookup(video.local_uri).is_empty() and not saved_strength.has_section_key("video","depth_strength") and not saved_strength.has_section_key("effects", "auto_3d"), "Diagnostic playback writes neither per-file nor global video/photo strength settings")
 	check(click(menu, 112) and video.depth_requested and menu._depth_open, "Clicking the disabled 3D icon re-enables it and opens the rail")
-	check(double_click(menu, 112) and video.depth_requested and video.depth_strength == 1.0, "First click restores the saved 100%, second click never disables it")
+	check(double_click(menu, 112) and video.depth_requested and video.depth_strength == 2.0, "First click restores the saved 200%, second click never disables it")
 	check(choose_depth(menu,1.0) and video.depth_requested, "Rail explicitly enables conversion again")
-	check(click(menu,Menu.DEPTH_OFF) and not video.depth_requested and video.depth_strength == 1.0 and not menu._depth_open and menu._depth_label == null, "X disables conversion, preserves its strength and closes the rail")
+	check(click(menu,Menu.DEPTH_OFF) and not video.depth_requested and video.depth_strength == 2.0 and not menu._depth_open and menu._depth_label == null, "X disables conversion, preserves its strength and closes the rail")
 	var hint_button: Dictionary = menu._buttons.filter(func(button): return button.target == 112)[0]
 	menu.update_pointer("right_hand", hint_button.node.to_global(Vector3(0, 0, 1)), -menu.global_basis.z, true)
 	check(menu._tooltip.visible and menu._tooltip.get_child(0).text == Menu.I18n.t("Click to adjust 3D") and hint_button.node.get_child(1).material_override.albedo_color == hint_button.foreground
@@ -772,7 +772,7 @@ func _run() -> void:
 	video.load_mode_lock({"geometry": 9, "layout": 1, "depth": false, "fisheye_fov": 180})
 	check(video.mode_lock.is_empty(), "A malformed stored lock is ignored")
 	video.open_local("file:///sticky/first_2D.mp4", "first_2D.mp4")
-	check(video.depth_strength == .5, "Diagnostic adjustments leave the ordinary global default at 50%")
+	check(video.depth_strength == 1.0, "Diagnostic adjustments leave the ordinary global default at 100%")
 	main._on_depth_strength(.65, false)
 	main._save_depth_strength(false)
 	saved_strength.load(main.settings_path)
@@ -865,8 +865,8 @@ func _check_seek_feedback(main: Node3D, video: Node3D, menu: Node3D, host: RefCo
 					main._process_sticks(axis if hand == "left" else Vector2.ZERO, axis if hand == "right" else Vector2.ZERO, 0.1)
 					video.changed.emit() # The next native progress report also uses this handler.
 					var expected: int = 40000 + direction * 10000
-					check(video.control.display_position_ms() == 40000 and main.seek_feedback.target_ms == expected and not menu.visible,
-						"Stick preview preserves hidden controls: remote=%s revision=%d %s %d" % [remote, revision_id, hand, direction])
+					check(video.control.display_position_ms() == expected and main.seek_feedback.target_ms == expected and not menu.visible,
+						"Stick jump preserves hidden controls: remote=%s revision=%d %s %d" % [remote, revision_id, hand, direction])
 					main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
 					check(video.control.target_ms == expected and not menu.visible, "Release seeks without opening the transport")
 					# A network cache wait can continue after the seek target is presented.
@@ -991,13 +991,13 @@ func _check_control_sticks(main: Node3D, video: Node3D, menu: Node3D, host: RefC
 	main._menu_touched_ms = Time.get_ticks_msec()
 	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
 	main._process_sticks(Vector2(.99, 0), Vector2(-.99, 0), 0.1)
-	check(video.control.display_position_ms() == 40000 and main.seek_feedback.target_ms == 50000 and menu._elapsed.text == "00:50", "Visible transport previews the first hand's +10s without committing either stick")
+	check(video.control.display_position_ms() == 50000 and main.seek_feedback.target_ms == 50000 and menu._elapsed.text == "00:50", "Visible transport jumps the first hand's +10s on its push, not the other hand's")
 	var calls: int = host.calls.size()
 	main._process_sticks(Vector2(.99, 0), Vector2(-.99, 0), 0.1)
 	check(host.calls.size() == calls, "Holding visible-bar sticks does not repeat seeks")
 	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
 	main._process_sticks(Vector2(-.99, 0), Vector2(.99, 0), 0.1)
-	check(video.control.target_ms == 50000 and main.seek_feedback.target_ms == 40000 and menu._elapsed.text == "00:40", "Recenter commits once, then the next gesture previews the reverse step")
+	check(video.control.target_ms == 40000 and main.seek_feedback.target_ms == 40000 and menu._elapsed.text == "00:40", "After recentering the next push jumps the reverse step")
 	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
 	video.audio_volume = 50.0
 	main._process_sticks(Vector2(0, .99), Vector2.ZERO, 0.1)
@@ -1106,7 +1106,7 @@ func _check_control_sticks(main: Node3D, video: Node3D, menu: Node3D, host: RefC
 	menu.dismiss()
 	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
 	main._process_sticks(Vector2(-.99, 0), Vector2.ZERO, 0.1)
-	check(main.seek_feedback.target_ms == 60000 and video.control.target_ms == 70000, "Hidden transport previews the same left -10s before release")
+	check(main.seek_feedback.target_ms == 60000 and video.control.target_ms == 60000, "Hidden transport jumps the same left -10s on the push")
 	main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.1)
 	# Hover misses are not interaction, paused/awaiting seeks keep their controls visible.
 	menu.toggle()

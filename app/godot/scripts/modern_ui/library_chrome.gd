@@ -77,10 +77,10 @@ static func action(menu: Node3D, button: Dictionary, captions: Array) -> void:
 		glyph.position = Vector3(maxf(-wide * 0.5 - 0.012, -size.x * 0.5 + 0.030), 0, 0.004)
 		caption.position = Vector3(0.018, 0, 0.004)
 
-static func empty(menu: Node3D) -> Label3D:
-	var mark: Label3D = menu._label(I18n.t("No items"), Vector3((LEFT + RIGHT) * 0.5, -0.05, 0.004), menu.TEXT_BODY, menu._list)
+static func empty(menu: Node3D, text: String = "No items", icon: String = "folder", ink: Color = Color.TRANSPARENT) -> Label3D:
+	var mark: Label3D = menu._label(I18n.t(text), Vector3((LEFT + RIGHT) * 0.5, -0.05, 0.004), menu.TEXT_BODY, menu._list)
 	mark.set_meta("empty_list", true)
-	menu._icon("folder", Vector3(0, 0.075, 0), 0.10, Color(menu.MUTED, 0.55), mark)
+	menu._icon(icon, Vector3(0, 0.075, 0), 0.10, ink if ink.a > 0.0 else Color(menu.MUTED, 0.55), mark)
 	return mark
 
 ## Everything in [from] keeps its place in it as it grows to the edges the media cards have.

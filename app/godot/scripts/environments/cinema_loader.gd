@@ -65,6 +65,7 @@ func load_environment(model_path: String, manifest_path: String) -> Dictionary:
 ## Architecture surfaces carry a tiling scan; the light bake ships beside the GLB
 ## and is multiplied in by an unlit shader (UV = scan, UV2 = light).
 const SURFACE_SHADER := preload("res://shaders/cinema_baked_surface.gdshader")
+const METAL_SHADER := preload("res://shaders/cinema_metal.gdshader")
 const LIGHT_PATH := "res://environments/grand_cinema/cinema_light.jpg"
 const LIGHT_OFF_PATH := "res://environments/grand_cinema/cinema_light_off.jpg"
 ## Screen light per strip (R/G/B = left/centre/right), scaled by film colour at runtime.
@@ -74,8 +75,12 @@ const SEAT_SHADER := preload("res://shaders/cinema_baked_seat.gdshader")
 const NEAR_SEAT_SHADER := preload("res://shaders/cinema_lounge_seat.gdshader")
 const SEAT_DETAIL_NAME := "cinema_seat_detail.png"
 ## Aisle markers dim with the house instead of going out.
-const AISLE_FIXTURES := ["StepLed", "RowLetter"]
-const AISLE_FILM_LEVEL := 0.5
+const AISLE_FILM_LEVEL := {"StepLed": 0.5, "RowLetter": 0.5}
+## The giant hall's are whiter to match the lines beside them, and no brighter in a film for it.
+const WHITE_AISLE_FILM_LEVEL := {"StepLed": 0.21, "RowLetter": 0.44}
+## The line of light between those lamps keeps this much (y) when the giant hall goes dark, or the middle of its
+## broad steps is black. It is the finish of the lamps overhead, which start well above x (metres) and go out.
+const STEP_LINE := Vector2(18.0, 0.05)
 const VHS_SHADE_SPAN := Vector2(1.016, 1.30)
 const VHS_SHADE_PLEATS := Vector3(1.254, -.279, 96.) # build_vhs_room.py lamps()
 const VHS_BOWL_SPAN := Vector2(2.105, 2.202) # the opal bowl is brightest underneath
@@ -100,6 +105,7 @@ static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Textur
 		return 0
 	var count := 0
 	var lifts: Dictionary = Halls.HOUSE_LIFT.get(hall_id, {})
+	var stored: float = Halls.HOUSE_STORED.get(hall_id, 1.0)
 	for node in root.find_children("Hall", "MeshInstance3D", true, false):
 		var instance := node as MeshInstance3D
 		for surface in instance.mesh.get_surface_count():
@@ -108,13 +114,13 @@ static func apply_baked_surfaces(root: Node, light: Texture2D, light_off: Textur
 				continue
 			var material := ShaderMaterial.new()
 			material.shader = SURFACE_SHADER
-			# Only Grand's suspended felt has per-face fill. It starts above
-			# the brightest viewing preset, leaving all playback bakes intact.
 			var finish := source.resource_name.get_slice(".", 0).trim_prefix("Hall")
-			if hall_id == Halls.GRAND and finish == "Cloud":
-				material.set_shader_parameter("panel_fill_start", VIEWING_LIGHT_LEVELS.soft)
-			if lifts.has(finish):
-				material.set_shader_parameter("house_lift", lifts[finish])
+			if finish == "Rail":
+				material.shader = METAL_SHADER
+				material.set_shader_parameter("surroundings", load(Halls.path(hall_id, NearSeats.SURROUNDINGS)))
+			if lifts.has(finish) or stored < 1.0:
+				var lift: Vector3 = lifts.get(finish, Vector3.ZERO)
+				material.set_shader_parameter("house_lift", lift if stored == 1.0 else (Vector3.ONE + lift) / stored - Vector3.ONE)
 				material.set_shader_parameter("house_lift_start", VIEWING_LIGHT_LEVELS.soft)
 			material.set_shader_parameter("surface_texture", source.albedo_texture)
 			material.set_shader_parameter("light_texture", light)
@@ -158,7 +164,7 @@ static func apply_seat_lighting(root: Node, id := Halls.GRAND, screen: Dictionar
 				count += 1
 				continue
 			# Both colours on the pleated shade belong to the same table lamp; the masking is the tube's glass.
-			var fixture := base_name in ["Sconce", "Star", "StageGlow"] or base_name in AISLE_FIXTURES \
+			var fixture := base_name in ["Sconce", "Star", "StageGlow"] or base_name in AISLE_FILM_LEVEL \
 				or (id == Halls.VHS and base_name in ["Paper", "PaperDark", "Masking"])
 			if not seat and not fixture: continue
 			var within_reach: bool = detail != null and base_name == "SeatDual" and not str(node.name).ends_with("_far")
@@ -205,7 +211,9 @@ static func apply_seat_lighting(root: Node, id := Halls.GRAND, screen: Dictionar
 						material.set_shader_parameter("shade_span", VHS_SHADE_SPAN)
 						material.set_shader_parameter("shade_pleats", VHS_SHADE_PLEATS)
 					if base_name == "Sconce" and id == Halls.VHS: material.set_shader_parameter("shade_span", VHS_BOWL_SPAN)
-					if base_name in AISLE_FIXTURES: material.set_shader_parameter("lights_off_level", AISLE_FILM_LEVEL)
+					if base_name == "Star" and id == Halls.GRAND: material.set_shader_parameter("step_line", STEP_LINE)
+					if base_name in AISLE_FILM_LEVEL:
+						material.set_shader_parameter("lights_off_level", (WHITE_AISLE_FILM_LEVEL if id == Halls.GRAND else AISLE_FILM_LEVEL)[base_name])
 				shared[key] = material
 			node.set_surface_override_material(index, shared[key]); count += 1
 	return count

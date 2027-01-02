@@ -1,11 +1,13 @@
 extends RefCounted
-## Shared parallax scale. Video boost extends the normal 100% rail to 250% over the same boost length (300% split the tops of heads in the headset,
-## 400% deforms more in fast motion; both tried on 2026-11-30); photos keep their own mapping.
+## Shared parallax scale. Videos, web pages and streams start at 100%; their rail runs evenly to 200% and the boost adds
+## up to 300% over its own length (user decision, 2027-01-02: each eye's near map no longer tears at such a shift, as 300%
+## did on 2026-11-30). Photos keep their own mapping.
 const MAX := 1.0
-const VIDEO_MAX := 2.5
+const VIDEO_NORMAL := 2.0 # without the boost
+const VIDEO_MAX := 3.0
 const PHOTO_MAX := 2.0 # photo_limit_gradient keeps 200% hole fills clean
 const DEFAULT := 1.0
-const VIDEO_DEFAULT := 0.5
+const VIDEO_DEFAULT := 1.0
 const PHOTO_DEFAULT := 1.0
 const PANORAMA_DEFAULT := 0.25
 const STEP := 0.01
@@ -38,7 +40,14 @@ static func load_panorama(settings: ConfigFile) -> float:
 	var value: Variant = settings.get_value("photo", "panorama_depth_strength", PANORAMA_DEFAULT)
 	return remembered(float(value), PHOTO_MAX, PANORAMA_DEFAULT) if value is float or value is int else PANORAMA_DEFAULT
 
-## Video uses the whole track linearly for 0..100%. Photos retain their wider
+## The video rail without its boost: 0..200%, evenly.
+static func video_from_fraction(fraction: float) -> float:
+	return clamp_value(clampf(fraction, 0.0, 1.0) * VIDEO_NORMAL, VIDEO_NORMAL)
+
+static func video_to_fraction(value: float) -> float:
+	return clamp_value(value, VIDEO_NORMAL) / VIDEO_NORMAL
+
+## Portrait mode uses the whole track linearly for 0..100%. Photos retain their wider
 ## range: the first fifth covers 0..50%, then the rest reaches 200% linearly.
 static func from_fraction(fraction: float, maximum: float = MAX) -> float:
 	var f := clampf(fraction, 0.0, 1.0)

@@ -18,7 +18,7 @@ func _init(folder: String) -> void:
 
 static func download_sites(locale: String, channel: String) -> Array:
 	# Omit the rate-limited r2.dev mirror for this large download.
-	var order := Portrait.model_mirrors(locale, channel, WORLD.slice(0, 1), MAINLAND)
+	var order := Portrait.model_mirrors(locale, channel, WORLD.slice(0, 1), MAINLAND, "SenseVoiceSmall_ONNX")
 	order.append(["huggingface.co", 443, true, UPSTREAM])
 	return order
 
@@ -27,7 +27,7 @@ func site_order() -> Array:
 	return download_sites(OS.get_locale(), Portrait.Channel.current())
 
 func _transfer(job: Dictionary, partial: String, held: int, site: Array) -> Dictionary:
-	if site[0] == "huggingface.co":
+	if site[3] == UPSTREAM:
 		return _transfer_path(job, partial, held, site, UPSTREAM + str(job.upstream), 4)
 	var result := super._transfer(job, partial, held, site)
 	# A cached 404 at a mirror must not suppress a retry at another site.

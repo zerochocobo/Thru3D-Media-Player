@@ -243,6 +243,7 @@ internal class MpvVideoBridge(
         @Volatile var stepping = false
         var speed = 1.0 // synchronized(host), retained across processing revisions
         @Volatile var subtitleDelay = 0.0 // also read by the narration clock
+        var subtitlePicture = 0.0 // see MpvSourceNative.setSubtitlePicture
         @Volatile var audioEnabled = audio
         @Volatile var requestedAudioTrack = -1
         @Volatile var audioVolume = 100.0
@@ -422,6 +423,7 @@ internal class MpvVideoBridge(
         @Volatile var depthForeground = 0f // -1..1, near_foreground.h
         /** Clockwise quarter turns of the screen (0..3): the pair separates the eyes across the turned picture. */
         @Volatile var depthTurns = 0
+        @Volatile var depthEyes = 0
         // Publish all four margins together. The render thread may still be uploading a pair.
         @Volatile var depthTrim = FloatArray(4)
         /** Reductions Godot asked for (flat QIYU playback minifies the frame); sent to the renderer before a capture. */
@@ -1047,6 +1049,7 @@ internal class MpvVideoBridge(
                                 val serial = MpvSourceNative.setSubtitleDelay(host.handle, host.subtitleDelay)
                                 check(serial > 0)
                                 host.subtitleCommand = maxOf(host.subtitleCommand, serial)
+                                MpvSourceNative.setSubtitlePicture(host.handle, host.subtitlePicture)
                             }
                             MpvSourceNative.setFrameCap(host.handle, frameCap(session))
                             applyDirect(host.handle, session)
@@ -1819,6 +1822,16 @@ internal class MpvVideoBridge(
             .put("mpv_source_handle", session.host.handle).put("required_command_id", session.host.subtitleCommand)
             .put("required_secondary_command_id", session.host.secondarySubtitleCommand).toString()
     }
+    fun setSubtitlePicture(id: Int, eyeShape: Double): Boolean {
+        val session = sessions[id] ?: return false
+        if (!eyeShape.isFinite() || eyeShape < 0.0) return false
+        synchronized(session.host) {
+            if (!active(session) || session.host.closing) return false
+            if (session.host.handle > 0 && !MpvSourceNative.setSubtitlePicture(session.host.handle, eyeShape)) return false
+            session.host.subtitlePicture = eyeShape // for a native source still being opened, or opened again
+        }
+        return true
+    }
     fun setSubtitleDelay(id: Int, seconds: Double): Boolean {
         val session = sessions[id] ?: return false
         if (!validSubtitleDelay(seconds)) return false
@@ -2547,6 +2560,7 @@ internal class MpvVideoBridge(
             check(RenderBridgeNative.limitNear(session.renderer, 0L, session.depthShift))
             check(RenderBridgeNative.steadyEdges(session.renderer, depthSteady && depthStretch))
             check(RenderBridgeNative.edgeFade(session.renderer, depthFade, session.depthConvergence))
+            check(RenderBridgeNative.eyes(session.renderer, session.depthEyes))
             check(RenderBridgeNative.warpLimit(session.renderer, token, if (depthFullSize) FULL_SIZE_EYE else DEFAULT_EYE))
         }
         if (pair.optString("alpha_transport") == "zero_copy") check(RenderBridgeNative.commitZeroCopyAlpha(session.renderer, token))
@@ -2700,6 +2714,13 @@ internal class MpvVideoBridge(
         depthFade = enabled
         sessions.forEach { (id, session) -> if (session.depth) setDepthView(id, session.depthShift.toDouble(), session.depthConvergence.toDouble()) }
     }
+    /** Which of the picture's eyes moves: 0 both, 1 left, 2 right. [setDepthView] follows and redraws a held frame. */
+    fun setDepthEyes(id: Int, mode: Int): Boolean {
+        val session = sessions[id] ?: return false
+        if (!session.depth || mode !in 0..2) return false
+        session.depthEyes = mode
+        return true
+    }
     /** Foreground scale (-1..1); a held (paused) 2D->3D frame is redrawn with it. */
     fun setDepthForeground(id: Int, scale: Double): Boolean {
         val session = sessions[id] ?: return false
@@ -2750,6 +2771,7 @@ internal class MpvVideoBridge(
                     // Both views read the limited near texture: re-limit it before any rewarp.
                     RenderBridgeNative.steadyEdges(session.renderer, depthSteady && depthStretch)
                     RenderBridgeNative.edgeFade(session.renderer, depthFade, session.depthConvergence)
+                    RenderBridgeNative.eyes(session.renderer, session.depthEyes)
                     RenderBridgeNative.foreground(session.renderer, session.depthForeground, session.depthConvergence)
                     RenderBridgeNative.turns(session.renderer, session.depthTurns)
                     applyDepthTrim(session)
@@ -3119,6 +3141,9 @@ internal class MpvVideoBridge(
          * refitted to the picture's contours. */
         @Volatile var depthSteady = true
         @Volatile var depthFade = true
+        /** The "3D shift" setting (depth_eyes.gd): 0 both eyes move, 1 the left, 2 the right. Web pages and scene pictures read
+         * it here; films and photos, which may be shown flipped, are told of each picture's own eyes. */
+        @Volatile var depthEyes = 0
         /** 2D->3D "4K full resolution": the native pair is drawn up to 3840 wide an eye instead of 2560 (a 4K
          * source loses no detail, at about 5-6 fewer video fps of 60 on Quest 3, WARP_4K_PICTURE_LAYER_20261119).
          * Follows from the next frame. */

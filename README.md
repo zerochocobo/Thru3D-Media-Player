@@ -6,9 +6,9 @@
 
 Thru3D plays flat and immersive media on standalone Android headsets and on Windows through OpenXR. Both editions share a Godot player. The Windows edition is in beta.
 
-**0.20.17** · Android versionCode **204**
+**0.20.18** · Android versionCode **206**
 
-Both store builds are 0.20.17. The PICO China store uses versionCode 205 and the Meta store uses 204.
+Both store builds are 0.20.18. The PICO China store uses versionCode 207 and the Meta store uses 206.
 
 | Target | Start here | Source |
 | --- | --- | --- |
@@ -17,6 +17,8 @@ Both store builds are 0.20.17. The PICO China store uses versionCode 205 and the
 
 The [Windows PCVR beta](CHANGELOG.md#windows-pcvr-beta) plays Insta360 originals and DVD or Blu-ray ISO images from SMB shares, cloud drives and media servers. Use the controller ray in supported disc menus. BD-J and 3D Blu-ray menus are unsupported. Automatic stereo focus aligns 3D VR video where you look. On supported streaming setups, chroma key can reveal the room behind the subject. Windows also supports VR photos up to 16384 × 16384, Dolby Vision Profile 7 FEL with GPU decoding, and unencrypted DVD and Blu-ray folders on cloud drives and WebDAV. Its WebView2 browser can open up to four windows and keeps private sessions separate. Install compatible Edge extensions from the Microsoft Edge Add-ons store or a local folder. Review permissions before installation. Windows also supports Virtual surround, Match the scene and P512, a person segmentation model trained for 512 × 512 video frames. Click the desktop player window to use the mouse and keyboard. Alt+Tab releases the mouse. Adjust sensitivity and shortcuts in the key mapping settings. The player applies your preferred audio and subtitle languages when a film opens. For higher-resolution cutouts, choose P640 or P768. Windows also supports LogVar comments, comic covers and per-scene fill lighting.
 
+On Windows, play local and SMB videos in reverse. For discrete surround sound, select 5.1 or 7.1 in Windows and enable speaker output in the player. Choose Enhanced when turning a photo into a 3D model to retain more detail in faces and clothing.
+
 Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build compatibility does not establish hardware performance or interaction acceptance on every device.
 
 **Building from source?** Provide your own download sites for the scene gallery and [on-demand models](docs/MODELS.md) for transcription, narration, voice cloning and 360° photo conversion. Online subtitle search needs a [subtitle relay](docs/LIVE_SUBTITLES.md). Diagnostic uploads are disabled by default. Galaxy Concert includes scripts and shaders. The complete scene needs [separate assets](docs/BUILD.md#galaxy-concert).
@@ -24,7 +26,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 ## Standalone headset features
 
 - **PS5 streaming (beta)** supports up to 1080p60 on the same LAN. Enable Remote Play on the console, then sign in to PSN and pair from the toolbox. Play with VR controllers and on-screen shortcuts or a gamepad connected to the headset. Connecting wakes a resting PS5. You can enable VR controller vibration and use the right controller for DualSense motion input. Motion input is off by default. The headset can upscale PC and PS5 streams to 4K without changing the source resolution.
-- Use the PS5 touchpad for left and right clicks, swipes and drags. You can set auto-run at full stick deflection, stream at 360p or 540p on slower connections and put the console in rest mode when you disconnect.
+- Use the PS5 touchpad for left and right clicks, swipes and drags. You can set auto-run at full stick deflection, stream at 360p or 540p on slower connections and put the console in rest mode when you disconnect. For motion controls, choose a connected DualSense or the right VR controller in Settings. Six-axis input is off by default.
 - **LogVar scrolling comments** work with local, SMB, DLNA, cloud and media server videos. Test and save the full server address in **Settings → Video → Danmaku** to enable automatic loading. Pick an episode once to reuse its provider for the series. Titles of hidden 115 files and locked favorites are excluded from automatic searches.
 - Browse CBZ and CBR comics under **Books** in the local library. Covers come from an image named `cover` in the same or parent folder, or from the first page in reading order.
 - Read comics in a vertical strip or wrap pages horizontally around you. Both layouts support narration and translation.
@@ -39,7 +41,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - On Quest and PICO, switch between immersive and window modes while reading or listening to supported TXT, EPUB, MOBI and AZW3 books. Your place, font size and narration speed carry over.
 - Play compatible local and SMB videos **in reverse** from the playback bar or More. To reverse temporarily, hold grip and trigger and push the stick down. Release to return to the previous state. Reverse playback mutes audio and hides subtitles and danmaku. At 8K it runs at reduced resolution and 15 fps.
 - Enable **Auto Vertical Alignment** in Stereo View to correct height differences between the eyes in stereo VR180 videos. It is off by default. Adjusting vertical alignment manually turns it off.
-- Switch between **Modern** and Classic in Settings → Display → UI layout. Modern is the default. Anyone who has chosen Classic keeps it after an update. Modern shows 18 file cards per page. Hover over source icons to see labels, customize the playback and photo toolbars, or drag a menu corner to resize it from 70% to 130%. The player remembers the menu size.
+- Switch between **Modern** and Classic in Settings → Display → UI layout. Modern is the default. Anyone who has chosen Classic keeps it after an update. Modern shows 18 file cards per page. Hover over source icons to see labels, customize the playback and photo toolbars, or drag a menu corner to resize it from 70% to 130%. The player remembers the menu size. Modern lets you select colors and panel materials independently. Pearl and Solid are the defaults. Frosted glass blurs the 3D scene behind panels. In passthrough, large panels become translucent without blurring the room.
 - Configure **Automatic mode matching** in Settings → Video. Filename matching and frame analysis are on by default. Aspect ratio guessing is optional. Recheck the video during playback if the opening was inconclusive. Your manual selection takes priority.
 - View JPEG, PNG, WebP and HEIC pictures at up to 8192 × 4096. Fisheye photos, stereo 180° and 360° photos and mono 180° photos can reach **16K**. Keep the photo open while the full image loads. The preview stays visible if memory or storage runs low.
 - Choose both eyes, left or right separately for screenshots and recordings. Capture the current view of 180°, 360° or fisheye video as a flat 16:9 photo.
@@ -72,13 +74,15 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - View photos in the same scenes and panoramas as videos, change cinema seats or use Photo Wall and Memory Space. Recent playback now includes 3D model previews, book and comic covers, and reading progress.
 - With [file management](docs/LOCAL_FILE_MANAGEMENT.md) enabled, assign controller shortcuts to move local or SMB videos and photos to Deleted and undo the move. Both shortcuts start unassigned.
 - Paste a [media server](docs/MEDIA_SERVERS.md) URL or enter the protocol, host and port separately. Emby, Jellyfin and fnOS also let you set a client name and see why a server declined a connection. Search and favorites span all libraries on the selected server, including series and collections.
+- **Stash** supports collections, favorite performers and multi-file playback. Playing another file temporarily changes the primary file on the server. Normal playback restores it, but a forced exit can leave it changed.
+- Set a frame as the video preview. Clearing playback history keeps the previews. Immersive photos preload in both directions. The adjustable 2 GB network photo cache respects history privacy settings and can be disabled.
 - Mark actors as favorites in Emby or Jellyfin and browse their titles under Favorites → People. Jellyfin resumes from the more recent of the local and server positions.
 - Experimental HTC VIVE Wave support in the OpenXR build includes Focus 3 controller bindings and a display fallback for browser and cloud sign-in pages. Headset verification is pending.
 - Measure distances with the **Toolbox** spatial ruler. On compatible headsets, capture a 360° panorama (beta) or save stereo photos as side-by-side JPG, spatial HEIC or both. Take another shot while the last one saves. Adjust blur, fill light and skin smoothing, then open the thumbnail for 3D review and return to the viewfinder. Record full-width side-by-side 3D MP4 video with optional audio. Resolution and support for 30 or 60 fps depend on the headset.
 - Regular photos start in 2D and remember your 3D preference. On PICO Space Pro, Smart mode uses fast depth while you flip through photos and refines the current image when you pause.
 - Keep the magnifier open at the same zoom while turning pages in comics and PDFs or browsing photos. It starts on the right and faces you.
 - Draw in space with your hands or controllers. Pick a brush on your wrist, resize or rotate with both hands, save drafts and export GLB files. You can also place Gaussian splat models (SPLAT, SPZ, SOG and PLY) in a scene.
-- Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally with Moonshine or the optional 240 MB SenseVoice model.
+- Find subtitles by title, season, episode and language, then use the downloaded files offline. [Live subtitles](docs/LIVE_SUBTITLES.md) can also transcribe speech locally in 74 languages with TinyASR or the optional 240 MB SenseVoice model.
 - Live captions can start only when a video has no subtitles, or for every video. Auto-start is off by default. Translated captions show the original text when a translation is missing. Turn live captions off to remember that choice for the video.
 - In **Toolbox → Subtitle translation**, queue local, SMB or cloud videos without starting playback. Pause, retry or translate again using the same transcript. Save downloaded subtitles or separate source and translated SRT files beside the video with file management enabled.
 - Use Microsoft without an API key or verify your own OpenAI-compatible translation service, including Ollama. With automatic live captions, a custom service uses only the selected model. Full-video jobs can use a separate model and retry missing lines before falling back to Microsoft. See [what gets sent and how to clear records](docs/LIVE_SUBTITLES.md).
@@ -207,7 +211,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Photo slideshows with cut, crossfade, soft wipe and depth dissolve. A hand-model visibility setting is available for VR viewing.
 
 - Expand AirPlay mirroring into the regular player with compatible 3D, person passthrough and live captions, then return to the original mirror window. See [AirPlay scope](docs/AIRPLAY.md).
-- On standalone headsets, [AirPlay live captions](docs/LIVE_SUBTITLES.md) use TinyASR. Download the Mandarin, English or Japanese model as needed. Video transcription and other casting modes keep their existing engines.
+- [Lightweight transcription](docs/LIVE_SUBTITLES.md) uses TinyASR for films and AirPlay mirroring. Download packs as needed for 74 languages.
 - Real-time 2D-to-3D for supported animated photos and standalone VOB playback, including listings in 115 and OpenList.
 
 - Session-only viewing-hand lock, independent photo default/last-mode memory and a 180-degree video rotation preset.
@@ -243,7 +247,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Adaptive photo/portrait neighbour caching, bounded large-image processing and contextual photo controls; eligible mono/stereo 360° AI passthrough.
 - Expanded still/animated image formats and camera RAW, plus Emby/Jellyfin photo albums; see [format and decoder scope](docs/IMAGE_FORMATS.md).
 - Browser region focus and in-headset cloud login windows, PGS tint choices, optional VR gauges and a credited Milky Way panorama.
-- Video 3D boost up to 250% in the playback controls, optional background retention during passthrough and frame-preserving mode changes.
+- Video 3D strength defaults to 100%. Adjust it from 0% to 200%, or up to 300% with the extended range. Photos still top out at 200%. Both eyes share the shift by default, or you can shift just one eye. Keep the background in passthrough and preserve the frame when switching modes.
 - Video and web 2D-to-3D use the Thru3D depth model by default. Switch to ZipDepth for landscapes or interiors. Both support layered fill, edge stretching and stabilization within a shot. Photos use separate models. See [model preparation](docs/MODELS.md).
 - For video, web pages and streams, Thru3D uses recent frames to reduce jumps in depth and resets at scene cuts. Still images and ZipDepth are unchanged. On Quest 2, GPU conversion of 60 fps video may run slower than in 0.20.16.
 - Portrait passthrough for compatible flat stereo videos, continuous photo portrait navigation and stable stereo-photo page transitions.
@@ -259,7 +263,7 @@ Minimum compatibility targets are **Quest 2** and **PICO Neo3**. Source/build co
 - Emby/Jellyfin media-version selection with per-file progress and viewing settings.
 - AI portrait passthrough memory saver, plus explicit diagnostic-log export/temporary Wi-Fi sharing; see [runtime settings](docs/RUNTIME_SETTINGS.md).
 
-- SenseVoice supports Mandarin, Cantonese, Japanese, English and Korean. Moonshine downloads English, Japanese, Mandarin, German, Spanish and Arabic packs on demand. The player remembers the transcription model for each language. Eligible videos support online translation, bilingual display and reuse of cached captions according to your privacy settings.
+- SenseVoice supports Mandarin, Cantonese, Japanese, English and Korean. TinyASR downloads packs for 74 languages on demand, and languages that share a pack are downloaded once. The player remembers the transcription model for each language. Eligible videos support online translation, bilingual display and reuse of cached captions according to your privacy settings.
 
 - Local/cloud PDF and paired magazine/comic reading, including RTL and PiP paging; see [document scope](docs/PDF_READING.md).
 - Comic reading/translation: dwell speech, translated overlays and existing voices, with bounded OCR and 19 targets; [network/model limits](docs/COMIC_READING.md) apply.

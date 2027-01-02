@@ -188,6 +188,7 @@ func start(dataDir, keyHex string) (err error) {
 			}
 		}
 		if id > 0 {
+			dropThumbnails(uint(id))
 			dropCursorStorage(id)
 		}
 	})
@@ -292,6 +293,9 @@ func Request(method, route, body string) (string, error) {
 }
 
 func requestContext(ctx context.Context, method, route, body string) (string, error) {
+	if method == "POST" && route == "/thumbnail" {
+		return thumbnailRequest(ctx, body)
+	}
 	path, tr := traceRequest(ctx, route, body)
 	return dispatchRequest(ctx, method, route, body, path, tr)
 }

@@ -9,6 +9,9 @@ const KEY := "color_theme"
 const CUSTOM := "custom"
 const CUSTOM_KEY := "custom_theme"
 const EDIT_CUSTOM := "edit_custom_theme"
+const MATERIAL_KEY := "panel_material"
+const SOLID := "solid"
+const GLASS := "glass"
 const Custom := preload("res://scripts/custom_palette.gd")
 const OPTIONS := [
 	{"value": "default", "label": "Obsidian black"},
@@ -17,6 +20,8 @@ const OPTIONS := [
 	{"value": "jade", "label": "Jade mist"},
 	{"value": "ocean", "label": "Deep ocean"},
 	{"value": "dusk", "label": "Dusk violet"},
+	{"value": "smoke", "label": "Smoke gray"},
+	{"value": "mist", "label": "Mist gray"},
 ]
 const ORIGINAL := {
 	"panel": Color(0.065, 0.075, 0.095, 0.98), "tile": Color(0.105, 0.12, 0.15, 1.0),
@@ -82,6 +87,15 @@ const SCHEMES := {
 		"accent": "d4b3ff", "on_accent": "33203f", "selected": "57426c", "hover": "604d77",
 		"accent_hover": "e6cdff", "disabled": "302b3d", "disabled_ink": "81758f", "track": "6f5c83",
 		"border": "8b759e", "warning": "f2cc8b", "danger": "ffa0ad", "danger_surface": "603345", "folder": "e5c58c"},
+	# Between the white and the near-black ones: for eyes that find the light panels glaring.
+	"smoke": {"light": false, "knob": "ffffff", "panel": "33363c", "tile": "474b53", "text": "fbfcfe", "muted": "c8cdd6",
+		"accent": "9ad0ff", "on_accent": "0c2033", "selected": "4c5f73", "hover": "566b80",
+		"accent_hover": "c2e3ff", "disabled": "3c4046", "disabled_ink": "9097a1", "track": "747b86",
+		"border": "8b929d", "warning": "f5ce7a", "danger": "ffa3aa", "danger_surface": "5c363f", "folder": "efc982"},
+	"mist": {"light": true, "knob": "ffffff", "panel": "cfd2d6", "tile": "bfc4cb", "text": "12161c", "muted": "3d4550",
+		"accent": "1f4fa8", "on_accent": "ffffff", "selected": "b0c1de", "hover": "b8c8e1",
+		"accent_hover": "163c85", "disabled": "c6cacf", "disabled_ink": "6b737e", "track": "7f8894",
+		"border": "7f8894", "warning": "6e450a", "danger": "9c2536", "danger_surface": "dfc4ca", "folder": "75500f"},
 }
 const FAMILIES := {
 	"panel": ["panel", "tooltip", "gesture_surface", "browser_feedback"],
@@ -108,6 +122,11 @@ static var current := DEFAULT
 static var revision := 0
 static var _colors: Dictionary = _live(ORIGINAL)
 static var custom_data: Dictionary = {}
+## Frosted glass, in the modern layout only: the surfaces keep the chosen colour and let some of the scene
+## behind them through (menu_glass.gd), so every colour has its own glass.
+static var glass := false
+## What the material row shows; empty where there is none (the classic layout).
+static var material := ""
 
 static func normalize(value: Variant) -> String:
 	return str(value) if value is String and (value in [DEFAULT, CUSTOM] or SCHEMES.has(value)) else DEFAULT
@@ -117,7 +136,7 @@ static func set_custom(value: Variant) -> bool:
 	if data == custom_data: return false
 	custom_data = data
 	if current == CUSTOM:
-		_colors = _live(palette(CUSTOM)); revision += 1; events.changed.emit()
+		_colors = _drawn(CUSTOM); revision += 1; events.changed.emit()
 	return true
 
 static func custom_seeds(data: Dictionary) -> Dictionary:
@@ -132,11 +151,11 @@ static func save_custom(settings: ConfigFile, value: Variant) -> void:
 	settings.set_value("ui", CUSTOM_KEY, custom_data.duplicate(true))
 	save_choice(settings, CUSTOM)
 
-static func use(value: Variant) -> bool:
+static func use(value: Variant, frosted: bool = glass) -> bool:
 	var id := normalize(value)
-	if current == id: return false
-	current = id
-	_colors = _live(palette(id))
+	if current == id and glass == frosted: return false
+	current = id; glass = frosted
+	_colors = _drawn(id)
 	revision += 1
 	events.changed.emit()
 	return true
@@ -147,6 +166,85 @@ static func palette(value: Variant) -> Dictionary:
 	if id == DEFAULT: return result
 	if id == CUSTOM: return custom_palette(custom_data)
 	return _from_scheme(SCHEMES[id])
+
+static func _drawn(id: String) -> Dictionary:
+	return _frosted(_live(palette(id))) if glass else _live(palette(id))
+
+## Glass. Every surface takes GLASS_SHARE of the blurred scene, whose tones are first drawn together
+## (room * gain + floor): a lamp behind a dark panel must not wash out its words, nor a night sky sink a
+## light one. So each surface stays between two known colours, and every ink is fitted to both.
+const GLASS_SHARE := 0.24 # 0.38 left the words tiring to read (2027-01-02)
+const GLASS_DARK := Vector2(0.0, 0.42) # floor, gain
+const GLASS_LIGHT := Vector2(0.34, 0.5)
+## What the inks keep before the worst scene there can be (all black or all white): on the panel, on a control.
+## More than the solid colours ask for: a surface that changes under the words makes them tiring.
+const GLASS_TEXT := Vector2(12.0, 7.0)
+const GLASS_QUIET := Vector2(7.8, 4.9)
+const GLASS_ACCENT := Vector2(6.0, 4.0)
+const GLASS_MARK := Vector2(5.5, 3.8) # a warning, a folder
+## But nothing comes nearer to the text than this share of its contrast. Without it every accent and every quiet
+## word ended up white: no colour left, and nothing to tell a heading from its note.
+const GLASS_BELOW := 0.78
+const GLASS_OFF := 3.2 # what cannot be used now stays faint
+const GLASS_LIT := Vector2(4.5, 3.05) # on a chosen control: words, marks
+## The shared scene brings the surfaces closer together, so controls stand this much further off the panel.
+const GLASS_LIFT := 1.25
+## How solid a sheet is over the real room, which no app may take a picture of: what is behind stays sharp there.
+const GLASS_COVER := 0.85
+static func glass_tones() -> Vector2: return GLASS_LIGHT if light() else GLASS_DARK
+## The floor is in the panel's hue: by night the panel dims without turning gray.
+static func glass_tint(panel: Color = _colors.panel) -> Vector3:
+	return Vector3(panel.r, panel.g, panel.b) / maxf(maxf(panel.r, panel.g), maxf(panel.b, 0.01))
+
+## [tone] with the darkest (0) or brightest (1) scene behind it.
+static func glass_face(tone: Color, room: float, panel: Color = _colors.panel) -> Color:
+	var tones := glass_tones(); var tint := glass_tint(panel)
+	var grey := tones.y * room
+	return Color(tone.lerp(Color(tint.x * tones.x + grey, tint.y * tones.x + grey, tint.z * tones.x + grey), GLASS_SHARE), tone.a)
+
+## What an ink on a surface of this role must read on: the colour itself, or its glass before any scene.
+static func faces(tone: Color) -> Array:
+	return [glass_face(tone, 0.0), glass_face(tone, 1.0)] if glass and _apart(tone, color("panel")) < glass_reach() + 0.06 else [tone]
+
+static func _apart(a: Color, b: Color) -> float: return maxf(absf(a.r - b.r), maxf(absf(a.g - b.g), absf(a.b - b.b)))
+
+## Surfaces are the colours this near the panel's; what is farther off (the accent, a colour sample, a picture's
+## own plate) stays solid. Measured in the shader, so a hover needs no material of its own.
+static func glass_reach() -> float:
+	var reach := 0.0
+	for role in ["tile", "selected", "hover", "disabled"]: reach = maxf(reach, _apart(color(role), color("panel")))
+	return reach + 0.01
+
+static func _frosted(colors: Dictionary) -> Dictionary:
+	var panel: Color = colors.panel
+	# What each ink was designed to read at: on the panel and a control, and for words also on a lit one.
+	var designed := {}
+	for family in ["text", "muted", "accent", "disabled_ink", "warning", "danger", "folder"]:
+		for role in FAMILIES[family]:
+			var ink := Color(colors[role], 1.0)
+			designed[role] = [Custom.minimum(ink, [panel, colors.tile]), Custom.minimum(ink, [colors.selected]), Custom.minimum(ink, [colors.hover])]
+	for role in FAMILIES.tile + FAMILIES.selected + FAMILIES.hover:
+		if role == "web_input": continue
+		var tone: Color = colors[role]
+		colors[role] = Color(panel.r + (tone.r - panel.r) * GLASS_LIFT, panel.g + (tone.g - panel.g) * GLASS_LIFT, panel.b + (tone.b - panel.b) * GLASS_LIFT, tone.a).clamp()
+	var on := {}
+	for role in ["panel", "tile", "selected", "hover"]: on[role] = [glass_face(colors[role], 0.0, panel), glass_face(colors[role], 1.0, panel)]
+	var end := Color.BLACK if light() else Color.WHITE
+	var most := Vector2.ZERO # the text's own, fitted first
+	for role in designed:
+		var ink: Color = colors[role]
+		var wanted := GLASS_TEXT if role in FAMILIES.text else GLASS_QUIET if role in FAMILIES.muted else GLASS_ACCENT if role in FAMILIES.accent else GLASS_MARK
+		if role in FAMILIES.disabled_ink: wanted = Vector2.ONE * minf(GLASS_OFF, designed[role][0])
+		elif most != Vector2.ZERO and not role in FAMILIES.text: wanted = wanted.min(most * GLASS_BELOW)
+		var fitted := Custom.fit(Custom.fit(Color(ink, 1.0), on.panel, end, wanted.x), on.tile, end, wanted.y)
+		# A chosen control keeps its inks, so that is met here. Marks and notes on a hovered one are fitted there
+		# and then (ink_on): meeting it here would cost them their colour.
+		var words: bool = role in FAMILIES.text
+		fitted = Custom.fit(fitted, on.selected, end, minf(GLASS_LIT.x if words else GLASS_LIT.y, designed[role][1]))
+		if words: fitted = Custom.fit(fitted, on.hover, end, minf(GLASS_LIT.x, designed[role][2]))
+		colors[role] = Color(fitted, ink.a)
+		if role == "text": most = Vector2(Custom.minimum(fitted, on.panel), Custom.minimum(fitted, on.tile))
+	return colors
 
 ## What the menus actually draw, for any palette including the viewer's own: controls stand a
 ## little further off the panel, and the selected and hover fills are quiet tints of the accent,
@@ -225,6 +323,16 @@ static func save_choice(settings: ConfigFile, value: Variant) -> String:
 	use(id)
 	return id
 
+static func save_material(settings: ConfigFile, value: Variant) -> void:
+	material = GLASS if value is String and value == GLASS else SOLID
+	settings.set_value("ui", MATERIAL_KEY, material)
+	# The material is a choice of its own: the colour it is seen in stays, and stays unwritten.
+	use(current, material == GLASS)
+
+static func material_row() -> Dictionary:
+	return {"title": "Panel material", "key": MATERIAL_KEY, "value": material,
+		"choices": [{"value": SOLID, "label": "Solid"}, {"value": GLASS, "label": "Frosted glass"}]}
+
 static func row(value: Variant) -> Dictionary:
 	var options := OPTIONS.duplicate(true)
 	options.append({"value": CUSTOM, "label": "Custom theme"})
@@ -259,7 +367,7 @@ static func site_icon_color(icon: String, source: Color) -> Color:
 	if current == CUSTOM and not custom_data.is_empty():
 		if icon in ["site_appletv", "site_niconico"]: return color("text")
 		var surfaces: Array = []
-		for role in ["web_card", "web_card_hover", "tile", "hover", "selected"]: surfaces.append(color(role))
+		for role in ["web_card", "web_card_hover", "tile", "hover", "selected"]: surfaces.append_array(faces(color(role)))
 		return Color(Custom.fit(source, surfaces, Color.BLACK if light() else Color.WHITE, 3.0), source.a)
 	if not light(): return source
 	if icon in ["site_appletv", "site_niconico"]: return color("text")
@@ -275,25 +383,28 @@ static func site_icon_color(icon: String, source: Color) -> Color:
 
 static func _site_icon_readable(ink: Color) -> bool:
 	for role in ["web_card", "web_card_hover", "tile", "hover", "selected"]:
-		if _contrast(ink, color(role)) < 3.0: return false
+		if Custom.minimum(ink, faces(color(role))) < 3.0: return false
 	return true
 
 ## [ink] itself while it reads on [fill], else moved towards the clearer of the two text colours just far enough.
 static func ink_on(ink: Color, fill: Color, ratio: float) -> Color:
 	ratio /= maxf(ink.a * ink.a, 0.3) # A translucent ink has to stand out more.
-	if _contrast(ink, fill) >= ratio: return ink
-	var end := color("text") if _contrast(color("text"), fill) >= _contrast(color("primary_ink"), fill) else color("primary_ink")
-	if _contrast(end, fill) <= _contrast(ink, fill): return ink
-	return Color(Custom.fit(Color(ink, 1.0), [fill], Color(end, 1.0), ratio), ink.a)
+	var under := faces(fill)
+	if Custom.minimum(ink, under) >= ratio: return ink
+	var end := color("text") if Custom.minimum(color("text"), under) >= Custom.minimum(color("primary_ink"), under) else color("primary_ink")
+	if Custom.minimum(end, under) <= Custom.minimum(ink, under): return ink
+	return Color(Custom.fit(Color(ink, 1.0), under, Color(end, 1.0), ratio), ink.a)
 
 ## A hover under the eyes. They light every control they pass, so it stands off the control's own
-## surface ([rest], over the panel) by this at most: seen, without a flash at every glance. Fills
-## already that quiet stay as they are. A [frame] (a ring around a swatch, a border) is too thin for
+## surface ([rest], over the [ground] it is drawn on) by this at most: seen, without a flash at every
+## glance. Fills already that quiet stay as they are. A [frame] (a ring around a swatch, a border) is too thin for
 ## that and goes half the way instead.
 const EYE_HOVER_CONTRAST := 1.5
 const EYE_FRAME := 0.5
-static func eye_hover(rest: Color, fill: Color, frame := false) -> Color:
-	var under := color("panel").lerp(Color(rest, 1.0), rest.a)
+static func eye_hover(rest: Color, fill: Color, frame := false, ground := color("panel")) -> Color:
+	# A light panel let through turns darker over a film, towards the fill.
+	var base := Color.BLACK.lerp(Color(ground, 1.0), ground.a) if light() else Color(ground, 1.0)
+	var under := base.lerp(Color(rest, 1.0), rest.a)
 	if frame: return Color(under.lerp(fill, EYE_FRAME), fill.a)
 	if _contrast(under, fill) <= EYE_HOVER_CONTRAST: return fill
 	var near := 0.0; var far := 1.0

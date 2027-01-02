@@ -92,6 +92,26 @@ func _run() -> void:
 	_check(await _settled(gallery, "whole") == Gallery.READY, "And the same press works once a site answers")
 	gallery.settle("whole")
 
+	# A hub comes before our own sites: it may send on to another address, and whatever goes wrong there the next site delivers.
+	gallery.hub_ms = 1500
+	for kind in ["moved", "away", "missing", "limited", "silent", "slow"]:
+		DirAccess.remove_absolute(gallery.directory.path_join(str(whole.file) + ".partial"))
+		gallery._good = []
+		var next: Array = ["127.0.0.1", port, false, "/scenes/"]
+		var hub: Array = ["127.0.0.1", port, false, "/hub/%s/" % kind, true]
+		gallery.sites = [hub, next]
+		var began := Time.get_ticks_msec()
+		gallery.request("whole", "high")
+		_check(await _settled(gallery, "whole") == Gallery.READY and FileAccess.get_sha256(gallery.ready_path("whole")) == whole.sha256, "Arrives whole past a hub that is " + kind)
+		_check(gallery._good == (hub if kind == "moved" else next) and Time.get_ticks_msec() - began < 5000, "From the right site, and soon: " + kind)
+		gallery.settle("whole")
+	DirAccess.remove_absolute(gallery.directory.path_join(str(whole.file) + ".partial"))
+	gallery.sites = [["127.0.0.1", port, false, "/hub/missing/", true], ["127.0.0.1", 9, false, "/scenes/"]]
+	gallery.request("whole", "high")
+	_check(await _settled(gallery, "whole", 60.0) == Gallery.FAILED, "A hub without the file does not read as withdrawn while our own server cannot be reached")
+	gallery.states.erase("whole")
+	gallery.sites = working
+
 	# Two asked for together: one waits, and giving either up leaves no trace.
 	gallery.request("slow", "high")
 	gallery.request("gone", "high")

@@ -31,6 +31,7 @@ uniform bool photo_depth = false;
 uniform bool spatial_hidden = false;
 uniform float depth_convergence = 0.35;
 uniform float depth_strength = 1.0;
+uniform vec2 depth_eyes = vec2(1.0); // what each of the viewer's eyes takes of the parallax (depth_eyes.gd)
 uniform vec2 depth_shift_axis = vec2(1.0, 0.0);
 uniform bool motion_depth = false;
 uniform vec4 depth_rect = vec4(0.0, 0.0, 1.0, 1.0);
@@ -113,12 +114,13 @@ void fragment() {
 	shown = mix(shown, vec2(1.0) - shown, mirror_axes);
 	if (photo_depth && !photo_stereo && !stereo_sbs && video_geometry == 0) {
 		vec2 fixed_uv = shown;
+		float eye_shift = 0.0175 * depth_strength * (eye_index == 0 ? depth_eyes.x : depth_eyes.y);
 		for (int i = 0; i < 4; i++) {
 			float near_value = texture(depth_texture, clamp(depth_rect.xy + shown * depth_rect.zw, depth_rect.xy, depth_rect.xy + depth_rect.zw)).r;
 			if (motion_depth) {
-				shown = fixed_uv - (vec2(1.0) - 2.0 * mirror_axes) * depth_shift_axis * (eye_index == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * 0.0175 * depth_strength;
+				shown = fixed_uv - (vec2(1.0) - 2.0 * mirror_axes) * depth_shift_axis * (eye_index == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * eye_shift;
 			} else {
-				shown.x = fixed_uv.x - (mirror_view() == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * 0.0175 * depth_strength;
+				shown.x = fixed_uv.x - (mirror_view() == 0 ? 1.0 : -1.0) * (near_value - depth_convergence) * eye_shift;
 			}
 		}
 	}

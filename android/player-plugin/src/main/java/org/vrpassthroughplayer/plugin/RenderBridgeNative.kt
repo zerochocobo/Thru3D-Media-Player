@@ -11,10 +11,11 @@ internal object RenderBridgeNative {
     /** Worker-only still-image path. RGBA row 0 is top, near is mono RF; output is packed SBS RGBA.
      * Reuses video's forward warp, z-buffer, hole fill, rim and sliver cleanup. Returns elapsed us.
      * stretch: video's edge stretching instead of the hole fill. basis: the width the parallax follows (0: width).
+     * eyes: [MpvVideoBridge.depthEyes].
      * pair[0]: the pair's GPU token for [photoPairBegin] (0 when it exists only in [output]); an empty pair keeps none. */
     @JvmStatic external fun photoStereo(rgba: ByteBuffer, width: Int, height: Int, near: ByteBuffer,
         modelWidth: Int, modelHeight: Int, content: FloatArray, strength: Float, convergence: Float, turns: Int, stretch: Boolean,
-        basis: Int, steady: Boolean, output: ByteBuffer, pair: IntArray): Long
+        basis: Int, steady: Boolean, eyes: Int, output: ByteBuffer, pair: IntArray): Long
     /** Any thread: [bitmap] (RGBA8) turned upright for EXIF [orientation] 5-8 into a T3DI v2 file at [path]. */
     @JvmStatic external fun writeUprightRaw(bitmap: Bitmap, orientation: Int, path: String): Boolean
     /** Godot's GL thread: photo pairs share this context's objects from the next still on. */
@@ -98,6 +99,9 @@ internal object RenderBridgeNative {
     /** 2D->3D flat frame edges for later near uploads and re-limits: the map eases to [plane] (the convergence)
      * at the picture's left and right edges, within the stretch bound of near_edge_fade.h for the limit's shift. */
     @JvmStatic external fun edgeFade(handle: Long, enabled: Boolean, plane: Float): Boolean
+    /** 2D->3D eye shift for later near uploads, re-limits and pairs: 0 both eyes move, 1 the left alone, 2 the right alone
+     * (the other one shows the picture as it is). */
+    @JvmStatic external fun eyes(handle: Long, mode: Int): Boolean
     @JvmStatic external fun depthTrim(handle: Long, left: Float, top: Float, right: Float, bottom: Float): Boolean
     /** 2D->3D foreground scale for later near uploads and re-limits (near_foreground.h): [scale] -1..1 curves
      * the map about [plane] (the convergence), positive giving the near end more layers. 0: the model's map. */

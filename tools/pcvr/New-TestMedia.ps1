@@ -168,3 +168,18 @@ foreach ($entry in $codecs.GetEnumerator()) {
     & ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i 'sine=f=440:d=1.5:r=48000' -ac 2 -c:a $entry.Value -strict -2 (Join-Path $audioSamples ("audio."+$entry.Key))
     if ($LASTEXITCODE) { throw ("Audio sample generation failed for "+$entry.Key) }
 }
+# Black at its tenth part, where a library picture is taken first.
+& ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i 'color=black:size=640x360:rate=24:duration=6' -f lavfi -i 'testsrc2=size=640x360:rate=24:duration=14' `
+    -filter_complex '[0][1]concat=n=2:v=1,format=yuv420p' -c:v libx264 -preset veryfast -g 24 (Join-Path $samples 'pcvr-dark-start.mp4')
+if ($LASTEXITCODE) { throw 'Dark sample generation failed' }
+# Films to play backwards: the number of each picture stands in its top line as black and white squares, lowest bit first.
+$numbered = @(@('pcvr-reverse-h264.mp4',30,12,'1920x1080',@('-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-bf','3')),
+    @('pcvr-reverse-hevc.mkv',24,10,'1280x720',@('-c:v','libx265','-preset','veryfast','-pix_fmt','yuv420p10le','-x265-params','log-level=error:keyint=48:open-gop=1')),
+    @('pcvr-reverse-soft.avi',25,8,'640x360',@('-c:v','mpeg4','-q:v','4','-bf','2','-g','50')))
+foreach ($entry in $numbered) {
+    $name, $rate, $length, $size, $codec = $entry
+    & ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i "testsrc2=size=${size}:rate=${rate}:duration=$length" `
+        -f lavfi -i "color=c=black:size=16x2:rate=${rate}:duration=$length,format=gray,geq=lum='255*mod(floor(N/pow(2,X)),2)',scale=$($size.Split('x')[0]):64:flags=neighbor" `
+        -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=$length" -filter_complex '[0][1]overlay=0:0:format=yuv420[v]' -map '[v]' -map 2 -c:a aac @codec (Join-Path $samples $name)
+    if ($LASTEXITCODE) { throw 'Numbered sample generation failed' }
+}

@@ -68,6 +68,14 @@ func run() -> void:
 	var sample := ProjectSettings.globalize_path("res://../../build/output/cinema-desktop-video/samples").simplify_path()
 	var clip := sample.path_join("pcvr-multi.mkv")
 	var uri: String = files.video_uri(clip)
+	var ask := int(files.local_thumbnail_request(JSON.stringify({"uri":files.video_uri(sample.path_join("pcvr-dark-start.mp4")),"kind":"video"})))
+	check(await wait_for(func(): return JSON.parse_string(files.local_thumbnail_state(ask)).get("state")!="reading"),"Picture of a film that starts black")
+	var dark := Image.new()
+	check(dark.load_jpg_from_buffer(files.local_thumbnail_take(ask))==OK,"It has one")
+	var brightest := 0.0
+	for x in range(8,dark.get_width(),16):
+		for y in range(8,dark.get_height(),16): brightest = maxf(brightest,dark.get_pixel(x,y).get_luminance())
+	check(brightest>0.4,"Taken past the black "+str(brightest))
 	check(files._index.request({"action":"local_locations","paths":[sample]}).state=="ready","Choose a library folder")
 	files._index.request({"action":"local_scan"})
 	check(await wait_for(func(): return files._index.worker==null),"Scan")
@@ -167,6 +175,15 @@ func run() -> void:
 		check(false,"External SUP listed in original picker")
 		app._on_subtitle_picker_cancelled()
 	v.close_video()
+	# A film cut to 2.40:1 with letters drawn for 16:9: they keep their shape and stay inside.
+	var drawn := {"canvas_width":1920,"canvas_height":1080,"x":660,"y":980,"width":600,"height":60}
+	check(is_same(sidecar.shaped(drawn,16.0/9.0),drawn) and is_same(sidecar.shaped(drawn,0.0),drawn),"Same shape: as it was")
+	var disc := drawn.merged({"canvas_width":720,"canvas_height":480},true)
+	check(is_same(sidecar.shaped(disc,2.4),disc),"A DVD's are left alone")
+	var wide: Dictionary = sidecar.shaped(drawn,2.4)
+	check(is_equal_approx(wide.canvas_width/wide.canvas_height,2.4) and is_equal_approx(wide.x+300.0,wide.canvas_width/2.0) and is_equal_approx(wide.y,980.0),"Wider film "+str(wide))
+	var tall: Dictionary = sidecar.shaped(drawn.merged({"x":0,"width":1900},true),4.0/3.0)
+	check(tall.canvas_width>=1900.0 and is_equal_approx(tall.canvas_width/tall.canvas_height,4.0/3.0) and tall.x>=0.0 and tall.y+60.0<=tall.canvas_height,"A line wider than the picture fits "+str(tall))
 	var side_id := sidecar.accept(sidecar.read_files(sup,false,true))
 	var white := sidecar.bitmap(side_id,2000,0xffffff,100)
 	var half := sidecar.bitmap(side_id,2000,0xffffff,50)

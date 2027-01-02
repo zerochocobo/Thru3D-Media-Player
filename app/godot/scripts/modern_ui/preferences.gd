@@ -22,6 +22,8 @@ const ACTIONS := {
 	"video.bookmarks": ["bookmark", "Bookmarks"],
 	"video.favorite": ["star", "Favorites"],
 	"video.disc": ["disc", "Disc titles"],
+	"video.set_preview": ["preview_set", "Set as preview picture"],
+	"video.auto_preview": ["preview_auto", "Reset preview picture"],
 	"video.music": ["music", "Music"],
 	"video.mute": ["mute", "Mute"],
 	"video.audio_next": ["audio_next", "Next audio track"],
@@ -42,7 +44,7 @@ const ACTIONS := {
 	"video.screenshot": ["camera", "Take screenshot"],
 	"video.record": ["record", "Record video"],
 }
-const GROUPS := [["Playback", 5], ["This video", 3], ["Audio and subtitles", 6], ["Picture", 6], ["View and capture", 7]]
+const GROUPS := [["Playback", 5], ["This video", 5], ["Audio and subtitles", 6], ["Picture", 6], ["View and capture", 7]]
 ## The image bar has the same eight places. The first two are the photo layout's: its icon and name, or
 ## its icon and the button for the next group or the way back. The other six are the user's.
 const DEFAULT_PHOTO_BAR := ["photo.music", "photo.puzzle", "photo.recenter", "photo.favorite", "photo.rotate_right", "photo.save"]
@@ -97,9 +99,14 @@ static func resized(pose: Transform3D, centre: Vector3, factor: float) -> Transf
 
 func apply_theme(config: ConfigFile) -> bool:
 	var choice := UiTheme.load_choice(config)
-	if modern() and not config.has_section_key("ui", UiTheme.KEY):
-		choice = LIGHT
-	return UiTheme.use(choice)
+	var chosen := config.has_section_key("ui", UiTheme.KEY)
+	if not modern():
+		UiTheme.material = ""
+		return UiTheme.use(choice, false)
+	# Glass is only for those who ask for it: its words are more tiring to read than on a solid panel.
+	var saved: Variant = config.get_value("ui", UiTheme.MATERIAL_KEY, UiTheme.SOLID)
+	UiTheme.material = UiTheme.GLASS if saved is String and saved == UiTheme.GLASS else UiTheme.SOLID
+	return UiTheme.use(choice if chosen else LIGHT, UiTheme.material == UiTheme.GLASS)
 
 ## Both hosts create fresh HDR options. Keep hints and values together.
 func order_choices(row: Dictionary) -> Dictionary:

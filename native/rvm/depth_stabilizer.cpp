@@ -779,7 +779,23 @@ void DepthStabilizer::ease_far(float* near) const {
     if (!far_ease_ || !(floor_ > 0)) return;
     const float gain = std::clamp(depth_ / floor_, 0.f, 1.f);
     const size_t n = static_cast<size_t>(w_) * h_;
-    for (size_t p = 0; p < n; ++p) near[p] *= gain * (1.f - kFarPress * std::max(1.f - near[p] / kFarKnee, 0.f));
+    for (size_t p = 0; p < n; ++p) near[p] *= gain * (1.f - press_ * std::max(1.f - near[p] / kFarKnee, 0.f));
+}
+
+void DepthStabilizer::open_far(const float* near) {
+    press_ = kFarPress;
+    if (!far_ease_ || !far_wide_ || !(floor_ > 0)) return;
+    // The near map is smooth: every fourth row and column of the picture (no bars) place its upper quartile well enough.
+    const int x0 = cw_ > 0 ? cx_ : 0, y0 = cw_ > 0 ? cy_ : 0, x1 = cw_ > 0 ? cx_ + cw_ : w_, y1 = cw_ > 0 ? cy_ + ch_ : h_;
+    std::vector<float> seen;
+    seen.reserve(static_cast<size_t>((x1 - x0) / 4 + 1) * ((y1 - y0) / 4 + 1));
+    for (int y = y0; y < y1; y += 4) for (int x = x0; x < x1; x += 4) seen.push_back(near[y * w_ + x]);
+    if (seen.empty()) return;
+    const auto quartile = seen.begin() + seen.size() * 3 / 4;
+    std::nth_element(seen.begin(), quartile, seen.end());
+    // Measured as it would be shown with the whole press.
+    const float shown = *quartile * std::clamp(depth_ / floor_, 0.f, 1.f) * (1.f - kFarPress * std::max(1.f - *quartile / kFarKnee, 0.f));
+    press_ *= 1.f - kFarSpare * std::clamp((kFarClose - shown) / (kFarClose - kFarWide), 0.f, 1.f);
 }
 
 void DepthStabilizer::look(const float* rgb, int frame_step) {
@@ -850,6 +866,7 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
         return;
     }
     if (!have_band_ || flat_) { std::fill(near, near + n, 0.f); have_band_ = false; initialized_ = false; last_near_.clear(); return; }
+    const bool opening = !initialized_;
     depth_ = initialized_ ? depth_ + (hi_ - lo_ - depth_) * rate(kFarFollow, frame_step) : hi_ - lo_;
     if (!initialized_) have_scale_ = false;
     if (!anchor(inv, frame_step)) {
@@ -882,6 +899,7 @@ void DepthStabilizer::process(const float* inv, const float* rgb, int frame_step
         timing_.detail_ms = elapsed(started);
     }
     last_near_.assign(near, near + n);
+    if (opening) open_far(near);
     ease_far(near);
 }
 

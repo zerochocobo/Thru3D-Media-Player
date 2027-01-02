@@ -131,6 +131,8 @@ var controls_root: Node3D
 
 func _ready() -> void:
 	_connect_theme()
+	# It can be pushed farther than a menu's ray reaches, and must still be pointed at there.
+	ray_max_distance = 100.0
 	# Deliberately do not create ray_menu's full-size library backdrop.
 	top_level = true
 	frame = MeshInstance3D.new()

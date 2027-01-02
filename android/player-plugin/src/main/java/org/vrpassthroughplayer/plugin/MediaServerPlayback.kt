@@ -5,9 +5,16 @@ import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Metadata from PlaybackInfo, retained independently of MPV and proxy/STRM URLs. */
+/** Metadata from PlaybackInfo, retained independently of MPV and proxy/STRM URLs.
+ * [activity] is Stash's: what its server keeps of a viewing (see StashClient.watched). */
 internal data class MediaServerPlaybackContext(val itemId: String, val mediaSourceId: String, val playSessionId: String,
-    val audioStreams: Set<Int> = emptySet(), val subtitleStreams: Set<Int> = emptySet())
+    val audioStreams: Set<Int> = emptySet(), val subtitleStreams: Set<Int> = emptySet(), val activity: JSONObject? = null)
+
+/** How a server is told about a viewing: a request of its own for each event, or Stash's three figures. */
+internal fun reportPlayback(account: MediaServerAccount, http: MediaServerHttp, path: String, body: JSONObject) {
+    if (account.provider == "stash") StashClient(account, http).watched(body)
+    else http.bytes(account.endpoint(path), 65536, body)
+}
 
 internal data class MediaServerPlaybackState(val positionMs: Long, val paused: Boolean, val canSeek: Boolean,
     val muted: Boolean = false, val volume: Int = 100, val audio: Int? = null, val subtitle: Int? = null,
@@ -32,7 +39,7 @@ internal class MediaServerPlaybackReporter(
     private val allowed: () -> Boolean = { PlaybackPrivacy.networkHistory },
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val send: (MediaServerAccount, String, JSONObject) -> Unit = { account, path, body ->
-        MediaServerHttp(account, 5000, 5000).use { it.bytes(account.endpoint(path), 65536, body) }; Unit
+        MediaServerHttp(account, 5000, 5000).use { reportPlayback(account, it, path, body) }
     },
     /** For exported logs: provider, action and a fixed word or status. Never an address, title, item or key. */
     private val log: (String) -> Unit = {},
@@ -42,6 +49,7 @@ internal class MediaServerPlaybackReporter(
         var startAttempted = false
         var sent: MediaServerPlaybackState? = null
         var lastReportAt = 0L
+        var playedMs = 0L
         var terminal = false
     }
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "Thru3DPlaybackReports").apply { isDaemon = true } }
@@ -73,7 +81,7 @@ internal class MediaServerPlaybackReporter(
 
     @Synchronized fun observe(token: String, account: MediaServerAccount, context: MediaServerPlaybackContext, state: MediaServerPlaybackState) {
         val sequence = token.toLongOrNull()?.takeIf { it > 0 } ?: return
-        if (closed || token == retiredToken || account.provider !in setOf("emby", "jellyfin")) return
+        if (closed || token == retiredToken || account.provider !in REPORTED) return
         if (current?.token != token) {
             if (slots[token]?.terminal == true) return // Its stop is still waiting to go out.
             if (sequence <= lastToken && token != yielded) return
@@ -186,10 +194,17 @@ internal class MediaServerPlaybackReporter(
             val slot = report.slot; val state = report.state
             val path = if (report.action == "Playing") "Sessions/Playing" else "Sessions/Playing/${report.action}"
             // Pin the attempted snapshot before IO so failures cannot spin or grow a retry queue.
+            var played = 0L
             val previous = synchronized(this) {
-                slot.sent.also { slot.sent = state; slot.lastReportAt = clock() }
+                val now = clock()
+                // A process that was held still has not been playing meanwhile.
+                if (slot.sent?.paused == false) played = (now - slot.lastReportAt).coerceIn(0, intervalMs * 2)
+                slot.playedMs += played
+                slot.sent.also { slot.sent = state; slot.lastReportAt = now }
             }
-            val error = runCatching { send(slot.account, path, body(slot, state, report.action, previous)) }.exceptionOrNull()
+            val error = runCatching {
+                send(slot.account, path, slot.context.activity?.let { watched(slot, state, report.action, it, played) } ?: body(slot, state, report.action, previous))
+            }.exceptionOrNull()
             note(slot.account, report.action, outcome(error))
             if (report.action == "Stopped") synchronized(this) {
                 stopping = ""
@@ -215,6 +230,9 @@ internal class MediaServerPlaybackReporter(
         seen.lines++
         runCatching { log("media_server_report provider=${account.provider} action=$action result=$result failed=${maxOf(before, seen.failed)}") }
     }
+    private fun watched(slot: Slot, state: MediaServerPlaybackState, action: String, rule: JSONObject, played: Long): JSONObject =
+        JSONObject().put("ItemId", slot.context.itemId).put("PositionTicks", state.positionMs * 10000).put("Activity", rule)
+            .put("PlayedMs", played).put("PlayedTotalMs", slot.playedMs).put("Last", action == "Stopped")
     private fun body(slot: Slot, state: MediaServerPlaybackState, action: String, previous: MediaServerPlaybackState?): JSONObject {
         val result = JSONObject().put("ItemId", slot.context.itemId).put("MediaSourceId", slot.context.mediaSourceId)
             .put("PlaySessionId", slot.context.playSessionId).put("PositionTicks", state.positionMs * 10000)
@@ -236,4 +254,8 @@ internal class MediaServerPlaybackReporter(
         worker.shutdown() // Allow the already queued final Stop, without blocking app shutdown.
     }
     internal fun awaitIdle() { worker.submit {}.get(20, TimeUnit.SECONDS) }
+    companion object {
+        /** Servers that keep what was watched here. */
+        private val REPORTED = setOf("emby", "jellyfin", "stash")
+    }
 }

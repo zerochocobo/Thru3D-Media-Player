@@ -22,9 +22,11 @@ internal class MediaServerFailure(val code: String, val httpStatus: Int = 0, val
     /** For a sign-in the server refused with 403 and a line of plain text (e.g. a shared server's "use a client from
      * our announcement"): that line, shown to the user beside "Server refused access" so a refusal of the app is not
      * read as a wrong password. */
-    val serverMessage: String = "") : Exception(code) {
-    fun withDetail(detail: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, detail, serverMessage)
-    fun withMessage(message: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, serverDetail, message)
+    val serverMessage: String = "",
+    /** For a 429: how long the server asked to be left alone; 0 when it did not say. */
+    val retryAfterMs: Long = 0) : Exception(code) {
+    fun withDetail(detail: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, detail, serverMessage, retryAfterMs)
+    fun withMessage(message: String) = MediaServerFailure(code, httpStatus, transportError, redirect, redirectHost, mediaType, serverDetail, message, retryAfterMs)
 }
 /** A user may play only so many films at once on this server, and it counts that many now. */
 internal fun tooManyStreams(error: MediaServerFailure): Boolean =
@@ -452,7 +454,8 @@ internal class MediaServerHttp(private val account: MediaServerAccount,
                     if (status == 401 || status == 403) throw MediaServerFailure(
                         if (sendServerCredentials) "Server authentication required" else "Remote media access denied", status, redirect = redirect, serverDetail = detail)
                     if (status !in 200..299) throw MediaServerFailure(
-                        if (sendServerCredentials) "Server request failed" else "Remote media unavailable", status, redirect = redirect, serverDetail = detail)
+                        if (sendServerCredentials) "Server request failed" else "Remote media unavailable", status, redirect = redirect, serverDetail = detail,
+                        retryAfterMs = if (status == 429) (c.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 0L).coerceIn(0L, 3600L) * 1000 else 0L)
                     return c
                 }
             } catch (e: Exception) {
@@ -516,6 +519,8 @@ internal interface MediaLibraryClient {
     fun capabilities(): JSONObject = MediaLibraryPresentation.capabilities()
     fun home(request: JSONObject): JSONObject = MediaLibraryPresentation.home(this, request)
     fun favorite(request: JSONObject): JSONObject = throw MediaServerFailure("Server query unsupported")
+    /** One performer, with whether the server has them starred. */
+    fun person(request: JSONObject): JSONObject = throw MediaServerFailure("Server query unsupported")
     fun deleteFile(request: JSONObject): JSONObject = throw MediaServerFailure("File deletion unavailable for this source")
     fun probe(): String
     fun browse(request: JSONObject): JSONObject
@@ -552,217 +557,4 @@ internal fun mediaClient(account: MediaServerAccount, http: MediaServerHttp): Me
     "xbvr" -> XbvrClient(account, http)
     "plex" -> PlexClient(account, http)
     else -> throw MediaServerFailure("Unsupported server")
-}
-internal class StashClient(private val account: MediaServerAccount, private val http: MediaServerHttp) : MediaLibraryClient {
-    override fun capabilities(): JSONObject = MediaLibraryPresentation.landscapePages(MediaLibraryPresentation.capabilities(
-        facets = listOf("tags", "performers", "studios"),
-        filters = listOf("watched", "min_duration", "min_rating", "resolution"),
-        excludes = listOf("tags", "performers", "studios"), tagMatchAll = true, descendants = true))
-    fun query(query: String, variables: JSONObject = JSONObject()): JSONObject {
-        val raw = http.bytes(account.endpoint("graphql"), 4 * 1024 * 1024,
-            JSONObject().put("query", query).put("variables", variables))
-        val body = try { JSONObject(String(raw, Charsets.UTF_8)) } catch (_: Exception) { throw MediaServerFailure("Invalid server response") }
-        mediaRequire(body.optJSONArray("errors")?.length().let { it == null || it == 0 }, "Server query unsupported")
-        return body.optJSONObject("data") ?: throw MediaServerFailure("Invalid server response")
-    }
-    override fun probe(): String {
-        val data = query("query { version { version } findScenes(filter: {per_page: 1}) { count } }")
-        return data.optJSONObject("version")?.optString("version", "") ?: ""
-    }
-    override fun browse(request: JSONObject): JSONObject {
-        val vars = variables(request)
-        val found = query("query Browse(\$page: FindFilterType, \$criteria: SceneFilterType) { findScenes(filter: \$page, scene_filter: \$criteria) { count scenes { $SUMMARY } } }", vars)
-            .getJSONObject("findScenes")
-        return found.getJSONArray("scenes").mediaPage(found.getInt("count"), vars.getJSONObject("page").getInt("page"), "id", ::summary)
-    }
-    override fun candidates(request: JSONObject): JSONObject {
-        val kind = request.optString("kind", "tags")
-        mediaRequire(kind in setOf("tags", "performers", "studios"))
-        val method = mapOf("tags" to "findTags", "performers" to "findPerformers", "studios" to "findStudios").getValue(kind)
-        val page = request.optInt("page", 1).coerceIn(1, 100000)
-        val vars = JSONObject().put("filter", JSONObject().put("q", request.optString("q").take(200)).put("page", page)
-            .put("per_page", 48).put("sort", "name").put("direction", "ASC"))
-        val result = query("query Candidates(\$filter: FindFilterType) { $method(filter: \$filter) { count $kind { id name } } }", vars).getJSONObject(method)
-        return JSONObject().put("entries", result.getJSONArray(kind)).put("total", result.getInt("count")).put("page", page)
-    }
-    fun rawScene(id: String): JSONObject {
-        mediaId(id)
-        return query("query Scene(\$id: ID!) { findScene(id: \$id) { $SUMMARY details tags { id name } performers { id name } scene_markers { id title seconds } paths { stream screenshot } } }",
-            JSONObject().put("id", id)).optJSONObject("findScene") ?: throw MediaServerFailure("Video unavailable")
-    }
-    /** The detail page's own query. A Stash too old for the picture fields still gives the plain one. */
-    private fun pictured(id: String): JSONObject = try {
-        query("query Detail(\$id: ID!) { findScene(id: \$id) { $SUMMARY details tags { id name } performers { id name image_path } scene_markers { id title seconds screenshot } } }",
-            JSONObject().put("id", mediaId(id))).optJSONObject("findScene") ?: throw MediaServerFailure("Video unavailable")
-    } catch (error: MediaServerFailure) {
-        if (error.code != "Server query unsupported" && error.httpStatus !in setOf(400, 422)) throw error
-        rawScene(id)
-    }
-    override fun detail(id: String): JSONObject {
-        val scene = pictured(id)
-        val people = scene.optJSONArray("performers").records()
-        val studio = scene.optJSONObject("studio")
-        val result = summary(scene).put("description", scene.words("details").take(2000))
-            .put("tags", scene.optJSONArray("tags") ?: JSONArray())
-            // What the filters and the on-device favorites keep: no picture addresses.
-            .put("performers", JSONArray(people.map { JSONObject().put("id", it.optString("id")).put("name", it.words("name")) }))
-            .put("studios", JSONArray(listOfNotNull(studio)))
-        result.put("backdrops", JSONArray().put(result.getJSONObject("cover_image")))
-        result.put("actors", JSONArray(people.map { person ->
-            val face = person.words("image_path")
-            JSONObject().put("id", person.optString("id")).put("name", person.words("name")).apply {
-                // Stash marks its own silhouette with this; the initial on the card says more.
-                if (face.isNotBlank() && !face.contains("default=true"))
-                    put("cover_image", MediaLibraryPresentation.image(person.optString("id"), "Performer", 0, Integer.toHexString(face.hashCode())))
-                put("has_cover", has("cover_image"))
-            }
-        }))
-        val markers = JSONArray()
-        for (m in scene.optJSONArray("scene_markers").records().take(500)) {
-            val seconds = m.optDouble("seconds", -1.0); val number = m.optString("id").toIntOrNull()
-            if (seconds.isFinite() && seconds >= 0 && seconds <= 2147483) markers.put(JSONObject().put("title", m.words("title").take(150)).put("position_ms", (seconds * 1000).toLong()).apply {
-                if (number != null && m.words("screenshot").isNotBlank()) put("image", MediaLibraryPresentation.image(result.getString("id"), "Chapter", number, result.optString("updated")))
-            })
-        }
-        return result.put("markers", markers)
-    }
-    private fun summary(scene: JSONObject): JSONObject {
-        val files = scene.optJSONArray("files") ?: JSONArray()
-        // Keep all names; only an unambiguous single file is used to infer projection.
-        val file = if (files.length() == 1) files.getJSONObject(0) else JSONObject()
-        val id = mediaId(scene.getString("id"))
-        return MediaLibraryPresentation.still(JSONObject(), id, scene.words("updated_at")).put("id", id).put("uri", MediaLibraryUri.scene(account.id, id))
-            .put("title", scene.words("title").take(256).ifBlank { file.optString("basename", "Video") })
-            .put("year", scene.words("date").take(4).toIntOrNull() ?: 0)
-            .put("basename", file.optString("basename")).put("duration_ms", (file.optDouble("duration", 0.0) * 1000).toLong().coerceAtLeast(0))
-            .put("width", file.optInt("width")).put("height", file.optInt("height"))
-            .put("rating", scene.optInt("rating100")).put("studio", scene.optJSONObject("studio") ?: JSONObject())
-            .put("updated", scene.optString("updated_at")).put("kind", "video")
-    }
-    override fun cover(id: String): URI {
-        val link = rawScene(id).getJSONObject("paths").optString("screenshot")
-        mediaRequire(link.isNotBlank(), "Cover unavailable")
-        return account.endpoint("").resolve(link)
-    }
-    override fun image(id: String, type: String, index: Int, tag: String, width: Int, original: Boolean): URI {
-        mediaRequire(tag.length <= 256 && width in 64..1024 && index >= 0, "Invalid server request")
-        if (type in setOf("Primary", "Thumb")) { mediaRequire(index == 0, "Cover unavailable"); return cover(id) }
-        val which = JSONObject().put("id", mediaId(id))
-        val link = when (type) {
-            "Performer" -> query("query Face(\$id: ID!) { findPerformer(id: \$id) { image_path } }", which)
-                .optJSONObject("findPerformer")?.words("image_path")
-            "Chapter" -> query("query Stills(\$id: ID!) { findScene(id: \$id) { scene_markers { id screenshot } } }", which)
-                .optJSONObject("findScene")?.optJSONArray("scene_markers").records().firstOrNull { it.optString("id") == index.toString() }?.words("screenshot")
-            else -> null
-        }.orEmpty()
-        mediaRequire(link.isNotBlank(), "Cover unavailable")
-        return account.endpoint("").resolve(link)
-    }
-    override fun <T> readImage(id: String, type: String, index: Int, tag: String, width: Int, read: (URI) -> T): T {
-        val address = image(id, type, index, tag, width)
-        // For a marker still nobody generated, Stash answers with a PNG that says so; its real stills are JPEG.
-        if (type == "Chapter") {
-            val answer = http.open(address)
-            val drawn = try { answer.contentType.orEmpty().startsWith("image/png", true) } finally { http.release(answer) }
-            mediaRequire(!drawn, "Cover unavailable")
-        }
-        return read(address)
-    }
-    override fun coverFallback(id: String): MediaCover? {
-        mediaId(id)
-        val paths = query("query Cover(\$id: ID!) { findScene(id: \$id) { paths { vtt } } }", JSONObject().put("id", id))
-            .optJSONObject("findScene")?.optJSONObject("paths") ?: return null
-        val link = paths.optString("vtt")
-        if (link.isBlank()) return null
-        val vtt = account.endpoint("").resolve(link)
-        return spriteCover(vtt, String(http.bytes(vtt, 512 * 1024), Charsets.UTF_8))
-    }
-    override fun stream(id: String): MediaStreamLink {
-        val data = rawScene(id)
-        val link = account.endpoint("").resolve(data.getJSONObject("paths").getString("stream"))
-        mediaRequire(link.path.endsWith("/stream"), "Original stream unavailable")
-        val files = data.getJSONArray("files")
-        mediaRequire(files.length() > 0, "Video unavailable")
-        return MediaStreamLink(link, data.optString("updated_at") + files.toString(), basename = files.getJSONObject(0).optString("basename"))
-    }
-    override fun audio(id: String, stream: MediaStreamLink): List<MediaAudioLink> {
-        mediaId(id)
-        if (stream.basename.isBlank()) return emptyList()
-        // Only consume audio endpoints the server advertises. A sibling disk path is not a URL.
-        val scene = query("query CompanionAudio(\$id: ID!) { findScene(id: \$id) { sceneStreams { url label mime_type } } }",
-            JSONObject().put("id", id)).optJSONObject("findScene") ?: return emptyList()
-        val candidates = (scene.optJSONArray("sceneStreams") ?: JSONArray()).objects().mapNotNull { endpoint ->
-            val url = runCatching { account.endpoint("").resolve(endpoint.getString("url")) }.getOrNull() ?: return@mapNotNull null
-            if (!account.accepts(url)) return@mapNotNull null
-            val label = endpoint.optString("label")
-            val name = if (label.endsWith(".m4a", true)) label else url.path.substringAfterLast('/')
-            if (!name.endsWith(".m4a", true)) return@mapNotNull null
-            name to url
-        }.toMap()
-        return SidecarAudio.select(stream.basename, candidates.keys).map { name ->
-            MediaAudioLink(candidates.getValue(name), stream.identity + ":audio:" + name, SidecarAudio.title(stream.basename, name))
-        }
-    }
-    override fun subtitles(id: String, stream: MediaStreamLink): List<MediaSubtitleLink> {
-        mediaId(id)
-        val scene = query("query Captions(\$id: ID!) { findScene(id: \$id) { captions { language_code caption_type } paths { caption } } }",
-            JSONObject().put("id", id)).optJSONObject("findScene") ?: return emptyList()
-        val path = scene.optJSONObject("paths")?.optString("caption").orEmpty()
-        if (path.isBlank()) return emptyList()
-        val origin = account.endpoint("").resolve(path)
-        mediaRequire(account.accepts(origin), "Media address differs from server")
-        return (scene.optJSONArray("captions") ?: JSONArray()).objects().mapNotNull { caption ->
-            val type = caption.optString("caption_type").lowercase()
-            val language = caption.optString("language_code")
-            if (type !in setOf("srt", "vtt") || language.length > 80) return@mapNotNull null
-            // Signed Stash caption URLs already contain a query. Preserve it when adding lang/type.
-            val base = origin.toASCIIString()
-            val query = mediaQuery(mapOf("lang" to language, "type" to type))
-            MediaSubtitleLink(URI(base + (if (origin.rawQuery == null) "?" else "&") + query),
-                (language.ifBlank { "Subtitles" } + " · " + type.uppercase()).take(150), "vtt")
-        }.distinctBy { it.url }.take(8)
-    }
-    companion object {
-        internal fun spriteCover(vtt: URI, text: String): MediaCover? {
-            val cue = text.lineSequence().map { it.trim() }.firstOrNull { it.contains("#xywh=") } ?: return null
-            val parts = cue.substringAfter("#xywh=").split(',').map { it.toIntOrNull() ?: return null }
-            if (parts.size != 4 || parts[0] !in 0..32767 || parts[1] !in 0..32767 || parts[2] !in 1..32768 || parts[3] !in 1..32768) return null
-            val uri = runCatching { vtt.resolve(cue.substringBefore('#')) }.getOrNull() ?: return null
-            return MediaCover(uri, parts[0], parts[1], parts[2], parts[3])
-        }
-        /** Android reads a JSON null as the word "null". */
-        private fun JSONObject.words(key: String): String = if (isNull(key)) "" else optString(key)
-        private const val SUMMARY = "id title date updated_at rating100 studio { id name } files { id basename width height duration size }"
-        fun variables(request: JSONObject): JSONObject {
-            val filter = JSONObject().put("page", request.optInt("page", 1).coerceIn(1, 100000)).put("per_page", 48)
-                .put("q", request.optString("q").take(200)).put("sort", request.optString("sort", "created_at").let {
-                    if (it in setOf("created_at", "title", "date", "duration", "rating100")) it else "created_at"
-                }).put("direction", if (request.optString("direction") == "ASC") "ASC" else "DESC")
-            val criteria = JSONObject()
-            for (kind in listOf("tags", "performers", "studios")) {
-                fun ids(key: String): List<String> { val a = request.optJSONArray(key) ?: return emptyList()
-                    mediaRequire(a.length() <= 100)
-                    return (0 until a.length()).map { a.getString(it) }.distinct().onEach { mediaRequire(it.matches(Regex("[0-9]{1,20}"))) }
-                }
-                val include = ids(kind); val exclude = ids("exclude_$kind").filterNot { it in include }
-                if (include.isNotEmpty() || exclude.isNotEmpty()) {
-                    val c = JSONObject().put("value", JSONArray(include)).put("excludes", JSONArray(exclude))
-                        .put("modifier", if (kind == "tags" && request.optBoolean("all_tags", true)) "INCLUDES_ALL" else "INCLUDES")
-                    if (kind != "performers") c.put("depth", if (request.optBoolean("descendants")) -1 else 0)
-                    // An exclusion-only query must not depend on the empty-INCLUDES interpretation.
-                    if (include.isEmpty()) { c.put("value", JSONArray(exclude)).put("modifier", "EXCLUDES"); c.remove("excludes") }
-                    criteria.put(kind, c)
-                }
-            }
-            if (request.has("watched")) criteria.put("play_count", JSONObject().put("value", 0).put("modifier", if (request.optBoolean("watched")) "GREATER_THAN" else "EQUALS"))
-            for ((key, remote) in listOf("min_duration" to "duration", "min_rating" to "rating100")) {
-                val value = request.optInt(key, 0)
-                if (value > 0) criteria.put(remote, JSONObject().put("value", value - 1).put("modifier", "GREATER_THAN"))
-            }
-            val resolution = request.optString("resolution")
-            if (resolution in setOf("FOUR_K", "FIVE_K", "SIX_K", "SEVEN_K", "EIGHT_K", "FULL_HD"))
-                criteria.put("resolution", JSONObject().put("value", resolution).put("modifier", "EQUALS"))
-            return JSONObject().put("page", filter).put("criteria", criteria)
-        }
-    }
 }

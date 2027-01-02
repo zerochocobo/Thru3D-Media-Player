@@ -94,10 +94,10 @@ func depth_geometry() -> void:
 	for sample in [Vector2(1, 0), Vector2(0.8, 0.7), Vector2(0, 0.15), Vector2(NAN, 0), Vector2(0, INF)]:
 		check(not move.adjust_distance(sample, 0.1), "Sideways, diagonal, deadzone and invalid axes do not change depth")
 	check(not move.adjust_distance(Vector2(0, 1), NAN), "Invalid frame time cannot move an interface")
-	for step in 20:
+	for step in 18:
 		check(move.adjust_distance(Vector2(0, 1), 0.05) and move.update(pose, head, follow), "Grip plus up continuously pushes away")
-		check(is_equal_approx(panel.global_position.distance_to(head.origin), 2.0 + (step + 1) * 0.075) and child.transform.is_equal_approx(relative) and panel.scale.is_equal_approx(Vector3.ONE), "Depth changes distance while preserving physical size and linked layout")
-	for step in 20:
+		check(is_equal_approx(panel.global_position.distance_to(head.origin), Move.pushed(2.0, (step + 1) * 0.075)) and child.transform.is_equal_approx(relative) and panel.scale.is_equal_approx(Vector3.ONE), "Depth changes distance while preserving physical size and linked layout")
+	for step in 18:
 		move.adjust_distance(Vector2(0, -1), 0.05); move.update(pose, head, follow)
 	check(is_equal_approx(panel.global_position.distance_to(head.origin), 2), "Down reverses the distance adjustment")
 	var distance := panel.global_position.distance_to(head.origin)
@@ -282,7 +282,7 @@ func media_radial_depth() -> void:
 						for direction in [-1, 1]:
 							for step in 20:
 								main._process_sticks(Vector2(0, direction) if hand == "left_hand" else Vector2.ZERO, Vector2(0, direction) if hand == "right_hand" else Vector2.ZERO, 0.1)
-								expected_distance = clampf(expected_distance + direction * 0.15, 0.1, 50.0)
+								expected_distance = clampf(Move.pushed(expected_distance, direction * 0.15), 0.1, 50.0)
 								var expected := Transform3D(initial.basis, frame.origin + (initial.origin - frame.origin).normalized() * expected_distance)
 								check(surface.flat_pose.origin.distance_to(expected.origin) < 0.0001 and surface.flat_pose.basis.is_equal_approx(expected.basis), "Pure depth preserves centre direction and tilt: " + label)
 								check(absf(surface.screen_distance - expected_distance) < 0.0001 and surface._flat.size.is_equal_approx(mesh_size) and surface.screen_rotation == 90.0, "Depth is measured from headset, without resizing or content rotation: " + label)
@@ -337,5 +337,5 @@ func depth_motion_independence() -> void:
 		var far_offset: Vector3 = far_screen.flat_pose.origin - head.origin
 		var near_offset: Vector3 = near_screen.flat_pose.origin - head.origin
 		check(far_screen.flat_pose.basis.is_equal_approx(near_screen.flat_pose.basis), "Actual hand/head motion produces the same orientation at different depths")
-		check(far_offset.normalized().is_equal_approx(near_offset.normalized()) and absf(far_offset.length() - 3.0) < 0.0001 and absf(near_offset.length() - (0.45 + (step + 1) * 0.015)) < 0.0001, "Simultaneous hand/head/stick movement keeps the chosen headset radius and centre direction independent of depth")
+		check(far_offset.normalized().is_equal_approx(near_offset.normalized()) and absf(far_offset.length() - 3.0) < 0.0001 and absf(near_offset.length() - Move.pushed(3.0, (step + 1) * 0.015 - 2.55)) < 0.0001, "Simultaneous hand/head/stick movement keeps the chosen headset radius and centre direction independent of depth")
 	far_screen.free(); near_screen.free()

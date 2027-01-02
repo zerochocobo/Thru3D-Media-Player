@@ -105,7 +105,7 @@ func run() -> void:
 	check(usual.get("state")=="ready" and not usual.has("patience"),"A disk's film keeps its picture and its time")
 
 	# A finished job that goes by such a stamp, on a disk.
-	var job := {"uri":uri_of(film),"stamp":loose,"state":"complete","language":"en","target":"","backend":"moonshine","id":"0",
+	var job := {"uri":uri_of(film),"stamp":loose,"state":"complete","language":"en","target":"","backend":"tinyasr","id":"0",
 		"media":"","title":"Film","persistent":false,"progress":100,"savable":true}
 	app.video.sources.media_file_management_enabled(true)
 	tasks.jobs.append(job)
@@ -148,7 +148,7 @@ func check_saving(app: Node,tasks: RefCounted,client: Object,film: String) -> vo
 	var before: PackedStringArray = list.call()
 	var stem := film.get_file().get_basename()
 	var sha := FileAccess.get_sha256(film)
-	var job := {"uri":uri_of(film),"stamp":stamp,"state":"complete","language":"en","target":"zh","backend":"moonshine","id":"w",
+	var job := {"uri":uri_of(film),"stamp":stamp,"state":"complete","language":"en","target":"zh","backend":"tinyasr","id":"w",
 		"media":"","title":"Film","persistent":false,"progress":100,"savable":true}
 	tasks.jobs.append(job)
 	tasks.transient["w"] = [{"a":0.0,"b":1.5,"text":"hello there","translation":"你好"}]

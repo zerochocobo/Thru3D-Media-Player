@@ -9,9 +9,9 @@ const I18n := preload("res://scripts/i18n.gd")
 const Service := preload("res://scripts/translation_service.gd")
 ## Why a picked film was not added. A drive still lists a moved folder by its ID, so these
 ## come up for films that are on the screen but no longer open from there.
-const MOVED := ["source_missing", "not_found", "file_changed", "location_expired"]
+const MOVED := ["source_missing", "not_found", "smb_share_missing", "file_changed", "location_expired"]
 const ADD_ERRORS := {"model_missing": "Download speech model", "queue_full": "The subtitle queue is full",
-	"login_required": "Sign in to your cloud account again.", "access_denied": "Media access was denied.",
+	"login_required": "Sign in to your cloud account again.", "access_denied": "Media access was denied.", "smb_file_denied": "Media access was denied.",
 	"cloud_timeout": "The cloud drive did not respond in time. Try again later.", "network_timeout": "Reading media timed out."}
 var video: Node3D
 var translator: RefCounted
@@ -71,7 +71,7 @@ func enqueue() -> bool:
 	if video.listening.is_cast_source() or not video.listening.available(): return false
 	var uri: String = video.local_uri
 	return command({"operation": "enqueue", "session_id": video.media.session_id,
-		"media": Memory.key_for(uri), "title": video.display_name, "backend": video.listening.backend(), "language": video.listening.source,
+		"media": Memory.key_for(uri), "title": video.display_name, "backend": video.listening.film_backend(), "language": video.listening.source,
 		"target": effective_target(),
 		"persist": Privacy.persist_allowed(uri), "network": not Privacy.is_local(uri)})
 
@@ -80,7 +80,7 @@ func enqueue_file(uri: String, title: String) -> bool:
 	if not supported() or uri.get_slice("://", 0) not in ["file", "smb", "cloud", "medialib", "dlna"]: return false
 	var target: String = video.listening.target if mode == "translated" and Protocol.listening_language(video.listening.source) != video.listening.target else ""
 	return command({"operation": "enqueue_uri", "uri": uri, "media": Memory.key_for(uri), "title": title.left(256),
-		"backend": video.listening.preferred, "language": video.listening.source, "target": target,
+		"backend": video.listening.film_backend(), "language": video.listening.source, "target": target,
 		"persist": Privacy.persist_allowed(uri), "network": not Privacy.is_local(uri)})
 
 func tick() -> void:
@@ -167,14 +167,14 @@ func _current_media() -> String:
 ## A task that has still to listen needs its model; the large one serves every language.
 func holds(language: String, version: String) -> bool:
 	return report.get("jobs", []).any(func(job: Dictionary) -> bool:
-		return job.get("backend", "moonshine") == version and job.state in ["queued", "listening", "paused"] \
+		return job.get("backend", "tinyasr") == version and job.state in ["queued", "listening", "paused"] \
 			and (version == "sensevoice" or job.language == language))
 
 func snapshot() -> Dictionary:
 	var current := {}
 	var media := _current_media()
 	for job: Dictionary in report.get("jobs", []):
-		if job.get("backend", "moonshine") != video.listening.backend(): continue
+		if job.get("backend", "tinyasr") != video.listening.film_backend(): continue
 		if not media.is_empty() and job.media == media and job.language == video.listening.source and job.target == effective_target() and job.get("current", true) and job.state != "cancelled": current = job; break
 	return {"subtitle_tasks": report, "subtitle_task_mode": mode, "subtitle_task_policy": policy,
 		"subtitle_task": current, "subtitle_task_supported": supported() and not video.listening.is_cast_source(), "subtitle_task_notice": "" if video.listening.is_cast_source() else notice,

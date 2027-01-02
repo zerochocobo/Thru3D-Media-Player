@@ -177,6 +177,35 @@ class PcGamepadTest {
         assertEquals(listOf(emptyList<Int>()),shakes.drop(3))
     }
 
+    @Test fun aSlowGamepadIsToldOnlyTheLatestStrength() {
+        val line = ArrayDeque<Runnable>()
+        val told = mutableListOf<Int>()
+        val latest = LatestOnly { line.addLast(it) }
+        latest { told.add(1); latest { told.add(2) }; latest { told.add(3) } }
+        latest { told.add(0); latest { told.add(2) }; latest { told.add(3) } }
+        assertEquals("One waits at a time",1,line.size)
+        while (line.isNotEmpty()) line.removeFirst().run()
+        assertEquals(listOf(0,3),told)
+        latest { error("") }
+        latest { told.add(4) }
+        while (line.isNotEmpty()) line.removeFirst().run()
+        assertEquals(listOf(0,3,4),told)
+    }
+
+    @Test fun howOftenHowStrongIsCounted() {
+        plugMotors()
+        pad.shake(0xffff,0)
+        assertEquals("Not while nobody plays",List(18) { 0 },pad.strengths())
+        attach()
+        assertEquals(11,pad.lent())
+        for (value in listOf(0,0x0100,0x3f3f,0x0040,0x8000,0x00c0,0x1fe00,0xff00,0x00ff)) pad.shake(value,10)
+        assertEquals(listOf(1,1,0,0,0,2,1,2,2, 9,0,0,0,0,0,0,0,0),pad.strengths())
+        for (asked in listOf(3,8,20,255)) pad.shake(0,20,asked)
+        assertEquals(listOf(5,1,0,0,0,2,1,2,2, 9,1,1,0,1,0,0,0,1),pad.strengths())
+        pad.request(false)
+        assertNull(pad.lent())
+    }
+
     @Test fun aGamepadGivenBackOrLostStopsShaking() {
         plugMotors()
         attach()

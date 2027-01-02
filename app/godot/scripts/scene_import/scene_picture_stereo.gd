@@ -3,6 +3,7 @@ extends RefCounted
 ## another copy with the same settings just binds them to its own material.
 const Picture := preload("res://scripts/scene_import/scene_picture.gd")
 const Methods := preload("res://scripts/platform_methods.gd")
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 const SIGNAL := &"decor_stereo_ready"
 # Even with 8/12 different square prints, at most 48/200 MiB of additional RGBA8 mip chains.
 const LOW_EDGE := 768
@@ -61,7 +62,7 @@ func sync(items: Array, visiting: Dictionary, visible: bool) -> void:
 			item.erase("pair_key")
 			if item.erase("eyes"): Picture.apply(item)
 			continue
-		var key := "%s-%d-%.2f" % [item.id, _edge, _strength(config)]
+		var key := "%s-%d-%.2f-%d" % [item.id, _edge, _strength(config), DepthEyes.mode()]
 		if item.get("pair_key", "") == key and item.has("eyes"):
 			loaded[key] = item.eyes
 			item.stereo_status = "ready"

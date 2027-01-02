@@ -78,6 +78,8 @@ const PATHS := {
 	"pair_next": '<path d="M18 10V3H3V20H10M14 3V10M13 16H22M18 12L22 16 18 20"/>',
 	"single_page": '<rect x="5" y="2" width="14" height="20" rx="1.5"/><path d="M9 7H15M9 11H15M9 15H13"/>',
 	"pip": '<rect x="2" y="4" width="20" height="16" rx="3.5"/><rect x="11" y="11" width="8" height="6" rx="1.8" fill="white" fill-opacity=".4"/><path d="M5.5 7.5H9M5.5 7.5V11M5.5 7.5L9 11"/>',
+	"preview_set": '<path d="M21 11V7.5Q21 4 17.5 4H6.5Q3 4 3 7.5V16.5Q3 20 6.5 20H11.5" fill="white" fill-opacity=".2"/><path d="M3.5 16L8.5 11.5 12 14.5"/><circle cx="14.5" cy="8.5" r="1.5" fill="white" stroke="none"/><path d="M14 17.5L16.8 20.3 22 14.8"/>',
+	"preview_auto": '<path d="M21 11V7.5Q21 4 17.5 4H6.5Q3 4 3 7.5V16.5Q3 20 6.5 20H11.5" fill="white" fill-opacity=".2"/><path d="M3.5 16L8.5 11.5 12 14.5"/><circle cx="14.5" cy="8.5" r="1.5" fill="white" stroke="none"/><path d="M17 13.5L14 16.3 17 19M14.5 16.3H19Q22 16.3 22 19V20.5"/>',
 	"camera": '<path d="M6.5 7L9 4H15L17.5 7H19Q22 7 22 10V17Q22 20 19 20H5Q2 20 2 17V10Q2 7 5 7Z" fill="white" fill-opacity=".2"/><circle cx="12" cy="13" r="3.8"/>',
 	"restart": '<path d="M5 12A7 7 0 1 0 7.5 6.6M4 4V9H9"/><path d="M10.5 9.5L15 12 10.5 14.5Z" fill="white" stroke="none"/>',
 	"disc": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2.5"/><path d="M12 5.5A6.5 6.5 0 0 1 18.5 12"/>',
@@ -137,6 +139,7 @@ const PATHS := {
 	"password_visible": '<path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/>',
 	"password_hidden": '<path d="M3 3L21 21M9 5.8Q16 3.5 22 12L19 15.5M5 8L2 12Q9 22 16 18M9 10Q7 16 14 15"/>',
 	# The same eye inside a small dashed frame: only a drawn window shows the room.
+	"eyedropper": '<path d="M4 17L14 7L17 10L7 20L3 21ZM12 5L19 12M15 7L19 3Q23 1 21 6L17 10"/>',
 	"passthrough_window": '<path d="M2 6V2H6M10 2H14M18 2H22V6M22 10V14M22 18V22H18M14 22H10M6 22H2V18M2 14V10"/><path d="M6 12Q12 6.5 18 12Q12 17.5 6 12Z"/><circle cx="12" cy="12" r="1.8"/>',
 	"dice": '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="7" cy="7" r="1"/><circle cx="17" cy="7" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="7" cy="17" r="1"/><circle cx="17" cy="17" r="1"/>',
 	"photo_batch": '<path d="M3 9V21H15M7 4H17A2 2 0 0 1 19 6V11M7 4V17H11M9 11L12 8 15 11M22 17A5 5 0 1 1 20.5 13.5M22 12V16H18"/>',

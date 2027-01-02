@@ -137,7 +137,7 @@ void prepare(WindowPlayer& player) {
     std::string options = "priority=0";
     if (film.fps >= 1.0 && film.fps <= 240.0) {
         char rate[64];
-        snprintf(rate, sizeof(rate), ",operating_rate=%d,frame_rate=%.3f", static_cast<int>(std::ceil(film.fps - 0.01)), film.fps);
+        snprintf(rate, sizeof(rate), ",operating_rate=%d,frame_rate=%.3f", quest::decoder_operating_rate(film.fps, film.codec, film.width, film.height), film.fps);
         options += rate;
     }
     mpv_set_property_string(core, "file-local-options/vd-lavc-o", options.c_str());

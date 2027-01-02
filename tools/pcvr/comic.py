@@ -46,7 +46,7 @@ def compile_program(dest):
         (work / name).write_text(text.replace("__declspec(dllexport)", ""), encoding="utf8")
     engine = safe(ROOT / CODE / "comic_ocr.cpp").read_text(encoding="utf8")
     for old, new in [
-            # onnxruntime.dll beside the player belongs to the listening model and is older.
+            # The player's copy has a name of its own: Windows brings an older onnxruntime.dll.
             ('L"onnxruntime.dll"', 'L"pcvr-ort.dll"'),
             # Two threads suit a headset. A page takes 5 to 7 processor seconds here.
             ("options.SetIntraOpNumThreads(2)", "options.SetIntraOpNumThreads(std::clamp(int(std::thread::hardware_concurrency())/2,2,4))"),

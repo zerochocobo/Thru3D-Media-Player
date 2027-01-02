@@ -14,6 +14,7 @@ var dimensions := Vector2i.ZERO
 var _mono_size := Vector2i.ZERO
 var _stereo := false
 var _strength := -1.0
+var _eyes := 0
 var session := 0
 var tiles := {}
 var details := {}
@@ -101,7 +102,8 @@ func _process(delta: float) -> void:
 	var enabled := active()
 	var stereo: bool = enabled and photo.depth_enabled
 	var strength: float = float(photo._display_depth_data.get("strength",-1.0)) if stereo else -1.0
-	if session>0 and (not enabled or stereo!=_stereo or strength!=_strength): _stop_session()
+	var eyes: int = int(photo._display_depth_data.get("eyes",0)) if stereo else 0
+	if session>0 and (not enabled or stereo!=_stereo or strength!=_strength or eyes!=_eyes): _stop_session()
 	# A source/strength switch invalidates the job but never waits on file IO in a frame.
 	if _thread and _tile_job.is_empty() and not _thread.is_alive(): _thread.wait_to_finish(); _thread=null
 	if _planner and not _planner.is_alive():
@@ -111,7 +113,7 @@ func _process(delta: float) -> void:
 	visible=enabled
 	if not enabled: return
 	if session==0:
-		_stereo=stereo; _strength=strength
+		_stereo=stereo; _strength=strength; _eyes=eyes
 		if stereo:
 			dimensions=photo._display_depth_data.detail_size
 			session=int(platform.panorama_stereo_regions_open(photo._display_depth_data.detail_source,strength))

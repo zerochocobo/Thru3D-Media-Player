@@ -89,6 +89,12 @@ func _render() -> void:
 		host.api._pending = ""; host.api.status = ""
 		host.api.shows = found()
 		player.refresh(); await grab(tag % "source-shows")
+		host.api.searches = ["庆余年", "长安十二时辰", "The Untamed 陈情令 Special Edition with a very long name indeed", "凡人修仙传", "三体"].map(func(text): return {"text": text, "at": 0, "network": true})
+		panel._list_searches(true)
+		player.refresh(); await grab(tag % "source-recent")
+		panel._list_searches(false)
+		player.refresh(); await grab(tag % "source-shows-recent")
+		host.api.searches = []
 		panel._open_show(host.api, 0)
 		player.refresh(); await grab(tag % "source-episodes")
 		panel._open_show(host.api, 3)

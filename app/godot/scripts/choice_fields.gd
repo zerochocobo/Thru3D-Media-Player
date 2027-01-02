@@ -27,6 +27,7 @@ var capture: Dictionary = {}
 var scope := ""
 var opened := ""
 var offset := 0
+var page := -1 # of a grid of choices too many for its first view; -1 is that view
 var scroll := 0.0
 var popup: Dictionary = {}
 var anchor := Vector2.ZERO
@@ -38,7 +39,7 @@ func _init(owner: Node3D, first_target: int = BASE) -> void:
 
 func reset() -> void:
 	_finish_slider()
-	opened = ""; offset = 0; scroll = 0.0; capture.clear(); popup.clear()
+	opened = ""; offset = 0; page = -1; scroll = 0.0; capture.clear(); popup.clear()
 
 func begin(context: String, vertical_bounds: Vector2 = Vector2(-0.44, 0.35)) -> void:
 	if scope != context: reset()
@@ -118,6 +119,24 @@ func _button(item: Dictionary, label: String, centre: Vector2, size: Vector2, pa
 	menu.set_label_size(button.node.get_child(0), menu.TEXT_BODY)
 	(button.node.get_child(0) as Label3D).render_priority = 14
 	return target
+
+## Closes the open list, or goes from the pages of a grid to its first view. False when neither shows.
+func back() -> bool:
+	if opened.is_empty() and page < 0: return false
+	reset(); menu.refresh()
+	return true
+
+## "‹ 2 / 4 ›" under a grid that is turned page by page.
+func pager(count: int, centre: Vector2, height: float) -> void:
+	_fill = menu._card_fill() if _on_card or menu._card_pages() else menu.TILE
+	for step: int in [-1, 1]:
+		_button({"kind": "page", "key": "", "to": clampi(page + step, 0, count - 1)}, "", centre + Vector2(step * 0.11, 0), Vector2(0.09, height))
+		var button: Dictionary = menu._buttons.back()
+		button.enabled = page + step >= 0 and page + step < count
+		button.node.material_override.set_shader_parameter("corner_radius", height * 0.5)
+		menu._icon("previous" if step < 0 else "next", Vector3(0, 0, 0.004), 0.030, button.foreground if button.enabled else menu.MUTED, button.node).material_override.render_priority = 14
+		menu._tips[button.target] = menu.I18n.t("Previous page" if step < 0 else "Next page")
+	menu._label("%d / %d" % [page + 1, count], Vector3(centre.x, centre.y, 0.004), menu.TEXT_BODY)
 
 func _option_label(option: Dictionary) -> String:
 	if option.get("literal", false): return str(option.label)
@@ -322,9 +341,10 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 		for option in options:
 			var cell := height if option.has("swatch") or option.has("picture") else maxf(height * 2.1, menu.text_width(_option_label(option), menu.TEXT_BODY) + 0.03)
 			widths.append(cell); used += cell
-		var scale := minf(1, width / used)
+		# A full row makes the swatches smaller, never the words behind them.
+		var scale := minf(1, (width - edit_width) / (used - edit_width))
 		var diameter := height * scale
-		var gap := minf(0.032, maxf(0, (width - used * scale) / maxi(1, options.size() - (1 if edit.is_empty() else 0))))
+		var gap := minf(0.032, maxf(0, (width - edit_width - (used - edit_width) * scale) / maxi(1, options.size() - (1 if edit.is_empty() else 0))))
 		var left := centre.x - width / 2
 		for index in options.size():
 			var option: Dictionary = options[index]
@@ -365,7 +385,7 @@ func field(parent: Node3D, row: Dictionary, centre: Vector2, width: float, heigh
 				mark.material_override.render_priority = 15
 		if not edit.is_empty():
 			var target := _button({"kind": "choose", "key": edit.key, "value": true}, menu.I18n.t(str(edit.label)),
-				Vector2(left + edit_width * scale / 2, centre.y), Vector2(edit_width * scale, diameter), parent)
+				Vector2(left + edit_width / 2, centre.y), Vector2(edit_width, diameter), parent)
 			menu._tips[target] = menu.I18n.t("Edit custom theme")
 		return
 	if row.get("switch", false):
@@ -782,7 +802,7 @@ func action(target: int) -> bool:
 	var item: Dictionary = targets[target]
 	# Disabled rows still participate in ray hits for their tooltips. Check again
 	# on release, including actions invoked directly by the player.
-	if item.kind in ["open", "choose", "nudge", "reset"] and not menu._buttons.any(func(button): return button.target == target and button.enabled): return true
+	if item.kind in ["open", "choose", "nudge", "reset", "page"] and not menu._buttons.any(func(button): return button.target == target and button.enabled): return true
 	match item.kind:
 		"nudge":
 			changed.emit(str(item.key), _scoped_value(item, _nudge_value(item)))
@@ -797,6 +817,8 @@ func action(target: int) -> bool:
 			var key: String = item.key
 			var value: Variant = item.value
 			reset(); changed.emit(key, value); menu.refresh()
+		"page":
+			page = int(item.to); menu.refresh()
 		"scroll":
 			offset = clampi(offset + int(item.step), 0, maxi(0, popup.choices.size() - _shown)); menu.refresh()
 	return true

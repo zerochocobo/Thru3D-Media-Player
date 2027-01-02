@@ -46,8 +46,9 @@ namespace {
 constexpr int kMaxLayers = 16; // hard storage bound; the caller also budgets every runtime/provider layer
 constexpr int kStride = 28; // floats per layer in setLayers()
 /** Picture swapchain slots: 0 photos and 2D->3D pairs, 1 subtitles, 2 the photo magnifier, 3 the shared
- * three-window, two-eye PiP atlas, 4-7 the ETC2 parts of a photo larger than one picture (PhotoDetail.kt). */
-constexpr int kSlots = 8;
+ * three-window, two-eye PiP atlas, 4-7 the ETC2 parts of a photo larger than one picture (PhotoDetail.kt),
+ * 8 the photo that is filled ahead and then trades places with slot 0 (swapImages). */
+constexpr int kSlots = 9;
 struct Picture {
     XrSwapchain image = XR_NULL_HANDLE;
     std::vector<GLuint> textures;
@@ -764,6 +765,19 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_destroyImage(JNIEnv*, jclas
     destroy_image(*p);
 }
 
+/** Trades two slots' pictures, so that one filled ahead is shown at once. Submitted layers name the swapchain,
+ * not the slot: the old picture stays valid until the caller submits its layers again, in the same frame. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_vrpassthroughplayer_plugin_VideoLayerNative_swapImages(JNIEnv*, jclass, jint first, jint second) {
+    std::lock_guard<std::mutex> lock(mutex);
+    Picture* a = picture(first);
+    Picture* b = picture(second);
+    if (!a || !b || a == b || state.session == XR_NULL_HANDLE) return JNI_FALSE;
+    if (first == 0 || second == 0) release_pip_projection();
+    std::swap(*a, *b);
+    return JNI_TRUE;
+}
+
 /** Acquires (and waits for) the next picture image; its GL texture name, 0 on failure. */
 extern "C" JNIEXPORT jint JNICALL
 Java_org_vrpassthroughplayer_plugin_VideoLayerNative_acquireImage(JNIEnv*, jclass, jint slot) {
@@ -910,7 +924,8 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_compositorLimits(JNIEnv* en
 
 namespace {
 struct PipUniform { const char* name; int components; bool integer; };
-// Packed request ABI: 84 common floats (original 43, text count, eight rectangles and opacity) followed by three windows of 16 floats.
+// Packed request ABI: 86 common floats (original 43, text count, eight rectangles, opacity and the eyes' shares) followed by three windows of 16 floats.
+// The order is COMMON in video_pip_compositor.gd. Both sides also read values by position: add new ones at the end, on both.
 constexpr PipUniform pip_common[] = {
     {"video_geometry",1,true}, {"stereo_sbs",1,true}, {"top_bottom",1,true}, {"stereo_half",1,true},
     {"swap_eyes",1,true}, {"viewing_eye",1,true}, {"rotation_degrees",1,true}, {"fisheye_fov",1,false},
@@ -923,7 +938,7 @@ constexpr PipUniform pip_common[] = {
     {"depth_text_count",1,true}, {"depth_text_regions[0]",4,false}, {"depth_text_regions[1]",4,false},
     {"depth_text_regions[2]",4,false}, {"depth_text_regions[3]",4,false}, {"depth_text_regions[4]",4,false},
     {"depth_text_regions[5]",4,false}, {"depth_text_regions[6]",4,false}, {"depth_text_regions[7]",4,false},
-    {"depth_text_weights0",4,false}, {"depth_text_weights1",4,false}
+    {"depth_text_weights0",4,false}, {"depth_text_weights1",4,false}, {"depth_eyes",2,false}
 };
 constexpr PipUniform pip_window[] = {
     {"pip_center",2,false}, {"pip_span",2,false}, {"pip_forward",3,false},
@@ -2369,9 +2384,9 @@ Java_org_vrpassthroughplayer_plugin_VideoLayerNative_drawChroma(JNIEnv* env, jcl
         jboolean external, jfloatArray params, jfloatArray grade) {
     std::lock_guard<std::mutex> lock(mutex);
     Picture* target = picture(slot);
-    if (!target || !target->acquired || texture <= 0 || !params || env->GetArrayLength(params) < 14) return JNI_FALSE;
-    jfloat values[14] = {};
-    env->GetFloatArrayRegion(params, 0, 14, values);
+    if (!target || !target->acquired || texture <= 0 || !params || env->GetArrayLength(params) < 17) return JNI_FALSE;
+    jfloat values[17] = {};
+    env->GetFloatArrayRegion(params, 0, 17, values);
     jfloat grade_values[kGradeAll] = {};
     const bool graded = read_grade(env, grade, grade_values);
     return chroma_layer::draw(target->acquired, target->width, target->height, static_cast<GLuint>(texture),

@@ -1,12 +1,14 @@
 extends RefCounted
 ## List pictures that are not one local file decoded on the spot: the picture that stands for a folder, a
-## picture of a DLNA server, the cover beside the films of a drive (LocalThumbnailPrefetch.kt). One at a time.
+## picture of a DLNA server, the cover beside the films of a drive, the small picture a drive has of a film
+## (LocalThumbnailPrefetch.kt). One at a time.
 const FIRST := 1 << 32
 const MOST := 32*1024*1024
 const COVER := 2*1024*1024
 const Images := preload("res://pcvr/files.gd").IMAGE_EXTENSIONS
 const MediaUri := preload("res://scripts/media_uri.gd")
 var fetch: Callable # as fetch_photo() of the sources
+var fetch_small: Callable # (item, callback({"result","picture"})) -> int: the drive's own small picture
 var fetch_url: Callable # the same for an address a DLNA server named itself
 var children: Callable # (uri of a DLNA folder, how many, callback({"entries"})) -> int
 var _id := FIRST
@@ -19,7 +21,7 @@ var _reply := {}
 static func eligible(item: Dictionary) -> bool:
 	var scheme := str(item.get("uri","")).get_slice("://",0)
 	if item.get("kind")=="folder": return scheme=="dlna" or scheme=="file" and not _place(item.uri).begins_with("//")
-	return item.get("kind")=="image" and scheme in ["dlna","cloud"]
+	return item.get("kind")=="image" and scheme in ["dlna","cloud"] or scheme=="cloud" and item.get("thumb",false)
 
 static func _place(uri: String) -> String:
 	var path := MediaUri.decode_path(uri.trim_prefix("file://"))
@@ -40,6 +42,7 @@ func start(item: Dictionary) -> int:
 		if asked==0: _thread = null
 	elif item.kind=="folder":
 		if limit>0: asked = children.call(item.uri,limit,_listed.bind(id))
+	elif item.get("thumb",false): asked = fetch_small.call(item,_small.bind(id))
 	else:
 		_path = str(item.get("name",item.uri))
 		asked = fetch.call(item.uri,_fetched.bind(id),MOST)
@@ -75,6 +78,25 @@ func _fetched(answer: Dictionary,id: int) -> void:
 	if bytes.is_empty() or _thread.start(_shrink.bind(_path,bytes),Thread.PRIORITY_LOW)!=OK:
 		_thread = null
 		_reply.state = "missing"
+
+## Only "none" says something about the file itself. Anything else is asked for again later.
+func _small(answer: Dictionary,id: int) -> void:
+	if id!=_id or not _busy: return
+	var bytes := Marshalls.base64_to_raw(str(answer.get("picture",""))) if answer.get("result")=="ready" else PackedByteArray()
+	_thread = Thread.new()
+	if bytes.is_empty() or _thread.start(_open_small.bind(bytes),Thread.PRIORITY_LOW)!=OK:
+		_thread = null
+		_reply.state = "missing" if answer.get("result") in ["none","ready"] else "temporary"
+
+## Its size is not the film's, so no facts come with it. Quark's are WebP.
+static func _open_small(bytes: PackedByteArray) -> Dictionary:
+	var image := Image.new()
+	var code := ERR_FILE_UNRECOGNIZED
+	match bytes.slice(0,2).hex_encode():
+		"ffd8": code = image.load_jpg_from_buffer(bytes)
+		"5249": code = image.load_webp_from_buffer(bytes)
+		"8950": code = image.load_png_from_buffer(bytes)
+	return {"jpeg":preload("res://scripts/thumbnail_cache.gd").encode(image)} if code==OK else {}
 
 static func _shrink(path: String,bytes: PackedByteArray) -> Dictionary:
 	return preload("res://scripts/photo_display.gd")._decode({"info":{"path":path},"pc_thumbnail_only":true,"pc_loader":func(): return bytes})

@@ -93,7 +93,11 @@ class WindowFilmTest {
         assertEquals(WindowDepthView(1.5f, .32f, -.2f, false, false, true, 1, false), WindowDepthView.parse(sent))
         assertEquals(false, WindowDepthView.parse(sent.replace("\"cpu\":false", "\"cpu\":false,\"own\":false"))!!.own)
         for (text in listOf(null, "", "{}", """{"depth_view":{"strength":1}}""")) assertNull(WindowDepthView.parse(text))
-        assertEquals(2.5f, WindowDepthView.parse(sent.replace("1.5", "99"))!!.strength, 0f)
+        assertEquals(3f, WindowDepthView.parse(sent.replace("1.5", "99"))!!.strength, 0f)
+        // Which eye moves (depth_eyes.gd): both where an older app says nothing.
+        for ((given, eyes) in listOf(0 to 0, 1 to 1, 2 to 2, 9 to 2))
+            assertEquals(eyes, WindowDepthView.parse(sent.replace("\"cpu\":false", "\"cpu\":false,\"eyes\":$given"))!!.eyes)
+        assertEquals(0, WindowDepthView.parse(sent)!!.eyes)
     }
 
     @Test fun convertedEyeKeepsTheFilmsShape() {

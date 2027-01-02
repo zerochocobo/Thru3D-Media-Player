@@ -26,8 +26,9 @@ func request_decor_stereo(token: int, path: String, key: String, edge: int, stre
 	if not _job.is_empty() or not is_inside_tree() or not _valid_key(key) or path.get_extension().to_lower() not in ["jpg","jpeg","png","webp"]: return false
 	if edge<2 or edge>2048 or not is_finite(strength) or strength<Picture.MIN_STRENGTH or strength>Picture.MAX_STRENGTH: return false
 	var level := roundi(strength*1000.0)
-	_job = {"token":token,"path":path,"key":key,"edge":edge,"strength":level/1000.0,
+	_job = {"token":token,"path":path,"key":key,"edge":edge,"strength":level/1000.0,"eyes":vision.pair.DepthEyes.mode(),
 		"prefix":PREFIX+"%s-%d-%d-"%[key,edge,level]}
+	if _job.eyes: _job.prefix += "%d-"%_job.eyes
 	_idle = 0
 	set_process(true)
 	return true
@@ -107,6 +108,7 @@ func _process(_delta: float) -> void:
 	var shift := clampf(width*0.035,2.0,96.0)*float(_job.strength)/width
 	var params := vision.pair.options(_texture,shift,0.35,0,vision.content,true,_job.edge)
 	params.model = Vector2i.ONE*SIDE
+	params.eyes = _job.eyes
 	if not vision.pair.render(_texture,reply.data,params,_job.token) or not vision.pair.output:
 		_finish(FAILURE)
 		return

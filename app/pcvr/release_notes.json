@@ -2,6 +2,417 @@
   "schema": 1,
   "entries": [
     {
+      "version": "0.20.18",
+      "date": "2027-01-02",
+      "title": {
+        "zh": "倒放、多声道输出与“增强”人像",
+        "zh_Hant": "倒放、多聲道輸出與「增強」人像",
+        "en": "Reverse playback, multichannel sound and finer portraits",
+        "ja": "逆再生、マルチチャンネル出力、高精細な人物モデル",
+        "es": "Reproducción en reversa, sonido multicanal y retratos más detallados",
+        "ko": "역재생, 멀티채널 출력, 더 세밀한 인물",
+        "de": "Rückwärtswiedergabe, Mehrkanalton und feinere Porträts"
+      },
+      "items": [
+        {
+          "id": "modern-colors",
+          "text": {
+            "zh": "现代版新增「烟灰」和「云雾」两款配色。配色与「面板材质」可分别选择，默认仍为「月白」和「实色」。保留已选配色。",
+            "zh_Hant": "現代版新增「煙灰」和「雲霧」兩款配色。配色與「面板材質」可分別選擇，預設仍為「月白」和「實色」。保留已選配色。",
+            "en": "The Modern layout adds Smoke gray and Mist gray. Choose the color and panel material separately. Pearl and Solid remain the defaults. Your saved color is preserved.",
+            "ja": "モダンに「スモークグレー」と「ミストグレー」を追加しました。配色と「パネルの素材」は個別に選べます。初期設定は従来どおり「パール」と「不透明」で、選択済みの配色も維持されます。",
+            "es": "La interfaz moderna añade Gris humo y Gris niebla. Elige el color y el material del panel por separado. Perla y Opaco siguen siendo los valores predeterminados. Se conserva el color elegido.",
+            "ko": "모던 레이아웃에 스모크 그레이와 미스트 그레이를 추가했습니다. 색상과 패널 재질은 따로 선택할 수 있습니다. 기본값은 기존과 같이 펄과 불투명이며 이전에 선택한 색상은 유지됩니다.",
+            "de": "Das moderne Layout bietet jetzt Rauchgrau und Nebelgrau. Farbe und Flächenmaterial lassen sich getrennt wählen. Perle und Deckend bleiben voreingestellt. Deine gespeicherte Farbe bleibt erhalten."
+          }
+        },
+        {
+          "id": "modern-glass",
+          "text": {
+            "zh": "现代版可在「面板材质」中选择「磨砂玻璃」，搭配任意配色。3D 场景中，面板背后的景物会模糊显示。串流透视时和经典版里，面板保持实色。",
+            "zh_Hant": "現代版可在「面板材質」中選擇「磨砂玻璃」，搭配任意配色。3D 場景中，面板後方的景物會模糊顯示。串流透視時和經典版裡，面板維持實色。",
+            "en": "In Modern, choose Frosted glass under Panel material with any color. It blurs the scene behind the panels in 3D environments. Panels stay solid in passthrough over a stream and in Classic.",
+            "ja": "モダンでは「パネルの素材」で「すりガラス」を選び、好きな配色と組み合わせられます。3Dシーンではパネルの背景がぼけます。ストリーミング中のパススルーとクラシックでは、パネルは不透明のままです。",
+            "es": "En la interfaz moderna, elige «Cristal esmerilado» en «Material del panel» con cualquier color. En escenas 3D se difumina el fondo de los paneles. Los paneles siguen opacos en la vista del entorno por streaming y en la interfaz clásica.",
+            "ko": "모던 레이아웃의 패널 재질에서 반투명 유리를 선택해 원하는 색상과 조합할 수 있습니다. 3D 장면에서는 패널 뒤 배경이 흐려집니다. 스트리밍 패스스루와 클래식에서는 패널이 불투명하게 유지됩니다.",
+            "de": "Im modernen Layout kannst du unter „Flächenmaterial“ Milchglas mit jeder Farbe kombinieren. In 3D-Szenen wird der Hintergrund hinter den Flächen weichgezeichnet. Bei Passthrough über Streaming und im klassischen Layout bleiben die Flächen deckend."
+          }
+        },
+        {
+          "id": "pc-reverse-playback",
+          "text": {
+            "zh": "电脑里和 SMB 共享上的视频可以倒放，在播放栏或“更多”里切换。按住握持键和扳机键并下推摇杆可临时倒放，松开恢复。倒放时静音，隐藏字幕和弹幕。",
+            "zh_Hant": "電腦裡和 SMB 共享上的影片可以倒放，在播放列或「更多」裡切換。按住握持鍵和扳機鍵並下推搖桿可暫時倒放，放開恢復。倒放時靜音，隱藏字幕和彈幕。",
+            "en": "Play videos on your PC or an SMB share backwards: turn on Reverse playback on the playback bar or under More. Hold grip + trigger and push the stick down to reverse only while held. Sound, subtitles and on-screen comments are off in reverse.",
+            "ja": "PC内とSMB共有の動画を逆再生できます。再生バーまたは「その他」で切り替えます。グリップとトリガーを押しながらスティックを下に倒すと、その間だけ逆再生します。逆再生中は消音し、字幕と弾幕を非表示にします。",
+            "es": "Reproduce en reversa videos de tu PC o de una carpeta SMB: actívalo en la barra de reproducción o en Más. Mantén agarre + gatillo y empuja el joystick hacia abajo para invertir solo mientras lo mantienes. En reversa no hay sonido, subtítulos ni comentarios.",
+            "ko": "PC와 SMB 공유 폴더의 동영상을 역재생할 수 있습니다. 재생 바나 더 보기에서 켜고 끕니다. 그립과 트리거를 누른 채 스틱을 아래로 밀면 누르는 동안만 역재생합니다. 역재생 중에는 소리, 자막, 화면 댓글이 나오지 않습니다.",
+            "de": "Videos auf dem PC und auf SMB-Freigaben lassen sich rückwärts abspielen: in der Wiedergabeleiste oder unter „Mehr“ einschalten. Halte Grip + Trigger und drücke den Stick nach unten, um nur währenddessen rückwärts abzuspielen. Ton, Untertitel und Kommentare sind dabei aus."
+          }
+        },
+        {
+          "id": "pc-loudspeakers",
+          "text": {
+            "zh": "5.1、7.1 影片可以从电脑接的多声道音箱播放，每个声道从各自的音箱发声。先在 Windows 声音设置里选 5.1 或 7.1，再打开“用 5.1／7.1 音箱播放”。",
+            "zh_Hant": "5.1、7.1 影片可以從電腦接的多聲道喇叭播放，每個聲道由各自的喇叭發聲。先在 Windows 音效設定裡選 5.1 或 7.1，再開啟「用 5.1／7.1 喇叭播放」。",
+            "en": "Play 5.1 and 7.1 films through the speakers connected to your PC, each channel from its own speaker. Choose 5.1 or 7.1 in the Windows sound settings, then turn on “Play through 5.1/7.1 speakers”.",
+            "ja": "5.1／7.1の動画を、PCにつないだマルチチャンネルスピーカーで再生できます。各チャンネルがそれぞれのスピーカーから鳴ります。Windowsのサウンド設定で5.1か7.1を選び、「5.1／7.1 スピーカーで再生」をオンにしてください。",
+            "es": "Reproduce películas 5.1 y 7.1 en los altavoces conectados a tu PC, cada canal en su altavoz. Elige 5.1 o 7.1 en la configuración de sonido de Windows y activa «Reproducir en altavoces 5.1/7.1».",
+            "ko": "5.1/7.1 영상을 PC에 연결한 멀티채널 스피커로 재생할 수 있습니다. 채널마다 해당 스피커에서 소리가 납니다. Windows 소리 설정에서 5.1 또는 7.1을 고른 뒤 ‘5.1/7.1 스피커로 재생’을 켜세요.",
+            "de": "Spiele Filme in 5.1 und 7.1 über die am PC angeschlossenen Lautsprecher ab, jeder Kanal aus seinem eigenen. Wähle 5.1 oder 7.1 in den Windows-Soundeinstellungen und schalte „Über 5.1/7.1-Lautsprecher abspielen“ ein."
+          }
+        },
+        {
+          "id": "pc-portrait-detail",
+          "text": {
+            "zh": "照片转 3D 模型新增“增强”，人物的脸和衣褶更细致。首次使用需下载 115 MB 模型。",
+            "zh_Hant": "照片轉 3D 模型新增「增強」，人物的臉和衣褶更細緻。首次使用需下載 115 MB 模型。",
+            "en": "“Enhanced” is now available when turning a photo into a 3D model, with finer faces and folds of clothing. It downloads a 115 MB model the first time.",
+            "ja": "写真を3Dモデルにするときに「強化」を選べます。人物の顔や服のしわがより細かくなります。初回は115 MBのモデルをダウンロードします。",
+            "es": "Al convertir una foto en modelo 3D ya puedes elegir «Mejorado», con caras y pliegues de ropa más detallados. La primera vez descarga un modelo de 115 MB.",
+            "ko": "사진을 3D 모델로 만들 때 ‘강화’를 선택할 수 있습니다. 얼굴과 옷 주름이 더 세밀해집니다. 처음 사용할 때 115 MB 모델을 내려받습니다.",
+            "de": "Beim Umwandeln eines Fotos in ein 3D-Modell gibt es jetzt „Verstärkt“ mit feineren Gesichtern und Kleiderfalten. Beim ersten Mal wird ein Modell mit 115 MB geladen."
+          }
+        },
+        {
+          "id": "pc-apart-mp4",
+          "text": {
+            "zh": "网盘和服务器上，声音和画面分开存放的 MP4 播放更流畅，减少反复缓冲。",
+            "zh_Hant": "網盤和伺服器上，聲音和畫面分開存放的 MP4 播放更順暢，減少反覆緩衝。",
+            "en": "MP4 files on cloud drives and servers that store picture and sound apart now play more smoothly, with less buffering.",
+            "ja": "クラウドドライブやサーバー上の、映像と音声が離れて保存されたMP4の再生がスムーズになり、バッファリングが減りました。",
+            "es": "Los MP4 de la nube y de servidores que guardan imagen y sonido por separado ahora se reproducen con más fluidez y menos pausas de carga.",
+            "ko": "클라우드와 서버에 있는 MP4 중 영상과 소리가 따로 저장된 파일이 더 매끄럽게 재생되고 버퍼링이 줄었습니다.",
+            "de": "MP4-Dateien auf Cloud-Laufwerken und Servern, in denen Bild und Ton getrennt liegen, laufen flüssiger und puffern seltener."
+          }
+        },
+        {
+          "id": "pc-scene-sides",
+          "text": {
+            "zh": "修复“环绕声”选“跟随场景”时声道错位：人声偏到一侧，左右声音对不上画面。",
+            "zh_Hant": "修正「環繞聲」選「跟隨場景」時聲道錯位：人聲偏到一側，左右聲音與畫面對不上。",
+            "en": "Fixed channels coming from the wrong side when Surround sound was set to “Match the scene”: voices leaned to one ear and left and right did not fit the picture.",
+            "ja": "「サラウンド」を「シーンに合わせる」にしたとき、声が片側に寄り、左右の音が映像と合わない問題を修正しました。",
+            "es": "Corregido: con «Sonido envolvente» en «Según la escena», las voces se iban a un lado y la izquierda y la derecha no coincidían con la imagen.",
+            "ko": "‘서라운드 사운드’를 ‘공간에 맞춤’으로 했을 때 목소리가 한쪽으로 쏠리고 좌우 소리가 화면과 맞지 않던 문제를 고쳤습니다.",
+            "de": "Behoben: Mit „Raumklang“ auf „Nach Szene“ kamen Stimmen von einer Seite, und links und rechts passten nicht zum Bild."
+          }
+        },
+        {
+          "id": "depth-eyes",
+          "text": {
+            "zh": "2D 转 3D 新增「立体变动」，可选择双眼、左眼或右眼。默认双眼各移动一半，单选一只眼时另一眼保留原画。各处设置同步生效。",
+            "zh_Hant": "2D 轉 3D 新增「立體變動」，可選雙眼、左眼或右眼。預設雙眼各移動一半，單選一眼時另一眼保留原始畫面。各處設定同步生效。",
+            "en": "Choose which eye’s image shifts during 2D-to-3D conversion. By default, both eyes share the shift equally. Choose left or right to keep the other eye’s image unchanged. The setting applies across the app.",
+            "ja": "2Dから3Dへの変換で、映像をずらす目を選べます。初期設定では両眼に半分ずつ振り分けます。左目か右目を選ぶと、反対側には元の映像が表示されます。設定はアプリ全体で共通です。",
+            "es": "Elige qué imagen se desplaza al convertir de 2D a 3D. Por defecto, el desplazamiento se reparte entre ambos ojos. Si eliges el izquierdo o el derecho, el otro conserva la imagen original. El ajuste se aplica en toda la aplicación.",
+            "ko": "2D를 3D로 변환할 때 이동할 영상을 선택할 수 있습니다. 기본값은 양쪽 눈에 절반씩 적용합니다. 왼쪽이나 오른쪽을 선택하면 반대쪽은 원본 그대로 표시됩니다. 이 설정은 앱 전체에 적용됩니다.",
+            "de": "Wähle bei der 2D-zu-3D-Konvertierung, welches Bild verschoben wird. Standardmäßig verteilt sich die Verschiebung gleichmäßig auf beide Augen. Bei links oder rechts bleibt das andere Bild unverändert. Die Einstellung gilt für die gesamte App."
+          }
+        },
+        {
+          "id": "depth-strength",
+          "text": {
+            "zh": "视频转 3D 强度默认 100%，常规范围 0%–200%，开启增强后最高 300%。已保存的强度不变，图片上限仍为 200%。",
+            "zh_Hant": "影片轉 3D 強度預設 100%，一般範圍為 0%–200%，開啟增強後最高 300%。已儲存的強度不變，圖片上限仍為 200%。",
+            "en": "Video 3D strength now defaults to 100%. Adjust it from 0% to 200%, or up to 300% with the extended range. Saved settings stay unchanged. Photos still go up to 200%.",
+            "ja": "動画の3D強度は初期値が100%になり、通常は0～200%、強化時は最大300%まで調整できます。保存済みの設定は変わりません。写真の上限は従来どおり200%です。",
+            "es": "La intensidad 3D del video es del 100 % por defecto. Puedes ajustarla del 0 al 200 % o hasta el 300 % con el rango ampliado. Se conservan los ajustes guardados. El límite para fotos sigue siendo del 200 %.",
+            "ko": "동영상 3D 강도의 기본값은 100%입니다. 기본 범위는 0~200%이며 강화 모드에서는 최대 300%까지 조절할 수 있습니다. 저장된 설정은 유지되며 사진은 기존과 같이 최대 200%입니다.",
+            "de": "Die 3D-Stärke für Videos liegt standardmäßig bei 100 %. Sie ist von 0 bis 200 % einstellbar, im erweiterten Bereich bis 300 %. Gespeicherte Werte bleiben erhalten. Für Fotos gilt weiterhin die Obergrenze von 200 %."
+          }
+        },
+        {
+          "id": "tinyasr-languages",
+          "text": {
+            "zh": "「轻量」听写改用 TinyASR，支持 74 种语言，语言包按需下载。「高准确」仍使用 SenseVoice。",
+            "zh_Hant": "「輕量」聽寫改用 TinyASR，支援 74 種語言，語言包按需下載。「高準確」仍使用 SenseVoice。",
+            "en": "Lightweight transcription now uses TinyASR and supports 74 languages. Download language packs as needed. High accuracy mode still uses SenseVoice.",
+            "ja": "軽量の文字起こしがTinyASRに切り替わり、74言語に対応しました。言語パックは必要に応じてダウンロードできます。高精度モードでは引き続きSenseVoiceを使用します。",
+            "es": "La transcripción ligera ahora usa TinyASR y admite 74 idiomas. Descarga los paquetes de idioma que necesites. El modo de alta precisión sigue usando SenseVoice.",
+            "ko": "경량 받아쓰기는 이제 TinyASR을 사용하며 74개 언어를 지원합니다. 필요한 언어 팩을 다운로드하세요. 고정확도 모드는 계속 SenseVoice를 사용합니다.",
+            "de": "Die ressourcenschonende Transkription nutzt jetzt TinyASR und unterstützt 74 Sprachen. Sprachpakete kannst du nach Bedarf herunterladen. Für hohe Genauigkeit wird weiterhin SenseVoice verwendet."
+          }
+        },
+        {
+          "id": "model-downloads",
+          "text": {
+            "zh": "模型下载过慢或失败时会自动切换下载源，接着下载。",
+            "zh_Hant": "模型下載過慢或失敗時會自動切換來源並繼續下載。",
+            "en": "If a model download stalls or fails, it resumes from another source automatically.",
+            "ja": "モデルのダウンロードが遅すぎる場合や失敗した場合は、別の配信元に切り替えて自動で再開します。",
+            "es": "Si la descarga de un modelo va demasiado lenta o falla, se reanuda automáticamente desde otra fuente.",
+            "ko": "모델 다운로드가 너무 느리거나 실패하면 다른 다운로드 경로로 자동 전환해 이어받습니다.",
+            "de": "Wenn ein Modelldownload zu langsam ist oder fehlschlägt, wird er automatisch von einer anderen Quelle fortgesetzt."
+          }
+        },
+        {
+          "id": "cinema-modern-grand-hall",
+          "text": {
+            "zh": "影院的巨幕厅换成更现代的样式和灯光，巨幕厅、宽幕厅、精品厅的栏杆也重新做过。",
+            "zh_Hant": "影院的巨幕廳換成更現代的樣式和燈光，巨幕廳、寬幕廳、精品廳的欄杆也重新做過。",
+            "en": "The Grand hall in the cinema has a more modern look and new lighting, and the railings in the Grand, Scope and Studio halls have been redone.",
+            "ja": "シアターの「大型スクリーン」が、よりモダンな内装と新しい照明になりました。「大型スクリーン」「ワイド」「ミニシアター」の手すりも作り直しました。",
+            "es": "La Gran sala del cine tiene un aspecto más moderno y una iluminación nueva, y se han rehecho las barandillas de Gran sala, Panorámica y Estudio.",
+            "ko": "영화관의 대형관이 더 현대적인 모습과 새로운 조명으로 바뀌었고, 대형관, 와이드관, 스튜디오관의 난간도 새로 만들었습니다.",
+            "de": "Der Große Saal im Kino hat ein moderneres Aussehen und eine neue Beleuchtung. Auch die Geländer in „Großer Saal“, „Breitwand“ und „Studio“ wurden neu gestaltet."
+          }
+        },
+        {
+          "id": "cinema-lights",
+          "text": {
+            "zh": "影院关灯后，即使没有播放影片，也只保留台阶灯和出口灯。",
+            "zh_Hant": "影院關燈後，即使沒有播放影片，也只保留階梯燈和出口燈。",
+            "en": "With cinema lights off, only the step and exit lights stay on, even before playback starts.",
+            "ja": "シアターの照明を消すと、再生前でも足元灯と出口灯だけが点灯します。",
+            "es": "Al apagar las luces del cine, solo quedan encendidas las de los escalones y las salidas, incluso antes de iniciar la reproducción.",
+            "ko": "영화관 조명을 끄면 재생 전에도 계단등과 출구등만 켜져 있습니다.",
+            "de": "Bei ausgeschaltetem Saallicht leuchten auch vor dem Film nur noch die Stufen- und Ausgangsleuchten."
+          }
+        },
+        {
+          "id": "ghost-hands",
+          "text": {
+            "zh": "内置手部模型改为半透明，手指边缘带有轮廓光，手腕逐渐淡出。使用系统手部模型时外观不变。",
+            "zh_Hant": "內建手部模型改為半透明，手指邊緣帶有輪廓光，手腕逐漸淡出。使用系統手部模型時外觀不變。",
+            "en": "The built-in hands are now translucent, with light along the edges of the fingers and a gradual fade at the wrists. System hand models are unchanged.",
+            "ja": "内蔵の手のモデルが半透明になり、指の輪郭が光り、手首に向かって徐々に消えます。システムの手のモデルは変わりません。",
+            "es": "Las manos integradas ahora son translúcidas, con los dedos perfilados por la luz y un degradado en las muñecas. Los modelos del sistema no cambian.",
+            "ko": "내장 손 모델이 반투명해지고 손가락 윤곽에 빛이 더해지며 손목 부분은 서서히 투명해집니다. 시스템 손 모델은 그대로입니다.",
+            "de": "Die integrierten Hände sind jetzt durchscheinend, mit hellen Fingerkonturen und sanft ausgeblendeten Handgelenken. Systemmodelle bleiben unverändert."
+          }
+        },
+        {
+          "id": "stick-seek",
+          "text": {
+            "zh": "在 2D 转 3D、HDR 转 SDR、软解和画中画播放时，轻推摇杆即可快进或后退。开启 AI 透视、字幕朗读或听译时仍在松手后跳转。",
+            "zh_Hant": "在 2D 轉 3D、HDR 轉 SDR、軟體解碼和子母畫面播放時，輕推搖桿即可快轉或倒退。開啟 AI 透視、字幕朗讀或聽譯時仍於放開後跳轉。",
+            "en": "Nudge the stick to seek immediately during 2D-to-3D or HDR-to-SDR conversion, software decoding or picture-in-picture playback. With AI passthrough, subtitle narration or live translation, seeking still waits for release.",
+            "ja": "2Dから3Dへの変換、HDRからSDRへの変換、ソフトウェアデコード、ピクチャーインピクチャーでも、スティックを倒すとすぐに移動します。AIパススルー、字幕読み上げ、音声翻訳中は離した時点で移動します。",
+            "es": "Mueve el joystick para avanzar o retroceder al instante al convertir de 2D a 3D o de HDR a SDR, con decodificación por software o con imagen en imagen. Con visión del entorno por IA, lectura de subtítulos o traducción en directo, el salto se realiza al soltarlo.",
+            "ko": "2D→3D 변환, HDR→SDR 변환, 소프트웨어 디코딩, 화면 속 화면 재생 중에도 스틱을 밀면 바로 탐색합니다. AI 패스스루, 자막 읽기 또는 실시간 통역 중에는 스틱을 놓을 때 이동합니다.",
+            "de": "Bei der 2D-zu-3D- und HDR-zu-SDR-Konvertierung, bei Softwaredekodierung und Bild-in-Bild springst du schon beim Antippen des Sticks vor oder zurück. Bei KI-Passthrough, vorgelesenen Untertiteln oder Live-Übersetzung erfolgt der Sprung weiterhin beim Loslassen."
+          }
+        },
+        {
+          "id": "screen-distance",
+          "text": {
+            "zh": "画面越远，推拉和缩放越快，更容易重新抓住远处的画面。视频和单张图片共用「推远时画面变大」选项，默认关闭。",
+            "zh_Hant": "畫面越遠，推拉和縮放越快，也更容易重新抓住遠處的畫面。影片和單張圖片共用「推遠時畫面變大」選項，預設關閉。",
+            "en": "Distant screens are easier to grab and move or resize faster. Videos and single photos share an option to enlarge the image as you push it away. It’s off by default.",
+            "ja": "遠くの画面をつかみやすくし、遠いほど移動や拡大縮小が速くなります。動画と単一の写真で、遠ざけると画面が大きくなる設定を共有します。初期設定はオフです。",
+            "es": "Las pantallas lejanas son más fáciles de agarrar y se mueven y cambian de tamaño más rápido. Los videos y las fotos individuales comparten la opción de ampliar la imagen al alejarla. Está desactivada por defecto.",
+            "ko": "먼 화면을 더 쉽게 잡을 수 있고 멀수록 이동과 크기 조절이 빨라집니다. 동영상과 단일 사진은 화면을 멀리 밀 때 확대하는 옵션을 공유합니다. 기본값은 꺼짐입니다.",
+            "de": "Entfernte Bildschirme lassen sich leichter greifen und schneller verschieben oder skalieren. Videos und einzelne Fotos teilen sich eine Option zum Vergrößern beim Wegschieben. Sie ist standardmäßig deaktiviert."
+          }
+        },
+        {
+          "id": "chosen-preview",
+          "text": {
+            "zh": "播放或暂停时，可把当前画面设为预览图。现代版可从「更多」操作或将按钮加入播放栏，两种界面都能绑定握持键＋扳机键。服务器海报、投屏、网页接管和光盘菜单不支持。",
+            "zh_Hant": "播放或暫停時，可將目前畫面設為預覽圖。現代版可從「更多」操作或將按鈕加入播放列，兩種介面都能綁定握把鍵＋扳機鍵。伺服器海報、投放、網頁接管和光碟選單不支援。",
+            "en": "Set the current frame as the thumbnail during playback or pause. In Modern, use More or add the button to the playback bar. Both layouts support a grip + trigger shortcut. Unavailable for server posters, casting, web videos opened in the player and disc menus.",
+            "ja": "再生中や一時停止中の映像をサムネイルに設定できます。モダンでは「その他」から選ぶか再生バーに追加できます。どちらのレイアウトでもグリップ＋トリガーに割り当てられます。サーバーのポスター、キャスト、プレーヤーで開いたウェブ動画、ディスクメニューは対象外です。",
+            "es": "Usa el fotograma actual como miniatura durante la reproducción o en pausa. En la interfaz moderna, abre «Más» o añade el botón a la barra de reproducción. Ambas interfaces admiten el atajo de agarre + gatillo. No se aplica a pósteres del servidor, transmisiones recibidas, videos web ni menús de disco.",
+            "ko": "재생 중이나 일시 정지 상태에서 현재 화면을 미리보기로 지정할 수 있습니다. 모던 화면에서는 더보기에서 선택하거나 재생 바에 버튼을 추가하세요. 두 레이아웃 모두 그립 + 트리거에 지정할 수 있습니다. 서버 포스터, 캐스팅, 플레이어로 연 웹 동영상과 디스크 메뉴는 제외됩니다.",
+            "de": "Lege bei laufender oder pausierter Wiedergabe das aktuelle Bild als Vorschaubild fest. Im modernen Layout findest du die Funktion unter „Mehr“ oder als Taste für die Wiedergabeleiste. Beide Layouts unterstützen Grifftaste + Trigger. Ausgenommen sind Serverposter, Casting, im Player geöffnete Webvideos und Disc-Menüs."
+          }
+        },
+        {
+          "id": "preview-history",
+          "text": {
+            "zh": "清空播放记录会清除观看进度，保留预览图。清理缓存可移除自动预览图。自选图片可用「恢复自动预览图」移除，清除对应的逐片配置也会移除。",
+            "zh_Hant": "清空播放記錄會清除觀看進度，保留預覽圖。清理快取可移除自動預覽圖。自選圖片可用「恢復自動預覽圖」移除，清除對應的個別影片設定也會移除。",
+            "en": "Clearing playback history removes progress but keeps thumbnails. Clear the cache to remove automatic thumbnails. To remove a custom thumbnail, restore the automatic one or clear the video's individual settings.",
+            "ja": "再生履歴を消去すると再生位置は消えますが、サムネイルは残ります。自動生成画像はキャッシュの削除で消せます。自分で選んだ画像は自動設定に戻すか、その動画の個別設定を消去すると削除されます。",
+            "es": "Al borrar el historial se elimina el progreso y se conservan las miniaturas. Borra la caché para eliminar las automáticas. Para quitar una personalizada, restaura la automática o borra los ajustes del video.",
+            "ko": "재생 기록을 지우면 진행 상황은 삭제되고 미리보기는 유지됩니다. 캐시를 지우면 자동 미리보기가 삭제됩니다. 직접 지정한 이미지는 자동 미리보기로 복원하거나 해당 동영상 설정을 지우면 삭제됩니다.",
+            "de": "Beim Löschen des Verlaufs wird der Fortschritt gelöscht, Vorschaubilder bleiben erhalten. Leere den Cache für automatische Bilder. Eigene Bilder entfernst du, indem du die automatische Vorschau wiederherstellst oder die Einstellungen des Videos löschst."
+          }
+        },
+        {
+          "id": "resolution-badges",
+          "text": {
+            "zh": "文件夹网格里的影片卡片新增 4K、8K 等清晰度标记。VR 视频按整幅宽度计算，全宽左右格式的平面 3D 视频按单眼计算。",
+            "zh_Hant": "資料夾網格中的影片卡片新增 4K、8K 等解析度標記。VR 影片依整幅寬度計算，全寬左右格式的平面 3D 影片依單眼計算。",
+            "en": "Video cards in the folder grid now show labels such as 4K and 8K. VR videos use the full frame width. Flat full side-by-side 3D videos use the width per eye.",
+            "ja": "フォルダーのグリッドに4Kや8Kなどの解像度を表示します。VR動画では映像全体の幅、平面のフルサイドバイサイド3D動画では片目分の幅を使います。",
+            "es": "Las tarjetas de video en la cuadrícula muestran etiquetas como 4K y 8K. Se usa el ancho total en videos de VR y el ancho por ojo en videos 3D planos en paralelo de ancho completo.",
+            "ko": "폴더 격자의 동영상 카드에 4K, 8K 등의 해상도가 표시됩니다. VR 동영상은 전체 너비, 평면 풀 SBS 3D 영상은 한쪽 눈의 너비를 기준으로 합니다.",
+            "de": "Videokarten im Ordnerraster zeigen Angaben wie 4K und 8K. Bei VR-Videos zählt die gesamte Bildbreite, bei flachen 3D-Videos im Full-SBS-Format die Breite pro Auge."
+          }
+        },
+        {
+          "id": "pc-auto-preview",
+          "text": {
+            "zh": "没有封面的影片，预览图遇到黑屏或片头标志时，会改取片长 35%、50% 处的画面。",
+            "zh_Hant": "沒有封面的影片，預覽圖遇到黑畫面或片頭標誌時，會改取片長 35%、50% 處的畫面。",
+            "en": "For videos without covers, a black frame or an opening logo is no longer used as the preview picture. Frames at 35% and 50% of the running time are tried instead.",
+            "ja": "カバーのない動画で、サムネイルが黒い画面や冒頭のロゴになる場合は、再生時間の35%、50%の位置の映像を使います。",
+            "es": "En videos sin portada, si la miniatura sale negra o con un logotipo inicial, se usa un fotograma del 35 % o el 50 % de la duración.",
+            "ko": "표지가 없는 동영상의 미리보기가 검은 화면이나 시작 로고일 때는 재생 시간의 35%, 50% 지점 화면을 사용합니다.",
+            "de": "Zeigt die Vorschau eines Videos ohne Cover nur Schwarz oder ein Startlogo, wird ein Bild bei 35 % oder 50 % der Laufzeit verwendet."
+          }
+        },
+        {
+          "id": "photo-direct",
+          "text": {
+            "zh": "沉浸图片选择「原位直切」时，等新图准备好再直接替换，不显示占位图或过渡动画。",
+            "zh_Hant": "沉浸圖片選擇「原位直切」時，會等新圖準備好再直接替換，不顯示預留圖或轉場動畫。",
+            "en": "Direct switching keeps the current immersive photo in place until the next one is ready, with no placeholder or animation.",
+            "ja": "没入型写真の直接切り替えでは、次の写真が準備できるまで現在の写真を表示し、仮画像やアニメーションを挟まずに切り替えます。",
+            "es": "El cambio directo mantiene la foto inmersiva actual hasta que la siguiente esté lista, sin imágenes provisionales ni animaciones.",
+            "ko": "몰입형 사진을 바로 전환할 때 다음 사진이 준비될 때까지 현재 사진을 유지합니다. 임시 이미지나 전환 애니메이션은 표시하지 않습니다.",
+            "de": "Beim direkten Wechsel bleibt das aktuelle immersive Foto sichtbar, bis das nächste bereit ist. Platzhalter und Animationen entfallen."
+          }
+        },
+        {
+          "id": "photo-rays",
+          "text": {
+            "zh": "单张平面图片和沉浸图片在菜单收起时隐藏手、手柄和射线。看平面图片时按一下握持键即可显示。",
+            "zh_Hant": "單張平面圖片和沉浸圖片在選單收起時隱藏手、控制器和射線。看平面圖片時按一下握持鍵即可顯示。",
+            "en": "When viewing a single flat or immersive photo, hands, controllers and rays disappear with the menu. Press grip to show them again on flat photos.",
+            "ja": "平面写真や没入型写真を1枚ずつ見るとき、メニューを閉じると手、コントローラー、光線が消えます。平面写真ではグリップを押すと再表示できます。",
+            "es": "Al cerrar el menú en una foto individual plana o inmersiva se ocultan las manos, los mandos y los rayos. En fotos planas, pulsa el botón de agarre para volver a mostrarlos.",
+            "ko": "일반 사진이나 몰입형 사진을 한 장씩 볼 때 메뉴를 닫으면 손, 컨트롤러, 광선이 숨겨집니다. 일반 사진에서는 그립 버튼을 누르면 다시 나타납니다.",
+            "de": "Bei einzelnen flachen oder immersiven Fotos verschwinden Hände, Controller und Strahlen mit dem Menü. Bei flachen Fotos blendest du sie mit der Grifftaste wieder ein."
+          }
+        },
+        {
+          "id": "photo-cache",
+          "text": {
+            "zh": "沉浸图片会预读前后两张。看过的 SMB、网盘、媒体服务器和 DLNA 图片可在电脑上缓存原图，默认上限 2 GB，可调整或关闭，遵循播放记录隐私设置。",
+            "zh_Hant": "沉浸圖片會預先載入前後各一張。看過的 SMB、網路硬碟、媒體伺服器和 DLNA 圖片可在電腦上快取原圖，預設上限 2 GB，可調整或關閉，並遵循播放記錄隱私設定。",
+            "en": "Immersive photos preload in both directions. Originals viewed over SMB, cloud drives, media servers or DLNA can be cached on this PC. Adjust or disable the default 2 GB cache. Playback history privacy settings apply.",
+            "ja": "没入型写真の前後の画像を先読みします。SMB、クラウド、メディアサーバー、DLNAで見た写真の原本をこの PC にキャッシュできます。上限は初期設定で2 GBで、変更や無効化が可能です。再生履歴のプライバシー設定に従います。",
+            "es": "Se precargan las fotos inmersivas anterior y siguiente. La PC puede guardar en caché los originales vistos por SMB, nube, servidores multimedia o DLNA. Puedes ajustar el límite de 2 GB o desactivar la caché. Se respeta la privacidad del historial.",
+            "ko": "이전과 다음 몰입형 사진을 미리 불러옵니다. SMB, 클라우드, 미디어 서버, DLNA로 본 원본 사진을 PC에 캐시할 수 있습니다. 기본 한도인 2GB를 변경하거나 캐시를 끌 수 있습니다. 재생 기록의 개인정보 설정이 적용됩니다.",
+            "de": "Das vorherige und nächste immersive Foto werden vorgeladen. Originale von SMB, Cloud-Speichern, Medienservern und DLNA lassen sich auf dem PC zwischenspeichern. Das Limit von 2 GB ist anpassbar, der Cache abschaltbar. Die Datenschutzeinstellungen des Wiedergabeverlaufs gelten auch hier."
+          }
+        },
+        {
+          "id": "pc-wide-subtitles",
+          "text": {
+            "zh": "修复裁掉黑边的宽银幕影片中图形字幕被压扁的问题。",
+            "zh_Hant": "修正裁掉黑邊的寬銀幕影片中圖形字幕被壓扁的問題。",
+            "en": "Fixed squashed bitmap subtitles on widescreen films with their black bars cropped off.",
+            "ja": "黒帯を切り取ったワイドスクリーン映画で、画像字幕がつぶれて表示される問題を修正しました。",
+            "es": "Se corrigió la deformación de los subtítulos de imagen en películas panorámicas sin barras negras.",
+            "ko": "검은 띠를 잘라낸 와이드스크린 영화에서 이미지 자막이 눌려 보이는 문제를 수정했습니다.",
+            "de": "Gestauchte Bilduntertitel bei Breitbildfilmen ohne schwarze Balken wurden korrigiert."
+          }
+        },
+        {
+          "id": "server-filters",
+          "text": {
+            "zh": "媒体服务器筛选列表新增「应用」。选好标签、类型等条件后可直接应用，返回上一页也会保留选择。",
+            "zh_Hant": "媒體伺服器篩選清單新增「套用」。選好標籤、類型等條件後可直接套用，返回上一頁也會保留選擇。",
+            "en": "Apply tags, genres and other filters directly from the media server filter list. Going back now keeps your selections.",
+            "ja": "メディアサーバーの絞り込み一覧からタグやジャンルなどを直接適用できます。前の画面に戻っても選択が残ります。",
+            "es": "Aplica etiquetas, géneros y otros filtros desde la lista del servidor multimedia. Al volver atrás se conservan tus selecciones.",
+            "ko": "미디어 서버 필터 목록에서 태그, 장르 등을 바로 적용할 수 있습니다. 이전 화면으로 돌아가도 선택이 유지됩니다.",
+            "de": "Tags, Genres und andere Filter lassen sich direkt in der Filterliste des Medienservers anwenden. Beim Zurückgehen bleibt die Auswahl erhalten."
+          }
+        },
+        {
+          "id": "stash-files",
+          "text": {
+            "zh": "Stash 同一影片的多个文件可分别播放，分集可连播。播放其他文件时会临时更换服务器主文件，正常结束后恢复。应用被强制关闭时可能无法恢复。",
+            "zh_Hant": "Stash 同一影片的多個檔案可分別播放，分集可連播。播放其他檔案時會暫時更換伺服器主檔案，正常結束後恢復。強制關閉應用程式時可能無法恢復。",
+            "en": "Choose among files for the same Stash video or play parts in sequence. Playing another file temporarily changes the primary file on the server. It is restored after normal playback, but a forced exit can leave it changed.",
+            "ja": "Stashで同じ動画の別ファイルを選択したり、分割された動画を連続再生したりできます。別のファイルの再生中はサーバーのメインファイルが一時的に変わります。通常終了で元に戻りますが、強制終了すると戻らない場合があります。",
+            "es": "Elige entre varios archivos de un video de Stash o reproduce sus partes en orden. Reproducir otro archivo cambia temporalmente el principal en el servidor. Se restaura al finalizar normalmente, pero un cierre forzado puede impedirlo.",
+            "ko": "Stash에서 같은 동영상의 다른 파일을 선택하거나 분할 영상을 이어 볼 수 있습니다. 다른 파일을 재생하면 서버의 기본 파일이 일시적으로 바뀝니다. 정상 종료 시 복원되지만 강제 종료하면 복원되지 않을 수 있습니다.",
+            "de": "Wähle zwischen mehreren Dateien eines Stash-Videos oder spiele Teile nacheinander ab. Dafür wechselt der Player vorübergehend die Hauptdatei auf dem Server. Bei normalem Beenden wird sie zurückgesetzt, bei erzwungenem Beenden möglicherweise nicht."
+          }
+        },
+        {
+          "id": "stash-library",
+          "text": {
+            "zh": "Stash 新增合集、最近播放和演员收藏。续播使用本机与服务器中较新的进度。服务器已生成预览的影片还可显示动态封面和进度条预览图。",
+            "zh_Hant": "Stash 新增合集、最近播放和演員收藏。續播採用本機與伺服器中較新的進度。伺服器已產生預覽的影片還可顯示動態封面和進度列預覽圖。",
+            "en": "Stash adds collections, recent videos and favorite performers. Resume from the newer position saved locally or on the server. Animated covers and seek previews appear when generated by Stash.",
+            "ja": "Stashでコレクション、最近の再生、お気に入りの出演者に対応しました。端末とサーバーの新しい方の位置から再開します。Stashで生成済みの動画には動くカバーやシークプレビューも表示されます。",
+            "es": "Stash incorpora colecciones, videos recientes y artistas favoritos. Se reanuda desde la posición más reciente del dispositivo o del servidor. Se muestran portadas animadas y vistas previas al avanzar si Stash las ha generado.",
+            "ko": "Stash에 컬렉션, 최근 재생, 즐겨찾는 출연자가 추가됩니다. 기기와 서버 중 더 최근에 저장된 위치에서 이어 봅니다. Stash에서 생성한 움직이는 표지와 탐색 미리보기도 표시됩니다.",
+            "de": "Stash bietet Sammlungen, zuletzt abgespielte Videos und favorisierte Darsteller. Die neuere lokale oder auf dem Server gespeicherte Position gilt fürs Fortsetzen. Animierte Cover und Zeitleistenvorschauen erscheinen, sofern Stash sie erzeugt hat."
+          }
+        },
+        {
+          "id": "pc-pointing",
+          "text": {
+            "zh": "滑杆、重置按钮和分段选项被指到时更容易看清。修复图片「立体效果」面板内容超出边界的问题。",
+            "zh_Hant": "滑桿、重設按鈕和分段選項被指到時更容易看清。修正圖片「立體效果」面板內容超出邊界的問題。",
+            "en": "Sliders, reset buttons and segmented controls are easier to see when pointed at. Fixed content overflowing the photo 3D effects panel.",
+            "ja": "スライダー、リセットボタン、切り替え項目を指したときの強調表示を見やすくしました。写真の立体効果パネルから内容がはみ出す問題も修正しました。",
+            "es": "Los controles deslizantes, botones de restablecimiento y opciones segmentadas se ven mejor al apuntarlos. Se corrigió el desbordamiento del panel de efectos 3D de las fotos.",
+            "ko": "슬라이더, 초기화 버튼, 구분된 옵션을 가리킬 때 강조 표시가 더 잘 보입니다. 사진 입체 효과 패널의 내용이 잘리는 문제도 수정했습니다.",
+            "de": "Regler, Zurücksetzen-Schaltflächen und Auswahlfelder sind beim Anvisieren deutlicher hervorgehoben. Die Inhalte der 3D-Einstellungen für Fotos passen wieder ins Bedienfeld."
+          }
+        },
+        {
+          "id": "danmaku-reopen",
+          "text": {
+            "zh": "切换画质或开关 2D 转 3D 时，同一影片的弹幕会继续播放，无需重新加载。弹幕换源页新增最近搜索，清除播放记录时一并清除。",
+            "zh_Hant": "切換畫質或開關 2D 轉 3D 時，同一影片的彈幕會繼續播放，不必重新載入。彈幕來源頁新增最近搜尋，清除播放記錄時會一併清除。",
+            "en": "On-screen comments keep playing without reloading when you change video quality or toggle 2D-to-3D. Recent searches appear in the comment source selector and are cleared with playback history.",
+            "ja": "画質や2Dから3Dへの変換を切り替えても、同じ動画の弾幕は再読み込みせずに流れ続けます。弾幕の取得先に最近の検索を追加しました。再生履歴と一緒に消去できます。",
+            "es": "Los comentarios siguen en pantalla sin recargarse al cambiar la calidad o activar o desactivar la conversión 3D. Las búsquedas recientes aparecen al elegir la fuente de comentarios y se borran con el historial de reproducción.",
+            "ko": "화질을 바꾸거나 2D→3D 변환을 켜고 꺼도 화면 댓글이 다시 로드되지 않고 계속 표시됩니다. 댓글 출처 선택에 최근 검색이 추가되며 재생 기록과 함께 삭제됩니다.",
+            "de": "Beim Ändern der Bildqualität oder Umschalten der 3D-Konvertierung laufen Kommentare ohne Neuladen weiter. Die Quellenauswahl zeigt letzte Suchanfragen an. Sie werden mit dem Wiedergabeverlauf gelöscht."
+          }
+        },
+        {
+          "id": "web-comments",
+          "text": {
+            "zh": "用播放器接管的网页视频也能搜索弹幕。只有标题能识别出集数时才自动匹配。私密窗口不自动搜索，也不保存搜索记录。",
+            "zh_Hant": "用播放器接管的網頁影片也能搜尋彈幕。只有標題能辨識出集數時才自動比對。私密視窗不自動搜尋，也不儲存搜尋記錄。",
+            "en": "Search for on-screen comments on web videos opened in the player. Automatic matching requires an episode number in the title. Private windows skip automatic searches and do not save searches.",
+            "ja": "プレーヤーで開いたウェブ動画でも弾幕を検索できます。タイトルから話数が分かる場合のみ自動で照合します。プライベートウィンドウでは自動検索も検索履歴の保存も行いません。",
+            "es": "Busca comentarios para videos web abiertos en el reproductor. La búsqueda automática requiere un número de episodio en el título. Las ventanas privadas no buscan automáticamente ni guardan búsquedas.",
+            "ko": "플레이어로 연 웹 동영상에서도 화면 댓글을 검색할 수 있습니다. 제목에서 회차를 확인할 수 있을 때만 자동으로 연결합니다. 비공개 창에서는 자동 검색을 하지 않고 검색 기록도 저장하지 않습니다.",
+            "de": "Bei Webvideos im Player kannst du nach Kommentaren suchen. Die automatische Zuordnung erfordert eine Folgenummer im Titel. Private Fenster suchen nicht automatisch und speichern keine Suchanfragen."
+          }
+        },
+        {
+          "id": "pikpak-time",
+          "text": {
+            "zh": "PikPak 文件夹可按修改时间排序。超过 1000 项时仍按网盘返回的顺序显示。",
+            "zh_Hant": "PikPak 資料夾可依修改時間排序。超過 1000 項時仍依雲端硬碟傳回的順序顯示。",
+            "en": "Sort PikPak folders by modification time. Folders with over 1,000 items keep the order returned by PikPak.",
+            "ja": "PikPakのフォルダー内を更新日時順に並べ替えられます。1,000件を超える場合はPikPakの順序を維持します。",
+            "es": "Ordena el contenido de las carpetas de PikPak por fecha de modificación. Si hay más de 1000 elementos, se mantiene el orden de PikPak.",
+            "ko": "PikPak 폴더 내용을 수정 시간순으로 정렬할 수 있습니다. 항목이 1,000개를 넘으면 PikPak의 순서가 유지됩니다.",
+            "de": "Sortiere Ordnerinhalte bei PikPak nach Änderungszeit. Bei mehr als 1.000 Einträgen bleibt die Reihenfolge von PikPak erhalten."
+          }
+        },
+        {
+          "id": "cloud-delete-wait",
+          "text": {
+            "zh": "在 115 等网盘删除文件时，打开同一账号下的其他文件夹会提示正在等待加载，避免误以为文件夹为空。",
+            "zh_Hant": "在 115 等網路硬碟刪除檔案時，開啟同一帳號下的其他資料夾會提示正在等待載入，以免誤以為資料夾是空的。",
+            "en": "When deleting files on cloud drives such as 115, other folders on the same account show a waiting message while loading instead of looking empty.",
+            "ja": "115などのクラウドでファイルを削除中に同じアカウントの別のフォルダーを開くと、空に見えないよう読み込み待ちの案内が表示されます。",
+            "es": "Al eliminar archivos en servicios como 115, las demás carpetas de la misma cuenta muestran un aviso de espera mientras se cargan para que no parezcan vacías.",
+            "ko": "115 등 클라우드 드라이브에서 파일을 삭제하는 동안 같은 계정의 다른 폴더를 열면 빈 폴더로 보이지 않도록 로딩 대기 안내가 표시됩니다.",
+            "de": "Beim Löschen von Dateien auf Cloud-Speichern wie 115 zeigen andere Ordner desselben Kontos beim Laden einen Wartehinweis, damit sie nicht leer erscheinen."
+          }
+        },
+        {
+          "id": "server-retry",
+          "text": {
+            "zh": "媒体服务器提示请求过于频繁时，获取播放地址会自动重试。SMB 连接失败时会区分电脑无响应、共享不存在和文件无权读取。",
+            "zh_Hant": "媒體伺服器提示請求過於頻繁時，取得播放網址會自動重試。SMB 連線失敗時會區分電腦無回應、共用不存在和無權讀取檔案。",
+            "en": "The player retries requests for video links when a media server rate-limits them. SMB messages distinguish an unresponsive computer, a missing share and denied file access.",
+            "ja": "メディアサーバーがリクエストを制限すると、再生URLの取得を再試行します。SMBではパソコンの無応答、共有先の不在、読み取り権限の不足を区別して表示します。",
+            "es": "Si el servidor multimedia limita las solicitudes, se reintenta obtener el enlace del video. SMB distingue entre equipo sin respuesta, recurso compartido inexistente y acceso denegado al archivo.",
+            "ko": "미디어 서버의 요청 제한으로 재생 주소를 가져오지 못하면 자동으로 재시도합니다. SMB 오류는 컴퓨터 응답 없음, 공유 누락, 파일 읽기 권한 없음으로 구분해 안내합니다.",
+            "de": "Bei zu vielen Anfragen an einen Medienserver ruft der Player den Videolink erneut ab. SMB-Meldungen unterscheiden zwischen fehlender Antwort, nicht vorhandener Freigabe und verweigertem Dateizugriff."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.20.17",
       "date": "2027-01-01",
       "title": {

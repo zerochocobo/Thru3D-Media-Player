@@ -118,10 +118,10 @@ internal data class WindowBookFile(val uri: String, val name: String, val path: 
 }
 
 /** What goes back to the immersive app: the film and the book this window had last, either may be missing, and where
- *  the [books] read here before that one stopped. */
-internal data class WindowLeft(val film: WindowFilm? = null, val book: JSONObject? = null, val books: JSONArray = JSONArray()) {
-    val empty get() = film == null && book == null && books.length() == 0
-    fun json(): String = JSONObject(film?.json() ?: "{}").apply { book?.let { put("book", it) }; if (books.length() > 0) put("books", books) }.toString()
+ *  the [books] read here before that one stopped. [eyes]: the eye chosen here to move in 2D to 3D, for the whole app. */
+internal data class WindowLeft(val film: WindowFilm? = null, val book: JSONObject? = null, val books: JSONArray = JSONArray(), val eyes: Int? = null) {
+    val empty get() = film == null && book == null && books.length() == 0 && eyes == null
+    fun json(): String = JSONObject(film?.json() ?: "{}").apply { book?.let { put("book", it) }; if (books.length() > 0) put("books", books); eyes?.let { put("depth_eyes", it) } }.toString()
 
     /** Read once. The immersive app may still have to start before it can read this. */
     fun leave(directory: File, now: Long) {
@@ -145,7 +145,8 @@ internal data class WindowLeft(val film: WindowFilm? = null, val book: JSONObjec
             val fresh = now - left.optLong("at") in 0..FRESH_MS
             val book = left.optJSONObject("book")
             if (!fresh) book?.put("open", false)?.put("reading", false)
-            return WindowLeft(film?.copy(open = film.open && fresh), book, left.optJSONArray("books") ?: JSONArray()).let { if (it.empty) "" else it.json() }
+            return WindowLeft(film?.copy(open = film.open && fresh), book, left.optJSONArray("books") ?: JSONArray(),
+                left.optInt("depth_eyes", -1).takeIf { it in 0..2 }).let { if (it.empty) "" else it.json() }
         }
     }
 }

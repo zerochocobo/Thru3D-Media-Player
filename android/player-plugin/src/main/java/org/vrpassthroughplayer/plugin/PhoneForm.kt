@@ -29,6 +29,7 @@ internal class PhoneForm(private val clock: () -> Long = System::currentTimeMill
     private var note = ""
     private var submit = ""
     private var done = ""
+    private var steps = emptyList<Pair<String, String>>()
     private var fields = emptyList<Field>()
     private var until = 0L
     private var misses = 0
@@ -54,6 +55,8 @@ internal class PhoneForm(private val clock: () -> Long = System::currentTimeMill
         }
         require(fields.map { it.id }.toSet().size == fields.size)
         title = spec.optString("title").take(80); note = spec.optString("note").take(300)
+        val told = spec.optJSONArray("steps") ?: JSONArray()
+        steps = (0 until told.length().coerceAtMost(8)).map { told.getJSONObject(it).let { step -> step.optString("text").take(300) to step.optString("copy").take(400) } }
         submit = spec.optString("submit", "Save").take(40); done = spec.optString("done", "Saved").take(200)
         code = (1..4).map { ALPHABET[random.nextInt(ALPHABET.length)] }.joinToString("")
         until = clock() + OPEN_MS; misses = 0; values = null; state = "waiting"
@@ -94,6 +97,16 @@ internal class PhoneForm(private val clock: () -> Long = System::currentTimeMill
     private fun form(): String {
         val out = StringBuilder()
         if (note.isNotEmpty()) out.append("<p class=note>").append(escape(note)).append("</p>")
+        if (steps.isNotEmpty()) {
+            out.append("<ol>")
+            for ((text, copy) in steps) {
+                out.append("<li>").append(escape(text))
+                if (copy.startsWith("https://")) out.append("<br><a target=_blank rel=noreferrer href=\"").append(escape(copy)).append("\">").append(escape(copy)).append("</a>")
+                else if (copy.isNotEmpty()) out.append("<code>").append(escape(copy)).append("</code>")
+                out.append("</li>")
+            }
+            out.append("</ol>")
+        }
         out.append("<form method=post autocomplete=off>")
         for (field in fields) {
             out.append("<label>").append(escape(field.label))
@@ -212,6 +225,8 @@ internal class PhoneForm(private val clock: () -> Long = System::currentTimeMill
             "input,select,textarea{display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:11px;font:inherit;color:#e8eaed;" +
             "background:#22262c;border:1px solid #3a4049;border-radius:8px}button{margin-top:24px;width:100%;padding:13px;font:inherit;" +
             "font-weight:600;color:#10131a;background:#7fd0ff;border:0;border-radius:8px}.note{color:#aab0b8;font-size:14px}.ok{font-size:18px}" +
+            "ol{margin:0;padding-left:22px}li{margin:12px 0}a{color:#7fd0ff;overflow-wrap:anywhere}" +
+            "code{display:block;margin-top:6px;padding:10px;background:#22262c;border-radius:8px;font-size:14px;overflow-wrap:anywhere;user-select:all}" +
             "</style></head><body><main><h1>${escape(title)}</h1>$content</main></body></html>"
     }
 }

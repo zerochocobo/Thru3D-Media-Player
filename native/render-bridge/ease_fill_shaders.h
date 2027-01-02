@@ -284,6 +284,7 @@ uniform vec2 lifted_size;
 uniform vec2 uv_scale;
 uniform ivec2 size;         // eye width/height of the pair
 uniform float shift;        // eye-width fraction between nearest and farthest
+uniform vec2 eyes;          // each eye's share of half of it (quest::EyeShares): 0 shows the picture as it is
 uniform float convergence;
 uniform vec2 source_size;
 uniform vec4 trim;
@@ -333,7 +334,7 @@ float find(vec2 shown, int view, float side, float k) {
             if (abs(q2 - q) <= px) { front = u.a; best = q2; flag = u.b; }
         }
         float j = side > 0.0 ? floor(pa / tx - 0.5) + 1.0 : ceil(pa / tx - 0.5) - 1.0;
-        for (int i = 0; i < 64; ++i) {
+        for (int i = 0; i < 96; ++i) { // the whole parallax of one eye at 300 %, 3840 wide: 68 columns
             p.x = (j + side * float(i) + 0.5) * tx;
             bool last = (p.x - far) * side >= 0.0;
             if (last) p.x = far;
@@ -384,7 +385,7 @@ void main() {
     }
     int view = o.x >= size.x ? 1 : 0;
     vec2 shown = vec2((float(o.x - view * size.x) + 0.5) / float(size.x), (float(o.y) + 0.5) / float(size.y));
-    float side = view == 0 ? 1.0 : -1.0, k = shift * 0.5;
+    float side = view == 0 ? 1.0 : -1.0, own = view == 0 ? eyes.x : eyes.y, k = shift * 0.5 * own;
     // What is shown is the crossing whose own near (not its lifted near) is highest: a far texel lifted to
     // follow one near thing into its hole still stands behind any other near thing it meets there.
     // pa: where a surface as near as the highest lifted near in reach would be read; nothing is read from
@@ -398,7 +399,8 @@ void main() {
     rows = (vec2(base, base + (row > base ? 1.0 : -1.0)) + 0.5) / lifted_size.y;
     line = shown.y;
     map_row = rows.x;
-    float x = find(shown, view, side, k);
+    found_near = found_flag = found_fold = other = share = 0.0;
+    float x = own > 0.0 ? find(shown, view, side, k) : shown.x;
 #ifdef PRECISE
     // The second pass, drawn only on the texels the first marked (depth test): beside a fold, or beside
     // a contour along the rows. There the fold's cut is placed by the near map itself (in find), the

@@ -101,11 +101,21 @@ func cursorDirectory(c *gin.Context) {
 		cloudListError(c, "directory.list", err)
 		return
 	}
-	items := make([]gin.H, 0, len(page.objects))
-	for _, obj := range page.objects {
-		items = append(items, gin.H{"name": obj.GetName(), "id": obj.GetID(), "is_dir": obj.IsDir(), "size": obj.GetSize(), "modified_ms": cloudModified(obj)})
-	}
+	items := directoryRows(storage, page.objects)
 	c.JSON(200, gin.H{"code": 200, "data": gin.H{"content": items, "total": page.total, "next_offset": page.next, "folder_id": req.FolderID, "cache_hit": page.cacheHit}})
+}
+
+func directoryRows(storage driver.Driver, objects []model.Obj) []gin.H {
+	items := make([]gin.H, 0, len(objects))
+	pictures := rememberThumbnails(storage, objects)
+	for _, obj := range objects {
+		item := gin.H{"name": obj.GetName(), "id": obj.GetID(), "is_dir": obj.IsDir(), "size": obj.GetSize(), "modified_ms": cloudModified(obj)}
+		if pictures[obj.GetID()] {
+			item["thumb"] = true
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 func readCursorDirectory(ctx context.Context, storage driver.Driver, native cursorCloudDriver, mount, remote, folderID string, offset int, order string, refresh bool, requestedSize ...int) (cursorCloudPage, error) {
@@ -172,7 +182,9 @@ func readCursorDirectory(ctx context.Context, storage driver.Driver, native curs
 	var next string
 	var total int64
 	var err error
-	driverCacheHit := playerorder.ByName(order) && playerorder.Kept(storage, session.folder)
+	// Baidu's folder is kept for its name orders too, but its time orders come from the service.
+	keptOrder := playerorder.ByName(order) || playerorder.ByTime(order) && storage.Config().Name == "PikPakPlayer"
+	driverCacheHit := keptOrder && playerorder.Kept(storage, session.folder)
 	if cache, ok := native.(interface{ PlayerPageCacheHit(model.Obj) bool }); ok {
 		driverCacheHit = cache.PlayerPageCacheHit(session.folder)
 	}

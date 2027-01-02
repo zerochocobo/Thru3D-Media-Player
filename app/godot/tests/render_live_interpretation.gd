@@ -3,20 +3,21 @@ const Menu := preload("res://scripts/modern_ui/player.gd")
 const I18n := preload("res://scripts/i18n.gd")
 const CastCapabilities := preload("res://scripts/cast_capabilities.gd")
 const Service := preload("res://scripts/translation_service.gd")
+const Listening := preload("res://scripts/live_interpretation.gd")
 var failures := []
 var checks := 0
 ## Languages and versions as live_interpretation.gd reports them.
 static func speech(language: String, sense: String, builtin: String, percent := 56) -> Dictionary:
 	var cards := []
-	for row in [["sensevoice", sense, 239549735], ["moonshine", builtin, 27575954]]:
+	for row in [["sensevoice", sense, 239549735], ["tinyasr", builtin, 34399322]]:
 		if not str(row[1]).is_empty(): cards.append({"id": row[0], "state": row[1], "bytes": row[2], "percent": percent, "recommended": row[0] == "sensevoice" and language in ["ja", "zh"],
 			"removable": row[1] == "ready", "problem": "Download failed" if row[1] == "failed" else ""})
 	return {"language": language, "versions": cards, "needed": sense == "missing", "busy": sense == "loading",
-		"languages": ["ja", "en", "zh", "ko", "yue", "de", "es", "ar"].map(func(value): return {"value": value, "ready": sense == "current" and value in ["ja", "en", "zh", "ko", "yue"]})}
-## Screen mirroring: three languages and one card, which is the language itself.
+		"languages": Listening.offered().map(func(value): return {"value": value, "ready": sense == "current" and value in Listening.SENSE_LANGUAGES})}
+## Screen mirroring: its own languages and one card, which is the language itself.
 static func mirror(shown: String, used: bool) -> Dictionary:
-	return {"language": shown, "needed": not used, "busy": false, "languages": ["ja", "en", "zh"].map(func(value): return {"value": value, "ready": value == "en"}),
-		"versions": [{"id": "tinyasr", "state": "current" if used else "missing", "bytes": 33396182 if used else 38779388, "percent": 0, "recommended": false, "removable": used, "problem": ""}]}
+	return {"language": shown, "needed": not used, "busy": false, "cast": true, "languages": Listening.offered().map(func(value): return {"value": value, "ready": value in ["en", "ru", "uk"]}),
+		"versions": [{"id": "tinyasr", "state": "current" if used else "missing", "bytes": 34399322 if used else 42455776, "percent": 0, "recommended": false, "removable": used, "problem": ""}]}
 func _initialize() -> void: run.call_deferred()
 func run() -> void:
 	var output := ProjectSettings.globalize_path("res://../../build/output/live-interpretation/ui")
@@ -35,7 +36,7 @@ func run() -> void:
 	camera.add_child(menu); menu.position.y = -.35; menu.toggle(); menu.set_process(false)
 	for locale in I18n.ids():
 		I18n.use(locale)
-		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine", "speech-new", "speech-loading", "speech-ready", "speech-failed", "speech-remove", "speech-one", "speech-mirror", "speech-mirror-used"]:
+		for mode in ["sense", "download", "progress", "bilingual", "original", "off", "appearance", "embedded-off", "embedded-on", "pgs", "sidecars", "sidecars-open", "cast-on", "cast-off", "cast-failure", "cast-pgs", "cast-unseekable", "cast-waiting", "engine", "speech-new", "speech-loading", "speech-ready", "speech-failed", "speech-remove", "speech-one", "speech-mirror", "speech-mirror-used", "speech-computer", "speech-page0", "speech-page1", "speech-page2", "speech-page3"]:
 			# "only:speech-mirror" draws the states whose name begins so.
 			if not Array(OS.get_cmdline_user_args()).all(func(word): return not word.begins_with("only:") or mode.begins_with(word.trim_prefix("only:"))): continue
 			state.clear(); state.merge(baseline.duplicate(true))
@@ -50,10 +51,11 @@ func run() -> void:
 			state.listening_state = "audio_error" if mode == "cast-failure" else "preparing"
 			state.subtitle_task_supported = not cast
 			state.listening_model_available = not cast
-			state.listening_model = "sensevoice" if mode == "sense" else "moonshine"
+			state.listening_model = "sensevoice" if mode == "sense" else "tinyasr"
 			state.listening_speech = {"speech-new": speech("ja", "missing", "missing"), "speech-loading": speech("ja", "loading", "missing"), "speech-ready": speech("ja", "current", "ready"),
 				"speech-failed": speech("ja", "failed", "missing"), "speech-remove": speech("ja", "current", "remove"), "speech-one": speech("de", "", "missing"),
-				"speech-mirror": mirror("ja", false), "speech-mirror-used": mirror("en", true),
+				"speech-mirror": mirror("ja", false), "speech-mirror-used": mirror("en", true), "speech-computer": speech("ja", "ready", "current"),
+				"speech-page0": mirror("ja", false), "speech-page1": mirror("sv", false), "speech-page2": mirror("ja", true), "speech-page3": mirror("ja", true),
 				"download": speech("ja", "missing", "missing"), "progress": speech("ja", "loading", "missing")}.get(mode, speech("ko" if mode == "sense" else "ja", "current", ""))
 			if mode == "bilingual": state.listening_translation_only = false
 			if mode == "sense":
@@ -74,12 +76,17 @@ func run() -> void:
 			menu.refresh() # A source change closes popups before the user opens this one.
 			menu._subtitle_files_open = mode == "sidecars-open"
 			menu._subtitle_open = true; menu._set_subtitle_detail("appearance" if mode == "appearance" else "listening")
+			if mode == "speech-computer": state.listening_speech.versions.append({"id": "remote", "state": "ready", "bytes": 0, "percent": 0, "caption": "192.0.2.10:8000", "problem": "", "recommended": false, "mark": "", "editable": true, "removable": true, "hint": ""})
 			if str(mode).begins_with("speech-"): menu._activate(menu.SPEECH_OPEN)
+			if str(mode).begins_with("speech-page"): menu.choices.page = int(str(mode).right(1))
 			menu.refresh()
 			await process_frame; await RenderingServer.frame_post_draw; await RenderingServer.frame_post_draw
 			if viewport.get_texture().get_image().save_png(output.path_join(locale + "-" + mode + ".png")) != OK: failures.append("save")
 			for button in menu._buttons:
 				if not menu.choices.targets.has(button.target): continue
+				checks += 1
+				if str(mode).begins_with("speech-") and not menu._subtitle_panel_bounds.grow(0.001).encloses(button.rect): failures.append("Outside the panel " + locale + " " + mode + " " + str(button.rect))
+				if menu.choices.targets[button.target].get("kind", "") == "page" and button.base_color.get_luminance() > .5: failures.append("Page arrow does not stand out " + locale + " " + mode)
 				var label: Label3D = button.node.get_child(0)
 				var width: float = menu.FONT.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
 				checks += 1

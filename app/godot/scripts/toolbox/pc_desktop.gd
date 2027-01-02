@@ -21,6 +21,7 @@ const DepthBackend := preload("res://scripts/depth_backend.gd")
 const DepthFullSize := preload("res://scripts/depth_full_size.gd")
 const DepthModel := preload("res://scripts/depth_model.gd")
 const DepthMotion := preload("res://scripts/depth_motion.gd")
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 const MatteBackend := preload("res://scripts/matte_backend.gd")
 const MatteModel := preload("res://scripts/matte_model.gd")
 const QiyuController := preload("res://scripts/qiyu_controller.gd")
@@ -59,6 +60,8 @@ const KEYS_TAB := 7
 const KeyMap := preload("res://scripts/toolbox/ps5_key_map.gd")
 const KEYS_BUTTON := 441
 const SBS_BUTTON := 72
+const PS_BUTTON := 430 # two keys of the PS5's controller, on the stream's menu
+const TOUCHPAD_BUTTON := 431
 var _before_sbs := {}
 const Browser := preload("res://scripts/web_browser_panel.gd")
 const MOUSE_HINT := "Left: Trigger    Right: A/X    ↑↓ Wheel    ←→ Arrow keys    Stick click: Space"
@@ -224,6 +227,8 @@ var ps_hevc := false
 var ps_triggers := preload("res://scripts/toolbox/ps5_triggers.gd").new()
 var ps_feedback := true
 var ps_motion := preload("res://scripts/toolbox/ps5_motion.gd").new()
+## The sensors inside the gamepad connected to the headset play instead of the right hand.
+var ps_pad_motion := false
 ## Who plays. A PS5 ends the stream when a controller paired with it signs in, so the choice there is
 ## between watching, the VR controllers, and a gamepad connected to the headset. A computer has the
 ## mouse in place of the first, and sees either of the others as an Xbox gamepad.
@@ -277,7 +282,9 @@ func begin(plugin: Object, recording: bool, library: Node = null, console := fal
 	_shakes = 0
 	ps_feedback = bool(config.get_value(_play_section(),"trigger_feedback",true))
 	# Off for everyone who has not asked for it: a game that aims by motion follows every move of the hand.
-	ps_motion.enabled = ps5 and str(config.get_value("ps5","motion","off")) == "right"
+	var tilted := str(config.get_value("ps5","motion","off"))
+	ps_motion.enabled = ps5 and tilted == "right"
+	ps_pad_motion = ps5 and tilted == "pad"
 	ps_triggers.layout = clampi(int(config.get_value(_play_section(),"face_layout",0)),0,ps_triggers.LAYOUTS.size()-1)
 	ps_triggers.run = str(config.get_value(_play_section(),"run_key","off"))
 	if ps_triggers.run not in ps_triggers.RUN_KEYS: ps_triggers.run = "off"
@@ -552,7 +559,8 @@ func _poll(now: int) -> void:
 			_ps_stats_at = now
 			_live(true)
 		_pad_status(int(result.get("gamepad",Pad.ABSENT)),now)
-		_note_motors(int(result.get("gamepad_motors",-1)))
+		_note_motors(int(result.get("gamepad_motors",-1)),int(result.get("gamepad_parts",-1)),int(result.get("console_vibration",1)))
+		_pad_strengths = result.get("gamepad_strengths",[])
 		# The chosen gamepad was switched on, or the headset menu was closed again.
 		if players_offered and ps_player == Player.PAD and _pad == Pad.LOCAL and state in ["controls","live"] and get_parent()._input_focused():
 			_claim_pad()
@@ -625,6 +633,10 @@ func _ps_watch_video(stats: Array, now: int) -> void:
 		DiagnosticLog.record("pc_ui",{"action":"ps5_video_recovery" if refresh else "ps5_video",
 			"received":int(stats[0]),"output":_output_frames,"audio":int(stats[2]),"gap_ms":now-_last_frame,
 			"player":ps_player,"vr_changes":ps_triggers.changes,"centred":ps_motion.centred if ps_motion.enabled else -1,
+			# What the gamepad has (sensors 1, touchpad 2, light 4), whether its sensors play, the console's
+			# vibration strength (1 strong, 2 medium, 3 weak, 0 off), and how often it was told to shake how
+			# strongly: still, up to a quarter, a half, three quarters, below full, full.
+			"gamepad":[_pad_parts,int(ps_pad_motion),_console_vibration]+_pad_strengths,
 			# Sound frames restored from copies, lost, times the queue ran dry, dropped to catch up;
 			# vibration messages, vibration packets.
 			"sound":stats.slice(17,23).map(func(v): return int(v)),
@@ -1228,10 +1240,17 @@ func _key_aim(menu: Node3D, target: int, ray: Variant) -> Array:
 		if button.target != target: continue
 		var point: Variant = menu.project_pointer(ray[0],ray[1],menu.control_plane(target))
 		var face: Vector2 = button.node.mesh.size
-		return [Vector2(.5+point.x/face.x,.5-point.y/face.y) if point is Vector3 else Vector2.INF,face]
+		var at := Vector2(.5+point.x/face.x,.5-point.y/face.y) if point is Vector3 else Vector2.INF
+		if menu == self:
+			# The row under the picture grows with its distance, this panel does not. A hand shakes by the same
+			# angle on both, so the size says how wide the button looks: what is a swipe does not depend on it.
+			var head: Variant = get_parent()._head_pose()
+			if head is Transform3D: face *= global_basis.get_scale().x/maxf(.2,button.node.global_position.distance_to(head.origin))
+		return [at,face]
 	return []
 
 func _follow_keys(now: int) -> void:
+	_show_console_keys()
 	if row_keys.held.is_empty(): return
 	row_keys.follow(func(hand, key): return _key_aim(key.menu,key.target,get_parent()._ray(hand)),now)
 	if row_keys.held.values().any(func(key): return key.menu == screen.menu_shortcut): screen.menu_shortcut.keep(now)
@@ -1705,16 +1724,32 @@ func _pad_status(value: int, now: int) -> void:
 
 ## How many motors Android reaches in the gamepad that plays, -1 while none does.
 var _pad_motors := -1
-func _note_motors(count: int) -> void:
-	if count == _pad_motors: return
+## What else it has, as Ps5Pad.kt counts it, and how strong the console wants vibration.
+const PAD_SENSORS := 1
+var _pad_parts := -1
+var _console_vibration := 1
+var _pad_strengths := []
+func _note_motors(count: int, parts := -1, strength := 1) -> void:
+	if count == _pad_motors and parts == _pad_parts and strength == _console_vibration: return
 	_pad_motors = count
-	if count >= 0: DiagnosticLog.record("pc_ui",{"action":"%s_pad_motors" % _play_section(),"motors":count})
+	_pad_parts = parts
+	_console_vibration = strength
+	if count >= 0: DiagnosticLog.record("pc_ui",{"action":"%s_pad_motors" % _play_section(),"motors":count,"parts":parts,"strength":strength})
 	if state == "settings" and tab == 0: refresh()
 
 func _vibration_note() -> String:
 	if ps_player == Player.PAD:
-		return "This gamepad does not vibrate when connected to this headset." if _pad_motors == 0 else "The game's vibration is played on the gamepad."
+		if _pad_motors == 0: return "This gamepad does not vibrate when connected to this headset."
+		if ps5 and _console_vibration == 0: return "Vibration is turned off in the PS5's settings."
+		return "The game's vibration is played on the gamepad."
 	return "The game's vibration is played on both VR controllers."
+
+func _motion_note() -> String:
+	if ps_pad_motion and ps_player == Player.PAD and _pad_parts >= 0 and not _pad_parts & PAD_SENSORS:
+		return I18n.t("This headset cannot read the gamepad's motion sensors.")
+	return I18n.t("For games you play by tilting or shaking the controller.")+"\n"+I18n.t(
+		"Uses the motion sensors in the connected gamepad." if ps_pad_motion else
+		"How you hold it when you return to the game counts as level. Open and close the menu to recenter.")
 
 func set_hand_lock_progress(value: float) -> void:
 	if not is_instance_valid(_hand_lock_ring): return
@@ -1786,9 +1821,7 @@ func _stream_panel() -> void:
 	var x := -.555 + step * .5
 	var w := step - .023
 	if ps5:
-		_button(430,"PS",Vector2(x,-.054),Vector2(w,.112))
-		_button(431,I18n.t("Touchpad"),Vector2(x+step,-.054),Vector2(w,.112))
-		_tips[431] = I18n.t(Row.PAD_TIP)
+		_console_keys(Vector2(x,-.054),step,w)
 	else:
 		_tile(78,"Resume mouse" if _mouse_paused else "Pause mouse","mouse",Vector2(x,-.054+up),_mouse_paused,not ps_vr_remote,w)
 		_tile(66,"Keyboard","keyboard",Vector2(x+step,-.054+up),false,not screen.matte,w)
@@ -1830,6 +1863,72 @@ func _stream_panel() -> void:
 	_row(70,"Disconnect & end stream",.025,-.302-up,.442)
 	_row(1,"Continue",.412,-.302-up,.286,true)
 
+## The PS key and the touchpad look like the tiles beside them. The touchpad has a mark for each side: the
+## one that a pull of the trigger presses is lit. A key that is down looks like a tile that is on.
+var _key_tiles := {}
+func _console_keys(at: Vector2, step: float, width: float) -> void:
+	_key_tiles = {"shown":[]}
+	var long := I18n.t("Keep the trigger held for a long press.")
+	for key in [[PS_BUTTON,"PS","ps_logo",0.0],[TOUCHPAD_BUTTON,"Touchpad","ps_touchpad",step]]:
+		_tile(key[0],key[1],key[2],at+Vector2(key[3],0),false,true,width)
+		var button: Dictionary = _buttons.back()
+		_key_tiles[key[0]] = {"button":button,"icon":button.node.get_child(1)}
+		_tips[key[0]] = long
+	var pad: Dictionary = _key_tiles[TOUCHPAD_BUTTON]
+	_tips[TOUCHPAD_BUTTON] = I18n.t(Row.PAD_TIP)+"\n"+long
+	var face: MeshInstance3D = pad.button.node
+	pad.sides = [-1,1].map(func(side): return _icon("ps_left" if side < 0 else "ps_right",
+		Vector3(side*width*.34,pad.icon.position.y,.004),.032,pad.button.foreground,face))
+	pad.finger = _quad(Vector2.ONE*.016,Vector3.ZERO,ACCENT,13)
+	pad.finger.material_override.set_shader_parameter("corner_radius",.008)
+	pad.finger.hide()
+	face.add_child(pad.finger)
+	for mark in pad.sides+[_key_tiles[PS_BUTTON].icon,pad.icon]: mark.set_meta("own_ink",true)
+	_show_console_keys()
+
+func _show_console_keys() -> void:
+	if state != "controls" or not _key_tiles.has(TOUCHPAD_BUTTON): return
+	var pad: Dictionary = _key_tiles[TOUCHPAD_BUTTON]
+	if not is_instance_valid(pad.button.node) or not pad.button.node.is_inside_tree(): return
+	var down := {}
+	var side := -1
+	var finger := Vector2.INF
+	for hand in ["right_hand","left_hand"]:
+		if side < 0 and highlighted_targets().has(TOUCHPAD_BUTTON) and int(_hover.get(hand,NONE)) == TOUCHPAD_BUTTON:
+			var place := _key_aim(self,TOUCHPAD_BUTTON,get_parent()._ray(hand))
+			if place and place[0].is_finite(): side = int(place[0].x >= .5)
+	for key in row_keys.held.values():
+		if key.menu != self: continue
+		if key.key != row_keys.TOUCHPAD:
+			down[key.target] = true
+			continue
+		# A swipe is on neither side, a press stays on the one it began on.
+		if key.down: down[key.target] = true
+		side = int(key.side.x >= .5) if key.down or not key.swipe else -1
+		finger = row_keys.finger
+	var lit: Array = [PS_BUTTON,TOUCHPAD_BUTTON].map(func(key): return highlighted_targets().has(key))
+	var shown := [down.keys(),side,finger,lit]
+	if shown == _key_tiles.shown: return
+	_key_tiles.shown = shown
+	var inks := {}
+	for key in [PS_BUTTON,TOUCHPAD_BUTTON]:
+		_key_tiles[key].button.base_color = ACCENT if down.has(key) else TILE
+		inks[key] = UiTheme.color("primary_ink") if down.has(key) else _key_tiles[key].button.foreground
+		_key_tiles[key].button.node.get_child(0).modulate = inks[key]
+	_update_highlights()
+	for key in inks:
+		var button: Dictionary = _key_tiles[key].button
+		_key_tiles[key].icon.material_override.albedo_color = _ink_over(button,inks[key])
+	var mark: Color = inks[TOUCHPAD_BUTTON]
+	for i in 2:
+		pad.sides[i].material_override.albedo_color = Color(mark,.4) if side != i else _ink_over(pad.button,mark if down.has(TOUCHPAD_BUTTON) else ACCENT)
+	pad.finger.material_override.set_shader_parameter("surface_color",mark if down.has(TOUCHPAD_BUTTON) else ACCENT)
+	pad.finger.visible = finger.is_finite()
+	if finger.is_finite():
+		var face: Vector2 = pad.button.node.mesh.size-Vector2.ONE*.016
+		pad.finger.position = Vector3((finger.x-.5)*face.x,(.5-finger.y)*face.y,.006)
+	composition_changed.emit()
+
 ## One control in a tray, so that the choice is not taken for a second "Continue".
 func _player_tray(y: float, pitch: float, names: Array, icons := []) -> void:
 	_tray(Rect2(-1.5*pitch-.0025,y-.043,3*pitch+.005,.086),10)
@@ -1865,7 +1964,7 @@ func _player_hint() -> Array:
 func _claim_pad() -> void:
 	_release_all()
 	_pad_status(Pad.WAITING, Time.get_ticks_msec())
-	_send(8,1)
+	_send(8,1,int(ps_pad_motion))
 	_poll_due = 0
 
 func _choose_player(player: Player) -> void:
@@ -2002,12 +2101,15 @@ func _setting(key: String, value: Variant, commit := true) -> void:
 				DiagnosticLog.record("pc_ui",{"action":"%s_run_key" % _play_section(),"key":value})
 				refresh()
 		"ps_motion":
+			if value not in ["off","right","pad"]: return
 			ps_motion.enabled = value == "right"
+			ps_pad_motion = value == "pad"
 			if commit:
+				_send(16,int(ps_pad_motion))
 				var app := get_parent()
-				app.settings.set_value("ps5","motion","right" if ps_motion.enabled else "off")
+				app.settings.set_value("ps5","motion",value)
 				app.settings.save(app.settings_path)
-				DiagnosticLog.record("pc_ui",{"action":"ps5_motion","on":ps_motion.enabled})
+				DiagnosticLog.record("pc_ui",{"action":"ps5_motion","by":value})
 				refresh()
 		"picture_quality","picture_sharpness","picture_denoise","picture_upscale":
 			if key == "picture_quality": picture[key] = bool(value)
@@ -2063,7 +2165,7 @@ func _setting(key: String, value: Variant, commit := true) -> void:
 			_save("show_stats",show_stats)
 		QiyuController.SHADOW_LIFT_KEY:
 			if commit: get_parent()._on_setting_changed(key,bool(value))
-		"alpha_keep_background":
+		"alpha_keep_background",DepthEyes.KEY:
 			if commit: get_parent()._on_setting_changed(key,bool(value))
 		DepthFullSize.KEY:
 			if not commit or _full_size() == bool(value): return
@@ -2207,7 +2309,7 @@ func _settings() -> void:
 		return
 	# The 3D page and the first one of a PS5 have more rows than the others: the panel grows down by them, the title and the tabs stay put.
 	var runs := ps5 and ps_player != Player.PAD
-	var more := .155 if tab == 0 and runs else DEPTH_ROW if tab == 1 or tab == 0 and ps5 else 0.0
+	var more := .155 if tab == 0 and runs else 2*DEPTH_ROW if tab == 1 else DEPTH_ROW if tab == 0 and ps5 else 0.0
 	_set_backdrop(Vector2(1.22,.81+more),Vector2(0,-more*.5))
 	_glyph(1,"back",Vector2(-.529,.333),.083,true,I18n.t("Back"))
 	_caption(I18n.t("Settings"),Vector2(-.45,.333),24)
@@ -2227,10 +2329,10 @@ func _settings() -> void:
 					"choices":[],"hint":"Controller vibration"},.112)
 				_line(I18n.t(_vibration_note()),.05)
 				_line(I18n.t("Left trigger → L2    ·    Right trigger → R2"),0)
-				_field("Motion controls",{"key":"ps_motion","value":"right" if ps_motion.enabled else "off","choices":[
-					{"value":"off","label":"Off"},{"value":"right","label":"Right hand"}]},-.09)
-				var motion := _line(I18n.t("For games you play by tilting or shaking the controller.")+"\n"
-					+I18n.t("How you hold it when you return to the game counts as level. Open and close the menu to recenter."),-.17)
+				_field("Motion controls",{"key":"ps_motion","value":"right" if ps_motion.enabled else "pad" if ps_pad_motion else "off",
+					"compact":true,"choices":[{"value":"off","label":"Off"},{"value":"right","label":"Right hand"},
+					{"value":"pad","label":"External gamepad"}]},-.09)
+				var motion := _line(_motion_note(),-.17)
 				set_label_size(motion,17)
 				if runs: _run_field(-.266)
 				_button(KEYS_BUTTON,I18n.t("Controller map"),Vector2(0,-.413 if runs else -.275),Vector2(.42,.086))
@@ -2276,7 +2378,8 @@ func _settings() -> void:
 			for i in 4: _field(["3D strength","3D convergence","3D foreground scale","3D rendering"][i],rows[i],.104-(3+i)*DEPTH_ROW)
 			var motion := DepthMotion.choice(_model_setting(DepthMotion.KEY))
 			motion.compact = true
-			_field(DepthMotion.TITLE,motion,.104-7*DEPTH_ROW)
+			_field(DepthEyes.TITLE,DepthEyes.choice().merged({"compact":true}),.104-7*DEPTH_ROW)
+			_field(DepthMotion.TITLE,motion,.104-8*DEPTH_ROW)
 		2:
 			_effect_switch(screen.matte)
 			_field(MatteBackend.TITLE,MatteBackend.choice(_model_setting(MatteBackend.KEY)),.104)
@@ -2514,8 +2617,8 @@ func _ps_action(target: int) -> void:
 	if target == REST_BUTTON and state == "controls":
 		_panel("quit_stream")
 		return
-	if target in [430,431] and state == "controls":
-		_hold_key(_menu_hand,15 if target == 430 else 14,self,target,get_parent()._ray(_menu_hand))
+	if target in [PS_BUTTON,TOUCHPAD_BUTTON] and state == "controls":
+		_hold_key(_menu_hand,15 if target == PS_BUTTON else 14,self,target,get_parent()._ray(_menu_hand))
 		return
 	ps_note = ""
 	match target:

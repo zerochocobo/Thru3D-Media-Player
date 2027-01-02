@@ -223,7 +223,9 @@ internal class MediaSources(
         android.util.Log.w("ThruSmb", "failure ${SmbClientPolicy.failureChain(error)}")
         return JSONObject().put("state", "error")
             .put("error", SmbClientPolicy.nameFailure(error) ?: SmbClientPolicy.FULL.takeIf { SmbRecovery.full(error) } ?:
-                SmbClientPolicy.OTHER_NETWORK.takeIf { generateSequence<Throwable>(error) { it.cause }.take(16).any { SmbNetworks.apart(it.message.orEmpty()) } } ?: error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
+                SmbClientPolicy.OTHER_NETWORK.takeIf { generateSequence<Throwable>(error) { it.cause }.take(16).any { SmbNetworks.apart(it.message.orEmpty()) } } ?:
+                SmbClientPolicy.NO_ANSWER.takeIf { generateSequence<Throwable>(error) { it.cause }.take(16).any { SmbNetworks.silent(it.message.orEmpty()) } } ?:
+                SmbClientPolicy.SHARE_MISSING.takeIf { SmbClientPolicy.shareMissing(error) } ?: error.message ?: error.javaClass.simpleName).put("auth_required", SmbClientPolicy.needsCredentials(error))
     }
     fun smbBrowse(serverId: String, path: String, subtitlesOnly: Boolean = false): Int {
         val id = nextId()

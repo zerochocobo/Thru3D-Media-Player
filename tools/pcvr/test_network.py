@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
             xml += f'<D:response><D:href>{path}</D:href><D:propstat><D:prop><D:resourcetype>'
             if folder:
                 xml += "<D:collection/>"
-            xml += f'</D:resourcetype><D:getcontentlength>{len(self.server.clip)}</D:getcontentlength></D:prop></D:propstat></D:response>'
+            xml += f'</D:resourcetype><D:getcontentlength>{len(self.server.poster if path.endswith('.png') else self.server.clip)}</D:getcontentlength></D:prop></D:propstat></D:response>'
         self.send(207,(xml + "</D:multistatus>").encode())
 
     def authorized(self):
@@ -165,6 +165,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,self.server.poster)
         if path == "/Users/user/Views":
             return self.send(200,{"Items":[{"Id":"lib","Name":"Library","IsFolder":True}]})
+        if path in ("/Genres", "/Tags"):
+            name = {"/Genres":"Drama","/Tags":"Sea"}[path]
+            return self.send(200,{"Items":[{"Id":"7","Name":name}],"TotalRecordCount":1})
+        if path == "/Users/user/Items" and ("Genres" in args or "Tags" in args):
+            hit = args.get("Genres") == ["Drama"] and args.get("Tags") == ["Sea"]
+            return self.send(200,{"Items":[movie] if hit else [],"TotalRecordCount":int(hit)})
         if path == "/Users/user/Items":
             if "Filters" in args and args["Filters"] == ["IsFavorite"]:
                 if "ParentId" in args or "Series" not in args["IncludeItemTypes"][0]:
@@ -192,6 +198,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400)
             return self.send(200,{"Items":[actor] if self.server.actor else [],"TotalRecordCount":int(self.server.actor)})
         if path == "/Items/movie/PlaybackInfo":
+            # Too many questions at once: the first one is put off.
+            self.server.hurried = getattr(self.server,"hurried",0) + 1
+            if self.server.hurried == 1:
+                return self.send(429, Retry_After=1)
             base = f"http://127.0.0.1:{self.server.server_port}/"
             return self.send(200,{"MediaSources":[{"Id":"unsupported","SupportsDirectPlay":False},
                 {"Id":"version","Path":"/media/Sample.mp4","MediaStreams":[{"Type":"Audio","IsExternal":True,"Index":5,"Path":"/media/Sample.si.mix.m4a","DeliveryUrl":"/Videos/movie/version/Audio/5.m4a"},
@@ -266,6 +276,8 @@ def main(engine, project, sample):
                 raise RuntimeError("Wrong proxy routing")
             if server.attempts != {"/direct.mp4", "/unavailable.mp4", "fallback"}:
                 raise RuntimeError("STRM routing mismatch " + str(server.attempts))
+            if getattr(server,"hurried",0) < 2:
+                raise RuntimeError("A server that was asked too fast was not asked again")
             if len(server.sounds) != 2:
                 raise RuntimeError("Sound beside a film was not read " + str(server.sounds))
             if server.stars != [True, False] * 3:

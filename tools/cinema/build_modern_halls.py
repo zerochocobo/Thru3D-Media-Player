@@ -31,6 +31,7 @@ import build_hall as hall
 import build_sample as study
 import lounge_seat as seats
 import near_chair
+import rail_light
 from modern_glb import install_model
 from light_atlas import install_light_maps, place
 import speaker_grille
@@ -57,6 +58,11 @@ def cycles(samples):
 
 
 class Modern(hall.Hall):
+    # Warm lamps under the capping and along the foot of the walls, in one shared draw.
+    lip_lamp = trough = washer_lamp = 'Star'
+    shelf = 'FabricDeep'
+    step_line = False
+
     def __init__(self, manifest):
         super().__init__(manifest)
         self.scope = manifest['id'] == 'scope_cinema'
@@ -67,7 +73,6 @@ class Modern(hall.Hall):
         # one shared draw and the production on/off and film shaders.
         # Warm 3000 K lamps in both rooms; the scope hall keeps one line of blue
         # along the top of its walls.
-        self.trough = 'Star'
         if self.scope: self.washer_lamp = 'Sconce'
         self.speaker_scale = speaker_grille.SCALE[manifest['id']]
         accent = (0.16, 0.42, 1.0) if self.scope else (1.0, 0.62, 0.30)
@@ -100,6 +105,21 @@ class Modern(hall.Hall):
     @property
     def washer(self):
         return self.W - 1.02, .78, self.dark_until + .2, self.back - .6
+
+    def wall_washers(self):
+        """One continuous lamp housing hung along either wall; the light on the panels is its."""
+        x, drop, a, b = self.washer
+        for side in (-1.0, 1.0):
+            y = lambda z: self.ceiling(z) - drop
+            x0, x1 = self.across(side, x - 0.045, x + 0.045)
+            corner = lambda px, py, z: (px, y(z) + py, z)
+            for (pa, qa), (pb, qb), normal in (((x0, .09), (x0, 0), (-1, 0, 0)), ((x1, 0), (x1, .09), (1, 0, 0)), ((x0, 0), (x1, 0), (0, -1, 0))):
+                self.hall.quad_facing(corner(pa, qa, a), corner(pb, qb, a), corner(pb, qb, b), corner(pa, qa, b), 'Stage', normal)
+            l0, l1 = side * (x - 0.012), side * (x + 0.030)
+            self.fix.quad_facing(corner(l0, -.012, a + .05), corner(l1, -.012, a + .05), corner(l1, -.012, b - .05), corner(l0, -.012, b - .05), self.washer_lamp, (0, -1, 0))
+            for i in range(6):
+                z = a + (b - a) * (i + .5) / 6
+                self.hall.tube((side * x, y(z) + .09, z), (side * x, self.ceiling(z), z), .010, 'Metal', segments=4)
 
     def fit_mounts(self, mesh):
         # Keep the grille aligned to the listener. The bracket begins at
@@ -456,6 +476,7 @@ class Modern(hall.Hall):
                 z = self.dark_until + 1.6 + i * 3.4
                 for side in (-1, 1):
                     light((side * (self.W - .30), self.H - .30, z), (side * (self.W - .12), self.H - 2.6, z), 60, 3.4, (0.16, 0.42, 1.0), .10)
+        full.lip_lights(self, (1.0, 0.78, 0.54))
         # Lamps on top of the rafts wash the roof; from below only their glow shows.
         for x, z, width, depth, y in self.rafts:
             light((x, y + 0.14, z), (x, y + 5, z), 22 if self.scope else 30, width, (1.0, 0.78, 0.54), depth)
@@ -473,9 +494,21 @@ def look(args, h, manifest, near, far):
         ('seat', seat, (0, h.screen_y, h.screen_z), 85), ('down', seat, (0, seat[1] - 1.1, seat[2] - 1.5), 80),
         ('left', seat, (-w * .55, seat[1] - 1.1, seat[2] - 1), 80), ('behind', seat, (2, seat[1], seat[2] + 5), 85),
         ('front', (w * .25, 1.65, -1.2), (0, last * .55, h.back * .5), 85), ('aisle', (side, h.level(1) + 1.6, h.first_z + 1.6), (side, last, h.back), 80),
-        ('rear', (w - 2, h.top + 1.65, h.back - 1.2), (-w * .25, last * .45, h.screen_z), 85), ('ceiling', seat, (0, h.H, seat[2] - 5), 85)]
+        ('rear', (w - 2, h.top + 1.65, h.back - 1.2), (-w * .25, last * .45, h.screen_z), 85), ('ceiling', seat, (0, h.H, seat[2] - 5), 85),
+        ('rail', (-side, h.level(3) + 1.5, h.first_z + 3 * h.pitch), (-h.aisle - .1, h.level(2) + .6, h.first_z + 1.2 * h.pitch), 62),
+        ('rail_foot', (-side + .2, 1.62, h.stair_start - 1.4), (-h.aisle, 1.0, h.stair_start + 1.0), 62)]
     wanted = [v for v in args.views.split(',') if v]
     full.look(args.look, h, near, far, [v for v in views if not wanted or v[0] in wanted])
+
+
+def install(src):
+    speaker_grille.bake((src / speaker_grille.URI).resolve())
+    rail_light.steady(full.OUT / 'cinema.glb')
+    install_model(full.OUT / 'cinema.glb', src / 'cinema.glb')
+    install_light_maps(full.OUT, src)
+    for name in ['cinema_seat_detail.png'] + near_chair.FILES:
+        place(full.OUT / name, src / name)
+    print('CINEMA_INSTALLED', src, flush=True)
 
 
 def build(args):
@@ -483,6 +516,8 @@ def build(args):
     src = ENVIRONMENTS / args.name
     full.OUT = OUTPUT / args.name
     full.OUT.mkdir(parents=True, exist_ok=True)
+    if args.install_only:
+        return install(src)
     manifest = json.loads((src / 'manifest.json').read_text(encoding='utf-8-sig'))
     full.SCREEN_LIGHT_SCALE = manifest['screen_light_scale']
     scene = cycles(64)
@@ -504,12 +539,12 @@ def build(args):
     full.verify_safety_diffusers(solids, fixtures)
     (full.OUT / 'speakers.json').write_text(json.dumps(room.speakers, indent=2))
     near, far = full.seat_sets(manifest, style, albedo)
-    coarse = len(near[0].data.vertices) // len([k for k in manifest['seats'] if k['row'] == 1][:hall.SEATS_PER_CHUNK])
-    fine = near_chair.NearChair(full, hall, seats, manifest, style, albedo, near, far)
     room.illuminate()
     if args.look:
         look(args, room, manifest, near, far)
         return
+    coarse = len(near[0].data.vertices) // len([k for k in manifest['seats'] if k['row'] == 1][:hall.SEATS_PER_CHUNK])
+    fine = near_chair.NearChair(full, hall, seats, manifest, style, albedo, near, far)
     full.unwrap_hall(solids)
     print('MODERN_GEOMETRY', len(solids.data.polygons), 'faces', time.time() - start, flush=True)
     for mode in ['on', 'off']:
@@ -551,6 +586,7 @@ def build(args):
             bpy.data.objects.remove(obj, do_unlink=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(full.OUT / 'export.blend'))
     room.fit_mounts(solids.data)
+    hall.rail_normals(solids)
     full.export_glb(fixtures, image_quality=96)
     names = ['cinema.glb', 'cinema_light.jpg', 'cinema_light_off.jpg', 'cinema_screen_light.jpg']
     result = dict(
@@ -561,12 +597,8 @@ def build(args):
         files={n: full.sha(full.OUT / n) for n in names},
     )
     if args.install:
-        speaker_grille.bake((src / speaker_grille.URI).resolve())
-        install_model(full.OUT / 'cinema.glb', src / 'cinema.glb')
+        install(src)
         result['installed_glb'] = full.sha(src / 'cinema.glb')
-        install_light_maps(full.OUT, src)
-        for name in ['cinema_seat_detail.png'] + near_chair.FILES:
-            place(full.OUT / name, src / name)
     (full.OUT / 'build.json').write_text(json.dumps(result, indent=2))
     print('MODERN_COMPLETE', args.name, json.dumps(result), flush=True)
 
@@ -579,4 +611,5 @@ if __name__ == '__main__':
     parser.add_argument('--look', default='', help='Only render stills of the geometry into this folder')
     parser.add_argument('--views', default='')
     parser.add_argument('--install', action='store_true', help='Copy final GLB and light maps to the app')
+    parser.add_argument('--install-only', action='store_true', help='Copy what the last run baked, without baking')
     build(parser.parse_args(sys.argv[sys.argv.index('--') + 1 :]))

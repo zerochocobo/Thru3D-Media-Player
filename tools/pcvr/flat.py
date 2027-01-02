@@ -241,6 +241,7 @@ def web_page_shader(text):
 uniform sampler2D pc_depth : filter_linear, repeat_disable;
 uniform sampler2D pc_mask : filter_linear, repeat_disable;
 uniform vec2 pc_parallax = vec2(0.0, 0.35);
+uniform vec2 pc_eyes = vec2(1.0); // what each eye takes of it (depth_eyes.gd)
 uniform bool pc_desktop = false;""")
     text = change(text, "uniform bool stereo = false;", '#include "res://pcvr/eye_maps.gdshaderinc"\nuniform bool stereo = false;')
     # Only WebView2 synthesizes depth. Remote desktops can already contain both eyes.
@@ -248,7 +249,8 @@ uniform bool pc_desktop = false;""")
 	bool pc_moved = stereo && !pc_desktop;
 	vec2 pc_flat = at;
 	if (pc_moved) {
-		at = eye_source(pc_depth, vec4(0.0, 0.0, 1.0, 1.0), at, vec2(1.0, 0.0), VIEW_INDEX == VIEW_RIGHT ? 1 : 0, pc_parallax.x, pc_parallax.y);
+		at = eye_source(pc_depth, vec4(0.0, 0.0, 1.0, 1.0), at, vec2(1.0, 0.0), VIEW_INDEX == VIEW_RIGHT ? 1 : 0,
+			pc_parallax.x * (VIEW_INDEX == VIEW_RIGHT ? pc_eyes.y : pc_eyes.x), pc_parallax.y);
 		at.x = clamp(at.x, 0.0, 1.0);
 	}""")
     # Across a cut contour the derivative of the moved place spans both sides.
@@ -277,7 +279,8 @@ float slideshow_amount(vec2 frame_uv, vec2 photo_uv) {""")
 	if (moved) {
 		bool turned = abs(depth_shift_axis.y) > abs(depth_shift_axis.x);
 		int view = (turned ? mirror_axes.y : mirror_axes.x) > 0.5 ? 1 - eye_index : eye_index;
-		shown = eye_source(depth_texture, depth_rect, shown, depth_shift_axis, view, 0.0175 * depth_strength, depth_convergence);
+		shown = eye_source(depth_texture, depth_rect, shown, depth_shift_axis, view,
+			0.0175 * depth_strength * (eye_index == 0 ? depth_eyes.x : depth_eyes.y), depth_convergence);
 	} else if (photo_depth && !photo_stereo && !stereo_sbs && video_geometry == 0) {
 """)
     text = change(text, "	bool outside = any(lessThan(shown", "	if (!moved) { ray = shown; }\n	bool outside = any(lessThan(shown")
@@ -300,7 +303,8 @@ vec4 slideshow_old_color(vec2 flat_at, vec2 uv) {""")
 	if (slideshow_old_depth && two_maps(slideshow_old_depth_texture)) {
 		bool turned = abs(pc_old_axis.y) > abs(pc_old_axis.x);
 		int view = (turned ? slideshow_old_mirror_axes.y : slideshow_old_mirror_axes.x) > 0.5 ? 1 - eye_index : eye_index;
-		p = eye_source(slideshow_old_depth_texture, slideshow_old_depth_rect, p, pc_old_axis, view, 0.0175 * slideshow_old_depth_strength, slideshow_old_depth_convergence);
+		p = eye_source(slideshow_old_depth_texture, slideshow_old_depth_rect, p, pc_old_axis, view,
+			0.0175 * slideshow_old_depth_strength * (eye_index == 0 ? slideshow_old_depth_eyes.x : slideshow_old_depth_eyes.y), slideshow_old_depth_convergence);
 	} else if (slideshow_old_depth) {""")
     return change(text, "max(vec2(1.0) / slideshow_old_eye_size(), fwidth(p))", "max(vec2(1.0) / slideshow_old_eye_size(), fwidth(flat_at))")
 
@@ -491,17 +495,11 @@ func active() -> bool:""")
             text, count = re.subn(r'^const ' + key + r' := ".*"$', 'const ' + key + ' := "' + label + '"', text, flags=re.M)
             if count != 1:
                 raise ValueError("Expected one backend label: " + key)
-    # Playing backwards has a decoder of its own on the headsets (native/mpv/reverse) and none here yet:
-    # no button that always rests, no key that does nothing.
-    if name == "scripts/controller_bindings.gd":
-        text = change(text, '\t\tentry("reverse_hold", "Hold for reverse playback", "video", HANDS.map(func(hand): return bind(hand, "stick_down", MODIFIERS)), true),\n', "")
-        text = change(text, 'for id in ["speed_hold", "reverse_hold"]:', 'for id in ["speed_hold"]:')
-    if name == "scripts/modern_ui/quick_actions.gd":
-        text = change(text, '"video.space_lock", "video.reverse"]\n## Results', '"video.space_lock"]\n## Results')
-        text = change(text, 'const ALWAYS := ["video.reverse"]', 'const ALWAYS := []')
-    if name == "scripts/modern_ui/preferences.gd":
-        text = change(text, '\t"video.reverse": ["play_back", "Reverse playback"],\n', "")
-        text = change(text, '[["Playback", 5], ["This video", 3]', '[["Playback", 4], ["This video", 3]')
+    if name == "scripts/reverse_playback.gd":
+        # The film's own stream plays backwards here (pcvr/reverse.gd); there is no plugin to ask.
+        if text.count("video.platform") != 8:
+            raise ValueError("Review who plays backwards in " + name)
+        text = text.replace("video.platform", "video.reverse_source")
     if name == "scripts/vr_passthrough_view.gd":
         # A paused film's texture stays as it is here: there is no decoder slot to hold on to.
         text = change(text, 'and not video._binding.ticket.is_empty()', 'and (video.has_method("pc_eye_light") or not video._binding.ticket.is_empty())')
@@ -611,8 +609,10 @@ func active() -> bool:""")
         text = change(text, 'if path.is_empty() or path.begins_with("content://"): return ""',
                       'if path.is_empty() or path.begins_with("content://"): return ""\n\tif menu.local_library.listing(): return path')
         # A folder mounted as a drive answers later than a disk. See local_thumbnail.gd.
-        text = change(text, "if now - job.started > 2800 and not job.cancelled:",
-                      'if now - job.started > int(parsed.get("patience", 2800)) and not job.cancelled:')
+        text = change(text, "if now - job.started > job.patience and not job.cancelled:",
+                      'if now - job.started > int(parsed.get("patience", job.patience)) and not job.cancelled:')
+        # film.cpp has always looked past the opening: no picture here needs taking again.
+        text = change(text, 'return (item.kind == "video" and str(item.uri).begins_with("smb://")', 'return (false and str(item.uri).begins_with("smb://")')
     if name == "scripts/book_reader.gd":
         text = change(text, "WorkerThreadPool.add_task(_decode.bind(id, _generation, index, path))",
                       'if path.begins_with("pcvr-book://"):\n\t\t_decoded(id, _generation, index, path, platform.take_book_page(path))\n\t\treturn\n\tWorkerThreadPool.add_task(_decode.bind(id, _generation, index, path))')
@@ -1067,9 +1067,14 @@ func _pc_path(prefix: String, bank: int) -> String:
     if name == "scripts/favorite_store.gd":
         text = change(text, '"favorites.json"', '"pcvr-favorites.json"')
         text = change(text, '"favorites.vault"', '"pcvr-favorites.vault"')
+    if name == "scripts/chosen_preview.gd":
+        text = change(text, '"user://chosen_previews"', '"user://"')
+        text = change(text, 'const PREFIX := "chosen-"', 'const PREFIX := "pcvr-chosen-"')
     if name == "scripts/thumbnail_cache.gd":
         text = change(text, 'DIRECTORY + "/index.bin"', '"user://pcvr-index.bin"')
         text = change(text, 'DIRECTORY.path_join(digest + ".jpg")', 'DIRECTORY.path_join("pcvr-thumb-" + digest + ".jpg")')
+        # A scene or the whole app may close while its light is being read from the film.
+        text = change(text, '\tvar image := viewport.get_texture().get_image()', '\tif not is_instance_valid(viewport): return null\n\tvar image := viewport.get_texture().get_image()')
         text = change(text, 'return name.length() == 44', 'if not name.begins_with("pcvr-thumb-"): return false\n\tname = name.trim_prefix("pcvr-thumb-")\n\treturn name.length() == 44')
         text = change(text, 'var digest := name.get_basename()', 'var digest := name.get_basename().trim_prefix("pcvr-thumb-")')
         text = change(text, '"index.bin', '"pcvr-index.bin')
@@ -1107,7 +1112,7 @@ func _pc_path(prefix: String, bank: int) -> String:
     # user:// DirAccess then refuses that exact directory, although file
     # operations succeed. Normalize the path before opening the directory.
     for leaf, key in (("file_mode_memory", "root"), ("bookmark_store", "directory"),
-                      ("photo_preview_cache", "DIRECTORY"), ("thumbnail_cache", "DIRECTORY"),
+                      ("photo_preview_cache", "DIRECTORY"), ("thumbnail_cache", "DIRECTORY"), ("chosen_preview", "DIRECTORY"),
                       ("library_menu", '"user://"')):
         if name == f"scripts/{leaf}.gd":
             text = change(text, f"DirAccess.open({key})",

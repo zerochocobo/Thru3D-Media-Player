@@ -6,10 +6,9 @@
 #include <thread>
 static std::promise<void> destroying, released;
 static auto releaseDestruction=released.get_future().share();
-extern "C" void moonshine_free_transcriber(int32_t){destroying.set_value();releaseDestruction.wait();}
-extern "C" int32_t moonshine_free_stream(int32_t,int32_t){return 0;}
+extern "C" void thru3d_transducer_destroy(void*){destroying.set_value();releaseDestruction.wait();}
 int main(){
-    auto slow=std::make_shared<Engine>();slow->model=1;engines.emplace(1,std::move(slow));
+    auto slow=std::make_shared<Engine>();slow->small=&destroying;engines.emplace(1,std::move(slow));
     auto active=std::make_shared<Engine>();engines.emplace(2,active);
     std::thread destroy([]{Java_org_vrpassthroughplayer_plugin_ListeningNative_destroy(nullptr,nullptr,1);});
     destroying.get_future().wait();

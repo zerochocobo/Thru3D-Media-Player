@@ -191,6 +191,8 @@ func gaze_checks() -> void:
 			check(hit.get("snapped", false) and hit.target == Controls.NEXT_IMAGE and controls.input_menu() == controls, "Gaze near the edge selects next")
 			controls.update_pointer("right_hand", ray[0], ray[1], true)
 			check(controls._hover.get("right_hand") == Controls.NEXT_IMAGE, "Snapped gaze highlights the selected button")
+			controls._eye_lights.right_hand.since -= RayMenu.EYE_HIGHLIGHT_MS # the eyes have rested there
+			controls.update_pointer("right_hand", ray[0], ray[1], true)
 			check(button(Controls.NEXT_IMAGE).hover_marks[0].visible, "Selected button has a visible rim")
 			ray = aim(next.to_global(Vector3.DOWN * 0.11))
 			RayMenu.eye_rays["right_hand"] = ray

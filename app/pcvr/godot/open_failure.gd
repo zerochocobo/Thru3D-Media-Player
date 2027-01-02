@@ -6,6 +6,7 @@ const Log := preload("res://scripts/diagnostic_log.gd")
 const TIMEOUT := 12002
 const FAULTS := {12002:"network_timeout",12005:"invalid_response",12007:"host_not_found",12029:"connection_failed",12030:"stream_interrupted",
 	12152:"invalid_response",12156:"redirect_failed"}
+const DENIED := 5 # Windows: this account may not read the file
 const TLS := [12037,12038,12044,12045,12057,12157,12169,12170,12175,12179]
 
 static func source_of(uri: String) -> String:
@@ -51,7 +52,7 @@ static func _reason(facts: Dictionary, source: String) -> String:
 		if cloud and refusal.begins_with(REFUSED): return "login_required" if refusal.trim_prefix(REFUSED) in SIGN_IN else "cloud_refused"
 		if cloud and status in [429,509] or refusal=="cdn_rate_limited": return "download_limited"
 		if status==503: return "http_error" if cloud else "server_busy"
-		return {401:"access_denied",403:"access_denied",404:"not_found",410:"link_expired",416:"invalid_range",429:"server_busy",
+		return {401:"access_denied",403:"access_denied",404:"not_found",410:"link_expired",416:"invalid_range",429:"server_rate_limited",
 			502:"http_error" if cloud else "server_busy",504:"http_error" if cloud else "server_busy"}.get(status,"http_error")
 	if facts.get("cut",false) and source in ["dlna","server"]: return "source_cut"
 	var fault := int(facts.get("fault",0))
@@ -64,7 +65,9 @@ static func _reason(facts: Dictionary, source: String) -> String:
 		return "media_blank" if facts.get("blank",false) else "archive_file"
 	match str(facts.get("kind","")):
 		"timeout": return timed_out
-		"file": return "not_found" if int(facts.get("error",0)) in [ERR_FILE_NOT_FOUND,ERR_FILE_BAD_PATH] else "access_denied"
+		"file":
+			if int(facts.get("error",0)) in [ERR_FILE_NOT_FOUND,ERR_FILE_BAD_PATH]: return "not_found"
+			return "smb_file_denied" if source=="smb" and int(facts.get("code",0))==DENIED else "access_denied"
 		"format": return "media_incomplete" if facts.get("incomplete",false) else "unknown_format"
 		"tracks": return "nothing_to_play"
 		"codec": return "decoder_failed"

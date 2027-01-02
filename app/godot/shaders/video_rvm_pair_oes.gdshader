@@ -24,6 +24,8 @@ uniform vec4 model_content_rect = vec4(0.0, 0.0, 1.0, 1.0);
 // fraction between nearest and farthest, depth_convergence the near value left on the screen plane.
 uniform bool depth_enabled = false;
 uniform float depth_shift = 0.035;
+// What each of the picture's eyes takes of that, in halves of it (depth_eyes.gd): (1, 1) both alike, 0 shows the picture as it is.
+uniform vec2 depth_eyes = vec2(1.0);
 uniform float depth_convergence = 0.35;
 // Which way across the shown picture the eyes separate: the world's horizontal after the screen's turn
 // (and a single mirror axis), in shown UV, one unit being the turned picture's width (GitHub issue 18).
@@ -100,7 +102,7 @@ float near_at(vec2 uv, int view) {
 // would come from, the crossing is exact however large the parallax is (stretch_frame_body does the same for the pair).
 vec2 depth_parallax(vec2 shown, int view) {
 	float side = view == 0 ? 1.0 : -1.0; // left eye: near content moves along +depth_axis, in front of the screen
-	float k = depth_shift * 0.5;
+	float k = depth_shift * 0.5 * (view == 0 ? depth_eyes.x : depth_eyes.y);
 	vec2 origin = shown - side * (1.0 - depth_convergence) * k * depth_axis;
 	// The map's columns (its rows on a turned screen) along depth_axis, and where among them the search starts.
 	vec2 place = raw_eye_uv(origin);

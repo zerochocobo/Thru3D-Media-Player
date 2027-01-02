@@ -1,4 +1,5 @@
-"""python -B tests/pcvr/placed_sound.py: build and run placed_sound.cpp, the check of pcvr_surround.h by itself."""
+"""python -B tests/pcvr/placed_sound.py [speaker_line]: build and run placed_sound.cpp, the check of pcvr_surround.h by
+itself, or that of pcvr_speakers.h."""
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    name = sys.argv[1] if len(sys.argv) > 1 else "placed_sound"
     compiler = Path(shutil.which("cl.exe"))
     vc = compiler.parents[3]
     sdk = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10"
@@ -21,10 +23,10 @@ def main():
                    LIB=";".join([str(vc / "lib/x64")] + [str(sdk / "Lib" / version / k / "x64") for k in ("um", "ucrt")]))
         made = subprocess.run([str(compiler), "/nologo", "/O2", "/MT", "/EHsc", "/std:c++17", "/utf-8", "/DNOMINMAX",
                                "/I" + str(ROOT / "app/pcvr/native"), "/I" + str(ROOT / "native/mpv"),
-                               str(Path(__file__).with_suffix(".cpp")), "/Fe:placed_sound.exe"], env=env, cwd=folder, capture_output=True)
+                               str(Path(__file__).with_name(name + ".cpp")), "/Fe:%s.exe" % name], env=env, cwd=folder, capture_output=True)
         if made.returncode:
             sys.exit(made.stdout.decode("utf8", "replace"))
-        return subprocess.run([str(Path(folder) / "placed_sound.exe")], cwd=folder).returncode
+        return subprocess.run([str(Path(folder) / (name + ".exe"))], cwd=folder).returncode
 
 
 if __name__ == "__main__":

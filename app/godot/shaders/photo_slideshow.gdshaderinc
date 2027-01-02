@@ -18,6 +18,7 @@ uniform bool slideshow_old_depth = false;
 uniform vec4 slideshow_old_depth_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float slideshow_old_depth_strength = 1.0;
 uniform float slideshow_old_depth_convergence = 0.35;
+uniform vec2 slideshow_old_depth_eyes = vec2(1.0);
 uniform float slideshow_old_disparity = 0.0;
 uniform vec2 slideshow_old_edge_feather = vec2(0.0);
 uniform float slideshow_old_sharpness = 0.0;
@@ -51,10 +52,12 @@ vec4 slideshow_previous(vec2 uv) {
 	vec2 p = slideshow_old_uv(uv);
 	float source_x = p.x;
 	if (slideshow_old_depth) {
+		bool first = (eye_index == 0) != (slideshow_old_mirror_axes.x > 0.5);
+		float eye_shift = 0.0175 * slideshow_old_depth_strength * (eye_index == 0 ? slideshow_old_depth_eyes.x : slideshow_old_depth_eyes.y);
 		for (int i = 0; i < 4; i++) {
 			float near_value = texture(slideshow_old_depth_texture, clamp(slideshow_old_depth_rect.xy + p * slideshow_old_depth_rect.zw,
 				slideshow_old_depth_rect.xy, slideshow_old_depth_rect.xy + slideshow_old_depth_rect.zw)).r;
-			p.x = source_x - ((eye_index == 0) != (slideshow_old_mirror_axes.x > 0.5) ? 1.0 : -1.0) * (near_value - slideshow_old_depth_convergence) * 0.0175 * slideshow_old_depth_strength;
+			p.x = source_x - (first ? 1.0 : -1.0) * (near_value - slideshow_old_depth_convergence) * eye_shift;
 		}
 	}
 	int eye = slideshow_old_swap ? 1 - eye_index : eye_index;

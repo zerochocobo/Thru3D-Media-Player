@@ -47,7 +47,7 @@ fun main(args: Array<String>){
             ListeningCueCache.key(media,120.0,"en","model",0,-1),true)
         if(cache!=null){
             field(controller,"cueCache").set(controller,cache)
-            for((key,value) in mapOf("cacheMedia" to media,"cacheLanguage" to "en","cacheBackend" to "moonshine","cacheTrack" to 0,"cachePlaylist" to -1))field(controller,key).set(controller,value)
+            for((key,value) in mapOf("cacheMedia" to media,"cacheLanguage" to "en","cacheBackend" to ListeningModels.BUILTIN,"cacheTrack" to 0,"cachePlaylist" to -1))field(controller,key).set(controller,value)
         }
         @Suppress("UNCHECKED_CAST") val cues=field(controller,"cues").get(controller) as MutableMap<String,ListeningPolicy.Cue>
         val first=ListeningPolicy.Cue(5.0,9.0,"Live speech becomes visible subtitles")

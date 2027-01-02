@@ -113,7 +113,7 @@ class SmbLoginTest {
                 file(SmbException(0xc0000022.toInt(), false), true, mutableListOf()).also(::checkReadable)
             }
         }
-        assertEquals("access_denied", PlaybackFailure.from(failure).reason)
+        assertEquals("smb_file_denied", PlaybackFailure.from(failure).reason)
         assertEquals(Login.GUEST, library().servers().single().login)
     }
 

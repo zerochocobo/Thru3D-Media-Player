@@ -82,6 +82,15 @@ func tick(owner: Node, delta: float, enabled: bool) -> void:
 	observe(times.x, gpu, elapsed * 1000.0,
 		1000.0 / rate, elapsed)
 
+## Memory only, for work that stays off the GPU: nothing is measured and [method can_start] stays closed.
+func watch_memory(platform: Object) -> void:
+	if not Methods.supports(platform, "background_resource_policy"): stop(); return
+	if _viewport.is_valid() or _last_frame_usec > 0: stop()
+	if Time.get_ticks_msec() < poll_at: return
+	poll_at = Time.get_ticks_msec() + 1000
+	var value: Variant = JSON.parse_string(platform.background_resource_policy())
+	policy = value if value is Dictionary else {}
+
 func render_times(viewport: RID) -> Vector2:
 	return Vector2(RenderingServer.get_frame_setup_time_cpu() + RenderingServer.viewport_get_measured_render_time_cpu(viewport),
 		RenderingServer.viewport_get_measured_render_time_gpu(viewport))
@@ -205,6 +214,13 @@ func defer_work() -> void:
 func can_continue(peak_bytes: int, resident_addition: int = 0) -> bool:
 	return policy.get("work", false) and peak_bytes > 0 and int(policy.get("spare_bytes", 0)) >= peak_bytes + resident_addition
 
+## A picture that is decoded either way, now or when the reader turns to it: memory decides, heat does not.
+func can_read_ahead(peak_bytes: int, resident_addition: int = 0) -> bool:
+	return policy.get("ahead", policy.get("work", false)) and peak_bytes > 0 and int(policy.get("spare_bytes", 0)) >= peak_bytes + resident_addition
+
+func can_hold(resident_bytes: int) -> bool:
+	return policy.get("retain", false) and resident_bytes <= int(policy.get("cache_limit", 0))
+
 func can_start(peak_bytes: int, resident_addition: int = 0) -> bool:
 	if not can_continue(peak_bytes, resident_addition): return false
 	if frame_cadence_only: return reason in ["ready", "frame_budget"]
@@ -221,7 +237,8 @@ func report() -> Dictionary:
 		"native_status":_native_status,"native_updates":_native_updates,
 		"samples":samples,"cpu_p95":_p95(_cpu) if not _cpu.is_empty() else 0,"gpu_p95":_p95(_gpu) if not _gpu.is_empty() else 0,
 		"frame_p95":_p95(_frames) if not _frames.is_empty() else 0,
-		"spare_bytes":int(policy.get("spare_bytes",0)),"work":bool(policy.get("work",false)),"retain":bool(policy.get("retain",false))}
+		"spare_bytes":int(policy.get("spare_bytes",0)),"work":bool(policy.get("work",false)),"retain":bool(policy.get("retain",false)),
+		"ahead":bool(policy.get("ahead",false)),"thermal":int(policy.get("thermal",-1))}
 
 ## [model]: charge building the photo model; Android reports photo_model_ready while it is resident.
 static func photo_cost(width: int, height: int, model: bool = true) -> Dictionary:

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the SenseVoice desktop check (tests/native/sense_voice_host.cpp) in WSL.
-# Uses the Moonshine runtime's kaldi-native-fbank sources and Linux ONNX Runtime.
+# Sound features: tools/environment/prepare_speech_features.py. Runtime: any Linux ONNX Runtime 1.23 or later.
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-third="$repo/tmp/moonshine-runtime-source/core/third-party"
+third="$repo/tmp/speech-features"
 runtime="${LISTENING_HOST_RUNTIME:-$repo/tmp/live-interpretation/moonshine-voice-linux-x86_64/lib}"
 output="$repo/build/output/sense-voice-host"
 mkdir -p "$output"

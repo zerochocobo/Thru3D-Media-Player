@@ -42,18 +42,21 @@ class PanoramaModelTest {
             assertEquals(manifest.getString("directory"), "narration/" + voices.getJSONObject(code).getString("directory"))
         }
         val listening = read("app/godot/i18n/listening_packs.json")
-        val moonshine = read("third_party/moonshine/model.json").getJSONObject("models")
-        for (code in listOf("ja", "en", "zh"))
-            same(moonshine.getJSONObject(code).getJSONObject("files"), listening.getJSONObject(code).getJSONObject("files"))
-        val live = read("app/godot/i18n/live_caption_packs.json")
         val tinyasr = read("third_party/tinyasr/model.json").getJSONObject("models")
-        assertEquals(setOf("en", "ja", "zh"), live.keys().asSequence().toSet())
-        for (code in live.keys()) {
-            val pinned = tinyasr.getJSONObject(code)
-            val files = live.getJSONObject(code).getJSONObject("files")
-            assertEquals(listOf(pinned.getString("file")), files.keys().asSequence().toList())
-            same(JSONObject().put(pinned.getString("file"), pinned), files)
+        val spoken = mutableSetOf<String>()
+        for (model in tinyasr.keys()) {
+            val pinned = tinyasr.getJSONObject(model)
+            val languages = pinned.getJSONObject("languages")
+            for (language in languages.keys()) {
+                val pack = listening.getJSONObject(language)
+                spoken += language
+                assertEquals(model, pack.getString("directory"))
+                assertEquals(languages.getString(language), pack.getString("code"))
+                same(pinned.getJSONObject("files"), pack.getJSONObject("files"))
+                assertTrue(pack.getJSONObject("files").has("joiner.${pack.getString("code")}.onnx"))
+            }
         }
+        assertEquals(spoken, listening.keys().asSequence().toSet())
         val panorama = read("app/godot/i18n/panorama_models.json")
         assertEquals(read("models/manifest/da360_panorama.json").getString("mnn_sha256"), panorama.getJSONObject("opencl").getString("sha256"))
         assertEquals(read("models/manifest/da360_panorama_vulkan.json").getString("mnn_sha256"), panorama.getJSONObject("vulkan").getString("sha256"))

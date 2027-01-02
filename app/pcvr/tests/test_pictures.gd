@@ -124,7 +124,7 @@ func run() -> void:
 	var library: Node = app.scenery.library
 	app.scenery.import_current(photo.background_source(),photo.display_name)
 	check(await until(func(): return not library.busy) and int(library.import_progress.failed)==0,"Background taken over: "+str(library.error))
-	check(files.asked.size()==asked,"The picture on view is not fetched again")
+	check(not files.asked.slice(asked).any(func(one): return str(one).contains("wide.jpg")),"The picture on view is not fetched again") # Its neighbours may be.
 	check(library.assets.values().any(func(a): return int(a.recipe[1])==photo.Geometry.Geometry.EQUIRECT_360 and int(a.bytes)==FileAccess.get_size(place.path_join("wide.jpg"))),"Same file, same projection")
 	library.import_source({"uri":files.video_uri(place.path_join("wide.jpg"))},"Wide.jpg")
 	check(await until(func(): return not library.busy) and int(library.import_progress.failed)==0,"A file of this PC still imports")

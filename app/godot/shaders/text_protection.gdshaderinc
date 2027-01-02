@@ -5,7 +5,7 @@ uniform vec4 depth_text_weights0 = vec4(1.0);
 uniform vec4 depth_text_weights1 = vec4(1.0);
 float protected_near(float near_value, vec2 uv) {
 	vec2 feather = vec2(2.0) / max(source_size, vec2(1.0));
-	float guard = abs(depth_shift) * 0.5 * max(depth_convergence, 1.0-depth_convergence);
+	float guard = abs(depth_shift) * 0.5 * max(depth_eyes.x, depth_eyes.y) * max(depth_convergence, 1.0-depth_convergence);
 	vec2 padding = vec2(guard, feather.y);
 	if (rotation_degrees == 90 || rotation_degrees == 270) { padding = vec2(feather.x, guard); }
 	float weight = 0.0;

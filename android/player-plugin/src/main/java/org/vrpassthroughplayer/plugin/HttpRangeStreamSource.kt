@@ -163,8 +163,10 @@ internal class HttpRangeStreamSource(
             throw e
         } finally { if (firstBody !== c) release(c) }
     }
-    private fun probeSize(end: Long): Long {
-        val c = open(link, "bytes=0-$end")
+    /** A part may name no total. Asked for everything, its own length is the total. */
+    private fun probeSize(end: Long): Long = probeRange(end).takeIf { it != UNSTATED } ?: probeRange(Long.MAX_VALUE)
+    private fun probeRange(end: Long): Long {
+        val c = open(link, if (end == Long.MAX_VALUE) "bytes=0-" else "bytes=0-$end")
         try {
             wholeLength = if (!externalVideo && c.responseCode == 200 && c.getHeaderField("Content-Range") == null &&
                 (c.contentEncoding.isNullOrBlank() || c.contentEncoding.equals("identity", true))) c.contentLengthLong else -1L
@@ -173,7 +175,8 @@ internal class HttpRangeStreamSource(
                 throw if (e.code == RANGE_UNSUPPORTED && e.serverDetail.isEmpty()) e.withDetail(rangeAnswer(c)) else e
             }
             // A full response may be large or single-use. Hand this very body to the first reader.
-            if (c.responseCode == 200) firstBody = c
+            if (whole(c)) firstBody = c
+            else if (range.third < 0) return UNSTATED
             return range.third
         } finally { if (firstBody !== c) release(c) }
     }
@@ -181,7 +184,8 @@ internal class HttpRangeStreamSource(
 
     private fun responseRange(c: HttpURLConnection, offset: Long, requestedEnd: Long, probe: Boolean = false): Triple<Long, Long, Long> {
         try {
-            if (externalVideo || ignoresRange) {
+            if (externalVideo) return externalRange(c, offset, requestedEnd, probe)
+            if (ignoresRange) {
                 mediaRequire(c.contentEncoding.isNullOrBlank() || c.contentEncoding.equals("identity", true), "Invalid media response")
                 if (c.responseCode == 200) {
                     validateMediaType(c)
@@ -192,7 +196,7 @@ internal class HttpRangeStreamSource(
                 }
             }
             val range = validate(c, offset)
-            if (!externalVideo && range.second > requestedEnd)
+            if (range.second > requestedEnd)
                 throw MediaServerFailure(if (probe) RANGE_UNSUPPORTED else "Invalid byte range")
             return range
         } catch (error: MediaServerFailure) {
@@ -208,6 +212,45 @@ internal class HttpRangeStreamSource(
                 detail = "Requested bytes $offset-$requestedEnd, HTTP ${c.responseCode}, Content-Range $returned, length ${c.contentLengthLong}" +
                     error.mediaType.let { if (it.isEmpty()) "" else ", Content-Type $it" }), error)
         }
+    }
+
+    /** The body is the file from its start, not a part of it. */
+    private fun whole(c: HttpURLConnection) = c.responseCode == 200 && (!externalVideo || c.getHeaderField("Content-Range") == null)
+    /**
+     * Servers inside NAS and phone apps answer loosely, and the headset's own player reads them: a part with no Content-Range
+     * or no total, a start moved back to a block, 200 for a part, a length that disagrees, a film called text/html. What the
+     * answer does say still has to fit what was asked. The total is -1 while unknown, and the end Long.MAX_VALUE.
+     */
+    private fun externalRange(c: HttpURLConnection, offset: Long, requestedEnd: Long, probe: Boolean): Triple<Long, Long, Long> {
+        mediaRequire(c.contentEncoding.isNullOrBlank() || c.contentEncoding.equals("identity", true), "Invalid media response")
+        val length = c.contentLengthLong
+        val full = whole(c)
+        mediaRequire(full || c.responseCode == 206 || c.responseCode == 200, RANGE_UNSUPPORTED)
+        var range = if (full) {
+            mediaRequire(length != 0L, "Invalid media response")
+            Triple(0L, length - 1, length)
+        } else partRange(c.getHeaderField("Content-Range"), offset, length)
+        if (!full && range.third < 0 && probe && requestedEnd == Long.MAX_VALUE) {
+            mediaRequire(range.second != Long.MAX_VALUE, "Invalid byte range")
+            range = range.copy(third = range.second + 1)
+        }
+        // No sign-in page and no API answer is this long, whatever the server calls it.
+        if ((full || range.third >= 0) && range.third < PAGE_BYTES) validateMediaType(c)
+        return range
+    }
+    private fun partRange(stated: String?, offset: Long, length: Long): Triple<Long, Long, Long> {
+        if (stated == null) {
+            mediaRequire(length != 0L, "Invalid byte range")
+            return Triple(offset, if (length > 0) offset + length - 1 else Long.MAX_VALUE, -1L)
+        }
+        val m = LOOSE_CONTENT_RANGE.matchEntire(stated.trim()) ?: throw MediaServerFailure("Invalid byte range")
+        val start = m.groupValues[1].toLong()
+        val total = m.groupValues[3].toLongOrNull() ?: -1L
+        var end = m.groupValues[2].toLong()
+        if (total >= 0) end = minOf(end, total - 1)
+        if (length in 1..end - start) end = start + length - 1 // the rest is asked for again
+        mediaRequire(start <= offset && end >= offset, "Invalid byte range")
+        return Triple(start, end, total)
     }
 
     /** A 200 without a known length is an EOF-delimited stream, with no random-access contract. */
@@ -295,8 +338,8 @@ internal class HttpRangeStreamSource(
                 val opened = c!!
                 try {
                     val range = responseRange(opened, offset, requestedEnd)
-                    val full = opened.responseCode == 200
-                    mediaRequire(range.third == size || (full && range.third < 0), "Video changed; reopen it")
+                    val full = whole(opened)
+                    mediaRequire(range.third == size || ((full || externalVideo) && range.third < 0), "Video changed; reopen it")
                     val body = opened.inputStream
                     // A server that ignores a seek starts at byte zero. Consume the real prefix
                     // before serving the requested bytes, including when the container index is at EOF.
@@ -328,6 +371,10 @@ internal class HttpRangeStreamSource(
     }
     companion object {
         private val SAFE_CONTENT_RANGE = Regex("bytes [0-9]{1,19}-[0-9]{1,19}/[0-9]{1,19}")
+        private val LOOSE_CONTENT_RANGE = Regex("bytes[ =:]*([0-9]{1,18})-([0-9]{1,18})/([0-9]{1,18}|\\*)", RegexOption.IGNORE_CASE)
+        private const val PAGE_BYTES = 1L shl 20
+        /** A probe's answer that named no total. */
+        private const val UNSTATED = -2L
         /** Answers from something in front of the media that could not reach it. */
         private val GATEWAY_STATUSES = setOf(502, 503, 504)
         private fun routeLabel(route: Proxy.Type?) = when (route) {

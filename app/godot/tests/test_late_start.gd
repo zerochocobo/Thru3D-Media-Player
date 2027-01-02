@@ -34,6 +34,7 @@ func _run() -> void:
 	await _arrives()
 	await _asked_early()
 	await _starts_in_a_scene()
+	await _speed()
 	await _at_once()
 	print("test_late_start: %d checks, %d failed %s" % [checks, failures.size(), failures])
 	quit(1 if failures else 0)
@@ -189,6 +190,42 @@ func _starts_in_a_scene() -> void:
 	while main.cottage == null and Time.get_ticks_msec() < until: await process_frame
 	check(main.cottage != null, "the attic loads on its own")
 	for tick in 5: await process_frame
+	await _leave(main)
+	# The library and its room come up together: no black veil once the library is there.
+	main = _player("attic_logo", {"appearance": {"background": "magic_cottage"}})
+	main._late._rest = 1 << 30
+	var logo: Node = main.xr_camera.get_node("StartupLogo")
+	logo.ready_to_present = func(): return true
+	var early := false
+	var black := true
+	var over_logo := false
+	until = Time.get_ticks_msec() + 60000
+	while is_instance_valid(logo) and logo.is_processing() and Time.get_ticks_msec() < until:
+		if main.recent_menu.visible:
+			if main._startup_scene_pending(): early = true
+			if logo.visible: over_logo = true
+		elif main.shader_warmup._alpha < 1.0: black = false
+		await process_frame
+	check(main.cottage != null and main.cottage.visible and not main.ShaderWarmup.covering(main.cottage), "the logo leaves once the attic is built and compiled")
+	check(main.recent_menu.visible and not early, "and the library opens then, not before")
+	check(over_logo, "it is built while the logo is still there, not in the dark after it")
+	check(black, "behind the logo the view stays black")
+	for tick in 60: await process_frame
+	check(not main.shader_warmup.busy(), "the room fades in with the library")
+	await _leave(main)
+
+## The processor stays fast while somebody waits for the room or a part, and not for ever.
+func _speed() -> void:
+	var main := _player("speed", {"appearance": {"background": "dark"}})
+	main._late._rest = 1 << 30
+	check(main._getting_ready(1000), "missing parts keep the speed up")
+	check(main._getting_ready(1000 + main.GETTING_READY_MS - 1) and not main._getting_ready(1000 + main.GETTING_READY_MS), "something that never arrives does not")
+	main._late.finish()
+	for tick in 5: await process_frame
+	check(not main._getting_ready(200000), "with everything there it is let go")
+	main.shader_warmup.changing_hall(true)
+	check(main._getting_ready(300000), "the next room asks for it again")
+	main.shader_warmup.changing_hall(false)
 	await _leave(main)
 
 func _at_once() -> void:

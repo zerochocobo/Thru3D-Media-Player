@@ -99,7 +99,7 @@ func preferences() -> void:
 	editor.press(Editor.APPLY, prefs)
 	check(prefs.toolbar == Prefs.DEFAULT_BAR, "default restored")
 	prefs.apply_theme(config)
-	check(Colors.current == "pearl" and Colors.light() and not config.has_section_key("ui", Colors.KEY), "implicit Pearl never saved as a user choice")
+	check(Colors.current == "pearl" and Colors.light() and not Colors.glass and not config.has_section_key("ui", Colors.KEY) and not config.has_section_key("ui", Colors.MATERIAL_KEY), "implicit Pearl never saved as a user choice")
 	prefs.layout = "classic"
 	prefs.apply_theme(config)
 	check(Colors.current == Colors.DEFAULT, "implicit classic color")
@@ -1403,7 +1403,7 @@ func integration() -> void:
 			var pivot := Vector3(0, -0.025, 0)
 			check((moved * pivot).is_equal_approx(original * pivot), "saved depth centre preserved " + key)
 			check(is_equal_approx(moved.basis.x.length() / original.basis.x.length(), 0.86 if layout == "modern" else 1.0), "saved depth scale " + key)
-		check(main.photo_menu.ui_prefs == menu.ui_prefs and Colors.current == ("pearl" if layout == "modern" else Colors.DEFAULT), "switch theme and photo host")
+		check(main.photo_menu.ui_prefs == menu.ui_prefs and Colors.current == ("pearl" if layout == "modern" else Colors.DEFAULT) and not Colors.glass, "switch theme and photo host")
 		var hdr: Dictionary = menu._video_output_rows({})[0]
 		check(hdr.choices[0].value == ("off" if layout == "modern" else "on"), "HDR option order")
 		check(menu._storage_stop_icon() == ("eject" if layout == "modern" else "stop"), "USB action icon")

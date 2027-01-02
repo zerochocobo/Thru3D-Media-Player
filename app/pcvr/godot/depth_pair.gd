@@ -1,6 +1,7 @@
 extends RefCounted
 ## The Windows GL context is owned by Godot's compatibility renderer. Only the
 ## small inference result crosses the CPU boundary. Keep the source unmodified.
+const DepthEyes := preload("res://scripts/depth_eyes.gd")
 var driver: Object
 var output: ImageTexture
 var last := {}
@@ -35,18 +36,19 @@ static func _limit(data: PackedByteArray,from: Object,params: Dictionary) -> Dic
 
 static func _shape(params: Dictionary,curved: bool) -> Dictionary:
 	var kept := {"curved":curved}
-	for name in ["size","eye","model","rect","trim","turns","fade","foreground","shift","plane"]: kept[name] = params[name]
+	for name in ["size","eye","model","rect","trim","turns","fade","foreground","shift","plane","eyes"]: kept[name] = params[name]
 	return kept
 
 func _prepared(params: Dictionary,curved: bool) -> bool:
 	return made.get("settings",{})==_shape(params,curved) and not made.limited.is_empty()
 
+## "eyes": which of the picture's eyes moves, as DepthEyes.mode(). One shown flipped sets it anew.
 func options(texture: Texture2D,shift: float,plane: float,turns: int,rect: Vector4,layered: bool,cap: int) -> Dictionary:
 	var size := Vector2i(texture.get_size())
 	var scale := minf(1.0,float(cap)/maxi(size.x,size.y))
 	var eye := Vector2i(maxi(2,roundi(size.x*scale)),maxi(2,roundi(size.y*scale)))
 	return {"size":size,"eye":eye,"model":Vector2i(512,288),"rect":rect,"turns":turns,
-		"trim":Vector4.ZERO,"fade":false,"foreground":0.0,"shift":shift,"plane":plane,"layered":layered,
+		"trim":Vector4.ZERO,"fade":false,"foreground":0.0,"shift":shift,"plane":plane,"eyes":DepthEyes.mode(),"layered":layered,
 		"source":texture.get_rid(),"revision":revision}
 
 func render(texture: Texture2D,raw: PackedByteArray,params: Dictionary,frame: int) -> bool:

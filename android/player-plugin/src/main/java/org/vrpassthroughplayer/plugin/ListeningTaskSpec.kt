@@ -15,14 +15,16 @@ internal data class ListeningTaskSpec(val media: String,val uri: String,val titl
         fun parse(j: JSONObject): ListeningTaskSpec {
             val media=j.getString("media");require(media.matches(Regex("[a-f0-9]{64}")))
             val uri=j.getString("uri");require(uri.length in 1..8192 && uri.substringBefore(':') in setOf("file","content","usb","cloud","smb","medialib","dlna","http","https"))
-            val backend=j.optString("backend",ListeningModels.BUILTIN)
-            val language=j.getString("language");require(ListeningModels.supports(backend,language))
+            // A film queued for the recognizer before this one is done by this one.
+            val earlier=j.optString("backend",ListeningModels.EARLIER)==ListeningModels.EARLIER
+            val backend=if(earlier)ListeningModels.BUILTIN else j.getString("backend")
+            val language=j.getString("language");require(backend!=ListeningModels.REMOTE&&ListeningModels.supports(backend,language))
             val target=j.optString("target");require(target.length<=16 && target.all{it.isLetter()||it=='-'})
             val duration=j.getDouble("duration");require(duration.isFinite() && duration in 0.01..86400.0)
             val track=j.getInt("track");require(track in 0..1024)
             val playlist=j.optInt("playlist",-1);require(playlist in -1..99999)
             val origin=j.optDouble("origin",0.0);require(origin.isFinite())
-            val model=j.optString("model");require(model.isEmpty()||model.matches(Regex("[a-f0-9]{64}")))
+            val model=if(earlier)"" else j.optString("model");require(model.isEmpty()||model.matches(Regex("[a-f0-9]{64}")))
             return ListeningTaskSpec(media,uri,j.optString("title").take(256),language,
                 if(target==language || language=="zh"&&target=="zh-Hans")"" else target,duration,track,playlist,j.optBoolean("disc"),origin,
                 j.optBoolean("persist"),j.optBoolean("network",true),model,backend)

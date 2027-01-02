@@ -108,7 +108,7 @@ static func badge_icon(row: Dictionary) -> String:
 
 ## Resolution and frame rate the listing carries or that were learned earlier (media_facts.gd):
 ## played, opened in picture mode, or given a new library picture. Nothing is read for it.
-static func facts_caption(node: Dictionary, uri: String, photo: bool) -> String:
+static func known_facts(node: Dictionary, uri: String, photo: bool) -> Dictionary:
 	var known := {}
 	if int(node.get("width", 0)) > 0 and int(node.get("height", 0)) > 0:
 		known = {"width": node.width, "height": node.height, "fps": float(node.get("fps", 0.0))}
@@ -116,7 +116,7 @@ static func facts_caption(node: Dictionary, uri: String, photo: bool) -> String:
 	if known.is_empty(): known = learned.duplicate()
 	elif float(known.fps) <= 0.0: known.fps = float(learned.get("fps", 0.0))
 	known.kind = "image" if photo else "video"
-	return Facts.caption(known)
+	return known
 
 static func local_record(catalog: RefCounted, uri: String) -> Dictionary:
 	if not catalog or uri.is_empty(): return {}
@@ -129,7 +129,7 @@ static func local_record(catalog: RefCounted, uri: String) -> Dictionary:
 static func progress_time_ms(record: Dictionary) -> int:
 	return int(1000.0 * maxf(float(record.get("opened_at", 0)), float(record.get("progress_at", 0))))
 
-## Only Emby and Jellyfin supply server_played_ms. Within one save interval prefer the headset, including
+## Only Emby, Jellyfin and Stash supply server_played_ms. Within one save interval prefer the headset, including
 ## an explicit zero after completion. A server item cannot identify which version was watched.
 static func use_local_progress(node: Dictionary, local: Dictionary) -> bool:
 	if local.is_empty(): return false
@@ -170,6 +170,7 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 	var photo: bool = row.get("kind", node.get("kind", "video")) == "image"
 	var uri := str(node.get("uri", row.get("uri", "")))
 	var bytes := size(int(node.get("size", row.get("size", -1)))) if not folder else ""
+	var known := known_facts(node, uri, photo) if not folder else {}
 	# Only creation-ordered pages supply this display field. Keep modified for file identity.
 	var display_date := date(int(node.get("created", node.get("modified", row.get("modified", -1)))))
 	var duration := int(node.get("duration_ms", row.get("duration_ms", -1)))
@@ -201,7 +202,7 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 			if not origin.is_empty(): parts.append(origin)
 		if duration > 0 and not photo and not folder: parts.append(time(duration))
 		if not folder:
-			var facts := facts_caption(node, uri, photo)
+			var facts := Facts.caption(known)
 			if not facts.is_empty(): parts.append(facts)
 	elif folder:
 		var count := -1 if node.get("count_unsure", false) else int(node.get("child_count", -1))
@@ -220,7 +221,7 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 		# Size · length · 3840×2160 · 59.94 fps · date; a long row loses its end first.
 		if not bytes.is_empty(): parts.append(bytes)
 		if duration > 0 and not photo: parts.append(time(duration))
-		var facts := facts_caption(node, uri, photo)
+		var facts := Facts.caption(known)
 		if not facts.is_empty(): parts.append(facts)
 		if not display_date.is_empty(): parts.append(display_date)
 	var status := ""
@@ -243,6 +244,9 @@ static func info(row: Dictionary, catalog: RefCounted = null, recent: bool = fal
 	if not bytes.is_empty(): badges.append(bytes)
 	if position_ms > 0 and not photo and not folder: badges.append(time(position_ms))
 	elif badges.is_empty() and duration > 0 and not photo and not folder: badges.append(time(duration))
+	# A card has room for "8K", not for 7680×3840; the list gives the numbers.
+	var definition := Facts.definition(known) if not folder else ""
+	if not definition.is_empty(): badges.push_front(definition)
 	var card_parts := parts.duplicate()
 	if row.has("scene") and not status.is_empty():
 		card_parts.append(time(position_ms) if position_ms > 0 else status)

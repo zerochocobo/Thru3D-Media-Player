@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 internal class DecorStereoStore(cache: File, private val limit: Long = 256L * 1024 * 1024) {
     private val root = File(cache, NAME)
 
-    class Picture(val key: String, val edge: Int, val strength: Float, width: Int, height: Int) {
+    class Picture(val key: String, val edge: Int, val strength: Float, width: Int, height: Int, val eyes: Int = 0) {
         init {
             require(valid(key, edge, strength) && width > 0 && height > 0)
         }
@@ -29,7 +29,7 @@ internal class DecorStereoStore(cache: File, private val limit: Long = 256L * 10
         val h = fit(height)
         val sample = Integer.highestOneBit(maxOf(1, longest / edge))
         val bytes = w * h * 8
-        val file = "$key-v1-$edge-${strength.toBits()}-${w*2}x$h.rgba"
+        val file = "$key-v1-$edge-${strength.toBits()}${if (eyes == 0) "" else "-e$eyes"}-${w*2}x$h.rgba"
 
         fun ready(path: File): String = JSONObject().put("path", path.path).put("width", 2*w).put("height", h).toString()
     }
@@ -86,7 +86,7 @@ internal class DecorStereoStore(cache: File, private val limit: Long = 256L * 10
  * at a time on the shared photo worker and defer it while the player needs depth. */
 internal class DecorStereo(private val context: () -> Context?, private val busy: () -> Boolean,
                            private val emit: (Int, String) -> Unit) : Closeable {
-    private class Job(val token: Int, val path: String, val key: String, val edge: Int, val strength: Float)
+    private class Job(val token: Int, val path: String, val key: String, val edge: Int, val strength: Float, val eyes: Int = MpvVideoBridge.depthEyes)
     private val jobs = ConcurrentHashMap<Int, Job>()
     private val io = Executors.newSingleThreadScheduledExecutor { Thread(it, "DecorStereo") }
     private class Deferred : InterruptedException()
@@ -134,7 +134,7 @@ internal class DecorStereo(private val context: () -> Context?, private val busy
             val source = DecorStereoStore.source(app.filesDir, job.path, job.key)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(source.path, bounds)
-            val picture = DecorStereoStore.Picture(job.key, job.edge, job.strength, bounds.outWidth, bounds.outHeight)
+            val picture = DecorStereoStore.Picture(job.key, job.edge, job.strength, bounds.outWidth, bounds.outHeight, job.eyes)
             val store = DecorStereoStore(app.cacheDir)
             val pair = store.find(picture) ?: run {
                 available()
@@ -200,7 +200,7 @@ internal class DecorStereo(private val context: () -> Context?, private val busy
         val pair = bytes(picture.bytes)
         // No GPU token: Godot owns the final texture. Leave the album's layer slots alone.
         check(RenderBridgeNative.photoStereo(rgba, w, h, near, PhotoDepthInput.WIDTH, PhotoDepthInput.HEIGHT,
-            floatArrayOf(0f, 0f, 1f, 1f), picture.strength, 0.35f, 0, false, 0, false, pair, IntArray(0)) > 0)
+            floatArrayOf(0f, 0f, 1f, 1f), picture.strength, 0.35f, 0, false, 0, false, picture.eyes, pair, IntArray(0)) > 0)
         pair.rewind()
         return pair
     }

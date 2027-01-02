@@ -29,6 +29,7 @@ var modern := false
 
 class Namer extends HostTest.Host:
 	func original_capture_names(json: String) -> String: return NameHost.new().original_capture_names(json)
+	func external_playback_offer(_wanted: bool) -> bool: return true
 
 func _initialize() -> void: _run.call_deferred()
 

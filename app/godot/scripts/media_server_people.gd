@@ -1,5 +1,5 @@
 extends RefCounted
-## Starred performers of an Emby or Jellyfin server: the second tab of its favorites, and the heart on a
+## Starred performers of an Emby, Jellyfin or Stash server: the second tab of its favorites, and the heart on a
 ## performer's own page. The stars are the server's, so its other apps show the same ones.
 const I18n := preload("res://scripts/i18n.gd")
 const MODE := "people"

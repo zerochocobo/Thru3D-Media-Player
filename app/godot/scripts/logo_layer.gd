@@ -32,23 +32,26 @@ static func over(target: MeshInstance3D, base: Node3D, texture: Texture2D, teste
 func _build(target: MeshInstance3D, texture: Texture2D) -> void:
 	name = "LogoLayer"
 	logo = target
-	var view := SubViewport.new()
-	view.size = PIXELS
-	view.transparent_bg = true
-	view.disable_3d = true
-	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	var picture := TextureRect.new()
 	picture.texture = texture
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_SCALE
 	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	picture.size = Vector2(PIXELS)
+	_submit(picture, PIXELS, (target.mesh as QuadMesh).size)
+
+func _submit(picture: Control, pixels: Vector2i, metres: Vector2) -> void:
+	var view := SubViewport.new()
+	view.size = pixels
+	view.transparent_bg = true
+	view.disable_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	picture.size = Vector2(pixels)
 	view.add_child(picture)
 	add_child(view)
 	sort_order = ORDER
 	alpha_blend = true
 	enable_hole_punch = false
-	quad_size = (target.mesh as QuadMesh).size
+	quad_size = metres
 	layer_viewport = view
 	for property in get_property_list():
 		if property.name == SUPERSAMPLING: set(SUPERSAMPLING, 1)

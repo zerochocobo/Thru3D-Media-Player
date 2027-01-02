@@ -30,6 +30,8 @@ var flat_pose := Transform3D(Basis(), Vector3(0, 1.5, -2))
 const SCREEN_DISTANCE := 2.0
 const DISTANCE_LIMITS := Vector2(0.1, 50.0)
 const SCALE_LIMITS := Vector2(0.05, 30.0)
+## The largest size here; a screen that grows as it is pushed away needs more (screen_growth.gd).
+var scale_limit := SCALE_LIMITS.y
 const MAX_CURVE := 180.0
 const CURVES := [0.0, 30.0, 60.0, 120.0]
 const CURVE_MODES := ["horizontal", "vertical", "spherical"]
@@ -97,6 +99,15 @@ func _source_size() -> Vector2:
 func _pixel_aspect() -> float:
 	return 1.0
 
+## Width / height of the picture one eye sees, before the user's own correction.
+func _eye_aspect() -> float:
+	var dimensions := _source_size()
+	var aspect := dimensions.x / maxf(1.0, dimensions.y) \
+		/ (2.0 if stereo_sbs and not top_bottom else 1.0) * (2.0 if stereo_sbs and top_bottom else 1.0)
+	# Half layouts restore the packed axis explicitly; container PAR may already describe
+	# that same stretch, so applying both would double it.
+	return aspect * ((0.5 if top_bottom else 2.0) if stereo_sbs and stereo_half else _pixel_aspect())
+
 func _apply_geometry() -> void:
 	if geometry != _applied_geometry:
 		_applied_geometry = geometry
@@ -104,13 +115,7 @@ func _apply_geometry() -> void:
 			_reset_projection_view()
 	if geometry == Geometry.Geometry.FLAT:
 		_apply_flat_pose()
-		var dimensions := _source_size()
-		var aspect := dimensions.x / maxf(1.0, dimensions.y) \
-			/ (2.0 if stereo_sbs and not top_bottom else 1.0) * (2.0 if stereo_sbs and top_bottom else 1.0)
-		# Half layouts restore the packed axis explicitly; container PAR may already describe
-		# that same stretch, so applying both would double it.
-		aspect *= (0.5 if top_bottom else 2.0) if stereo_sbs and stereo_half else _pixel_aspect()
-		aspect = _display_aspect(aspect)
+		var aspect := _display_aspect(_eye_aspect())
 		if aspect > 0:
 			_screen_base = _screen_dimensions(aspect)
 			_flat.size = _screen_base * screen_scale
@@ -384,14 +389,19 @@ func screen_corner(index: int, size: Vector2 = _flat.size) -> Vector3:
 
 ## The flat screen corner a ray points at (within a few degrees), or -1.
 const CORNER_ANGLE := 0.07 # radians
+## A screen far away looks small: its corners never take more than this much of its shorter side, or
+## beyond 15 m there would be nowhere left to take hold of the screen itself.
+const CORNER_SHARE := 1.0 / 3.0
 
 func corner_at(origin: Vector3, direction: Vector3) -> int:
 	if geometry != Geometry.Geometry.FLAT or not panel.visible or direction.length_squared() < 0.000001:
 		return -1
 	var best := -1
-	var closest := CORNER_ANGLE
+	var place := panel.global_transform
+	var first := place * screen_corner(0) - origin
+	var closest := minf(CORNER_ANGLE, CORNER_SHARE * minf(first.angle_to(place * screen_corner(1) - origin), first.angle_to(place * screen_corner(2) - origin)))
 	for index in 4:
-		var angle := direction.angle_to(panel.global_transform * screen_corner(index) - origin)
+		var angle := direction.angle_to(place * screen_corner(index) - origin)
 		if angle < closest:
 			closest = angle
 			best = index
@@ -456,7 +466,7 @@ func subtitle_transform() -> Transform3D:
 	return Transform3D(panel.global_basis * Basis(Vector3.FORWARD, -deg_to_rad(screen_rotation)), panel.global_position)
 
 func set_screen_scale(value: float) -> void:
-	screen_scale = clampf(value, SCALE_LIMITS.x, SCALE_LIMITS.y)
+	screen_scale = clampf(value, SCALE_LIMITS.x, scale_limit)
 	_flat.size = _screen_base * screen_scale
 	_shape_screen()
 

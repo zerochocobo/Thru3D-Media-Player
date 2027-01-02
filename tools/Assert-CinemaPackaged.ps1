@@ -69,7 +69,7 @@ try {
         }
         foreach ($name in $resources) { Assert-CinemaResource ($directory + $name) }
     }
-    foreach ($shader in @('cinema_baked_surface.gdshader','cinema_baked_seat.gdshader','cinema_lounge_seat.gdshader','cinema_vertex_light.gdshaderinc',
+    foreach ($shader in @('cinema_baked_surface.gdshader','cinema_metal.gdshader','cinema_baked_seat.gdshader','cinema_lounge_seat.gdshader','cinema_vertex_light.gdshaderinc',
         'cinema_near_field.gdshaderinc','cinema_near_seat.gdshader','cinema_near_props.gdshader',
         'cinema_vhs_props.gdshader','cinema_vhs_counter.gdshader','cinema_house_fixture.gdshader','cinema_projector.gdshader','cinema_idle_screen.gdshader','cinema_picture_tube.gdshader')) {
         $relative = "shaders/$shader"

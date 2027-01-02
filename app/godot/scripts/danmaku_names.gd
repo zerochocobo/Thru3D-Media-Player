@@ -12,6 +12,10 @@ const PLACES := ["download", "downloads", "movie", "movies", "film", "films", "v
 	"new folder", "电影", "電影", "影片", "视频", "視頻", "影视", "影視", "电视剧", "電視劇", "剧集", "劇集", "连续剧", "動漫", "动漫",
 	"动画", "動畫", "番剧", "综艺", "綜藝", "纪录片", "紀錄片", "国产剧", "美剧", "日剧", "韩剧", "下载", "下載", "我的资源", "来自分享",
 	"我的接收", "云下载", "雲下載", "正片", "新建文件夹", "追剧", "已完结", "完结", "连载", "最近", "收藏"]
+## What players and servers call a film they have no name for.
+const NAMELESS := ["index", "master", "playlist", "play", "player", "stream", "hls", "main", "manifest", "chunklist", "mixed", "output",
+	"source", "file", "live", "vod", "sd", "hd", "default", "untitled", "unknown", "播放", "在线播放", "正在播放", "未知", "未命名"]
+const SITES := ["爱奇艺", "腾讯视频", "优酷", "优酷视频", "芒果tv", "哔哩哔哩", "搜狐视频", "咪咕视频", "央视网", "youtube", "bilibili", "iqiyi", "youku", "mgtv", "netflix", "emby", "jellyfin", "plex"]
 const PLATFORMS := {"iqiyi": "iQIYI", "qiyi": "iQIYI", "tencent": "Tencent Video", "qq": "Tencent Video", "youku": "Youku",
 	"imgo": "Mango TV", "mango": "Mango TV", "mgtv": "Mango TV", "bilibili": "Bilibili", "dandan": "DanDanPlay"}
 static var _made := {}
@@ -63,8 +67,9 @@ static func identity(info: Dictionary) -> Dictionary:
 		film.season = known.number
 		film.year = int(info.get("year", 0))
 		return film
-	var raw := _file(str(info.get("name", "")))
-	if raw.is_empty(): return film
+	var titled := bool(info.get("titled", false))
+	var raw := _file(page_title(str(info.get("name", ""))) if titled else str(info.get("name", "")))
+	if raw.is_empty() or (titled and (raw.to_lower() in NAMELESS or raw.to_lower() in PLACES)): return film
 	var read := _split(raw)
 	film.season = read.season
 	film.episode = read.episode
@@ -103,6 +108,30 @@ static func _file(name: String) -> String:
 	raw = _re("@[^@\\]】]{1,24}$").sub(plain(raw), "").strip_edges()
 	if "@" in raw or "=" in raw or _code(raw): return ""
 	return raw.left(180)
+
+## The film in what a page or an app calls it: 正在播放《庆余年 第二季》第05集在线观看 - 某某影院 is 庆余年 第二季 第05集.
+static func page_title(text: String) -> String:
+	var whole := plain(text)
+	if "://" in whole or whole.get_slice("?", 0).get_extension().to_lower() in VIDEO: return text
+	whole = _re("[《》「」『』“”\"]+").sub(whole, " ", true).replace("/", " - ").replace("?", " ").replace("#", " ").strip_edges()
+	whole = _re("(?i)^(?:(?:正在|在线|線上|免费)*(?:播放|观看|觀看|收看)|now playing|watch(?:ing)?)(?=[\\s:：" + CJK + "])[\\s:：]*").sub(whole, "")
+	var parts := []
+	var cut := _re("\\s+[-–—|·•]+\\s*|\\s*[-–—|·•]+\\s+|[_|｜]+|(?<=[0-9" + CJK + "])[-–—](?=[" + CJK + "])|(?<=[" + CJK + "])[-–—](?=\\d)")
+	for item in cut.sub(whole, "\n", true).split("\n", false):
+		var words := _re("(?i)[\\s(（]*(?:(?:免费|高清|超清|蓝光|正版|完整版?|全集|未删减|无删减|手机)*(?:在线|線上)?(?:免费|高清)*(?:观看|觀看|播放|收看)|(?:watch |full )?(?:online|free)\\b).*$").sub(item, "").strip_edges()
+		if words.is_empty() or words.to_lower() in PLACES or words.to_lower() in SITES: continue
+		if _re("(?i)(?:影院|影视|影視|影音|[电電]影[网網]|[动動]漫[网網]|[视視][频頻][网網]|资源网|官网|\\.(?:com|net|org|tv|cc|me|app|vip|xyz|top|cn))$").search(words): continue
+		parts.append(words)
+	if parts.is_empty(): return ""
+	for index in parts.size():
+		if int(_split(parts[index]).episode) <= 0: continue
+		# The show stands right before its episode, unless one part names both.
+		var found := str(parts[index])
+		for before in range(index, -1, -1):
+			if before < index: found = str(parts[before]) + " - " + found
+			if not _title(_split(found).title).names.is_empty(): return found
+		return found + (" - " + str(parts[index + 1]) if index + 1 < parts.size() else "")
+	return parts[0]
 
 static func plain(text: String) -> String:
 	var result := ""

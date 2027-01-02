@@ -549,6 +549,15 @@ bool PcvrStorage::delete_share_file(String path, String expected) {
     bool ok = file_identity(h) == expected && SetFileInformationByHandle(h, FileDispositionInfo, &disposition, sizeof(disposition));
     return CloseHandle(h) && ok;
 }
+// Windows' own number for a file that did not open: 5 when this account may not read it, 32 while another program
+// keeps it, 0 when it opens now. The engine tells only a missing file apart.
+int pcvr_refusal(const String &path) {
+    HANDLE h = CreateFileW(wide(path.replace("/", "\\")).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return int(GetLastError());
+    CloseHandle(h);
+    return 0;
+}
 int PcvrStorage::connect_share(String root, String user, String password) {
     auto name = wide(root), id = wide(user), secret = wide(password);
     NETRESOURCEW target{};
@@ -609,10 +618,13 @@ struct Handle {
 }
 
 struct PcvrReader::Impl {
-    Handle session, connection, request;
+    Handle session;
+    // To the newest address, and the one the request was made on: closing that would end the request.
+    std::shared_ptr<Handle> connection, lane;
+    Handle request; // gone before its connection is
     wstring path, headers;
     bool tls = false;
-    int64_t cursor = 0, length = -1;
+    int64_t cursor = 0, length = -1; // cursor: what the request sends next
     DWORD code = 0, fault = 0; // of the last request: its answer, or what WinHTTP says went wrong
     // Where the reader was sent, and how to get back when that address has expired.
     wstring first, first_headers, here;
@@ -634,6 +646,105 @@ struct PcvrReader::Impl {
     void drop() {
         std::lock_guard<std::mutex> guard(handles);
         request.reset();
+    }
+
+    // Some films keep their sound far from the picture, and the demuxer goes back and forth between the two for every
+    // few pictures. Asking again each time brings a distant server to a crawl, so once a film is seen to do that the
+    // request being left waits until it is come back to. A server that allows one only is asked for seconds of the film
+    // at a time instead. Any other film never notices.
+    static constexpr int64_t NEAR_BYTES = 1 << 20; // more than the demuxer's own buffer, which it throws away
+    static constexpr int64_t AT_A_TIME = 16 << 20; // or a second's worth, whichever is less
+    static constexpr int RETURNS = 3; // opening a film alone may come back once or twice
+    struct { // all of it under `handles`
+        std::shared_ptr<Handle> lane;
+        Handle request;
+        int64_t cursor = 0;
+        std::vector<uint8_t> tail;
+    } aside;
+    std::vector<uint8_t> tail; // what was read last, up to the cursor; only kept for such a film
+    int64_t behind = 0; // how many of them are wanted again; below 0, how many bytes to pass over
+    int64_t left = -1;
+    int returns = 0, broken = 0;
+    bool back_and_forth = false, single = false, rejoined = false;
+
+    int64_t place() const { return cursor - behind; }
+
+    // At once, or a request that changes places meanwhile goes on.
+    void drop_both() {
+        std::lock_guard<std::mutex> guard(handles);
+        request.reset();
+        aside.request.reset();
+    }
+
+    // This server does not put up with two requests at a time. False: it has not been asked for two.
+    bool alone() {
+        if (!back_and_forth || single) return false;
+        std::lock_guard<std::mutex> guard(handles);
+        if (!aside.request.ptr) return false;
+        single = true;
+        aside.request.reset();
+        return true;
+    }
+
+    void keep(const uint8_t *bytes, int count) {
+        if (!back_and_forth) return;
+        const size_t wanted = size_t(std::max<int64_t>(behind, 0) + NEAR_BYTES);
+        if (tail.size() > wanted + NEAR_BYTES) tail.erase(tail.begin(), tail.end() - wanted);
+        tail.insert(tail.end(), bytes, bytes + count);
+    }
+
+    void gather() {
+        const auto begun = std::chrono::steady_clock::now();
+        std::vector<uint8_t> piece(262144);
+        while (behind < AT_A_TIME && cursor < length && std::chrono::steady_clock::now() - begun < std::chrono::seconds(1)) {
+            DWORD got = 0;
+            if (!WinHttpReadData(request.ptr, piece.data(), DWORD(std::min<int64_t>(piece.size(), length - cursor)), &got) || !got) {
+                drop();
+                return;
+            }
+            keep(piece.data(), int(got));
+            cursor += got;
+            received += got;
+            behind += got;
+        }
+    }
+
+    void move(int64_t to) {
+        const int64_t from = place();
+        if (to == from) return;
+        const auto within = [to](int64_t end, const std::vector<uint8_t> &kept, const Handle &open) {
+            return to > end ? open.ptr && to - end <= NEAR_BYTES : end - to <= int64_t(kept.size());
+        };
+        if (back_and_forth && within(cursor, tail, request)) {
+            behind = cursor - to;
+            return;
+        }
+        if (std::abs(to - from) > NEAR_BYTES) {
+            returns = left >= 0 && std::abs(left - to) <= NEAR_BYTES ? returns + 1 : 0;
+            left = cursor;
+            if (returns >= RETURNS) back_and_forth = true;
+        }
+        if (!back_and_forth) {
+            drop();
+            behind = 0;
+            cursor = to;
+            return;
+        }
+        std::lock_guard<std::mutex> guard(handles);
+        const bool known = within(aside.cursor, aside.tail, aside.request);
+        if (!known) { // somewhere new: what waited longest goes
+            aside.request.reset();
+            aside.lane.reset();
+            aside.tail.clear();
+            aside.cursor = to;
+        }
+        std::swap(request.ptr, aside.request.ptr);
+        std::swap(cursor, aside.cursor);
+        lane.swap(aside.lane);
+        tail.swap(aside.tail);
+        if (single) aside.request.reset();
+        rejoined = known && request.ptr;
+        behind = cursor - to;
     }
 
     Impl(String url, String fields, String proxy) {
@@ -668,8 +779,9 @@ struct PcvrReader::Impl {
         path = parts.dwUrlPathLength ? wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/";
         if (parts.dwExtraInfoLength) path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
         drop();
-        connection.reset(WinHttpConnect(session.ptr, host.c_str(), parts.nPort, 0));
-        return connection.ptr != nullptr;
+        connection = std::make_shared<Handle>();
+        connection->reset(WinHttpConnect(session.ptr, host.c_str(), parts.nPort, 0));
+        return connection->ptr != nullptr;
     }
 
     // A media server may send the player on to the address that holds the film. Its
@@ -700,12 +812,14 @@ struct PcvrReader::Impl {
 
     bool send(const wchar_t *method, const wstring &extra, const char *data = nullptr, DWORD count = 0) {
         code = 0;
-        if (!connection.ptr) return false;
+        if (!connection || !connection->ptr) return false;
         fault = 0;
         {
             std::lock_guard<std::mutex> guard(handles);
             if (halted) return false;
-            request.reset(WinHttpOpenRequest(connection.ptr, method, path.c_str(), nullptr, nullptr, nullptr,
+            request.reset();
+            lane = connection;
+            request.reset(WinHttpOpenRequest(lane->ptr, method, path.c_str(), nullptr, nullptr, nullptr,
                 WINHTTP_FLAG_ESCAPE_DISABLE | (tls ? WINHTTP_FLAG_SECURE : 0)));
         }
         DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
@@ -721,7 +835,7 @@ struct PcvrReader::Impl {
     }
 
     bool range() {
-        if (patiently()) return true;
+        if (patiently() || (!halted && alone() && patiently())) return true;
         // The place it was sent to may be an expired link. Ask for a new one.
         if (halted || here == first) return false;
         return go(first, first_headers) && patiently();
@@ -736,6 +850,7 @@ struct PcvrReader::Impl {
             const bool opening = length < 0 && !endless;
             const auto now = std::chrono::steady_clock::now();
             if (busy_since == std::chrono::steady_clock::time_point{}) busy_since = now;
+            alone();
             const int pause = tries < 6 ? 250 * (tries + 1) : opening ? 2000 : 0;
             if (!pause || (opening && now - busy_since > std::chrono::milliseconds(OPENING_BUSY_MS - pause))) return false;
             drop();
@@ -819,23 +934,49 @@ void PcvrReader::settle() { if (state->feed) state->feed->settle(); }
 int PcvrReader::read(uint8_t *buffer, int count) {
     auto &s = *state;
     if (s.feed) return s.feed->read(buffer, count);
-    if (s.length >= 0 && s.cursor >= s.length) return AVERROR_EOF;
+    if (s.length >= 0 && s.place() >= s.length) return AVERROR_EOF;
+    if (s.behind > 0) {
+        const int again = int(std::min<int64_t>(s.behind, count));
+        std::copy_n(s.tail.end() - s.behind, again, buffer);
+        s.behind -= again;
+        return again;
+    }
     for (int attempt = 0; attempt < 2; ++attempt) {
-        if (!s.request.ptr && !s.range()) {
-            s.drop();
-            return s.halted ? AVERROR_EXIT : AVERROR(EIO);
+        if (s.halted) return AVERROR_EXIT;
+        if (!s.request.ptr) {
+            if (s.behind) { // nothing to pass over in a new request
+                s.cursor = s.place();
+                s.behind = 0;
+                s.tail.clear();
+            }
+            if (!s.range()) {
+                s.drop();
+                return s.halted ? AVERROR_EXIT : AVERROR(EIO);
+            }
         }
         DWORD got = 0;
         const BOOL fine = WinHttpReadData(s.request.ptr, buffer, DWORD(s.endless ? count : std::min<int64_t>(s.length - s.cursor, count)), &got);
         if (fine && got) {
             s.cursor += got;
             s.received += got;
-            return int(got);
+            s.keep(buffer, int(got));
+            if (s.rejoined) s.broken = 0;
+            s.rejoined = false;
+            if (!s.behind) {
+                if (s.single) s.gather();
+                return int(got);
+            }
+            s.behind += got;
+            if (s.behind > 0) return read(buffer, count); // the end of this piece is what was asked for
+            --attempt;
+            continue;
         }
         if (fine && s.endless) return AVERROR_EOF;
         if (!fine) s.fault = GetLastError();
         s.drop();
         if (s.halted) return AVERROR_EXIT;
+        if (s.rejoined && ++s.broken >= 3) s.alone(); // it closes the one that waits
+        s.rejoined = false;
         s.cut = !s.received && (fine || s.fault == ERROR_WINHTTP_CONNECTION_ERROR);
     }
     return AVERROR(EIO);
@@ -845,7 +986,7 @@ void PcvrReader::interrupt(bool for_good) {
     if (for_good && state->feed) state->feed->end(true);
     if (for_good) state->halted = 2;
     else if (!state->halted) state->halted = 1;
-    state->drop();
+    state->drop_both();
 }
 
 int PcvrReader::status() const { return int(state->code); }
@@ -875,10 +1016,10 @@ int64_t PcvrReader::seek(int64_t offset, int whence) {
         return s.cursor = place;
     }
     if (whence == AVSEEK_SIZE) return s.length;
-    int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? s.cursor : whence == SEEK_END ? s.length : -1;
+    int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? s.place() : whence == SEEK_END ? s.length : -1;
     if (base < 0 || offset < -base || offset > s.length - base) return AVERROR(EINVAL);
-    if (s.cursor != base + offset) s.drop();
-    return s.cursor = base + offset;
+    s.move(base + offset);
+    return base + offset;
 }
 
 Dictionary PcvrStorage::request(String url, String headers, String method, String body, String proxy, int64_t limit) {
@@ -902,6 +1043,11 @@ Dictionary PcvrStorage::request(String url, String headers, String method, Strin
         if (used >= limit) {
             Dictionary large;
             large["too_large"] = true;
+            // With a limit of zero this is all that is asked: nothing of the file is read.
+            wchar_t text[32]{};
+            DWORD room = sizeof(text);
+            if (!used && WinHttpQueryHeaders(http.request.ptr, WINHTTP_QUERY_CONTENT_LENGTH, nullptr, text, &room, nullptr))
+                large["length"] = int64_t(_wcstoi64(text, nullptr, 10));
             return large;
         }
         if (output.resize(used + 65536) != OK ||

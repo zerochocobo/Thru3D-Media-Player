@@ -39,6 +39,24 @@ func accounts() -> void:
 	check(Sources.place_of(a.merged({"user":"another"},true))=="127.0.0.1/films","By this account only")
 	Sources._call_it("127.0.0.1",a.user,"127.0.0.1")
 
+## A share that is gone and a computer that is off: Windows has one number for both, the player two sentences.
+func unreachable() -> void:
+	var off := share("thru3d-no-such-pc/films","x","o")
+	var told := Sources.smb(off,"",false)
+	check(told.get("reason","")=="smb_no_answer" and told.get("error","")==Sources.PlaybackErrors.REASONS.smb_no_answer,"A computer that is off "+str(told))
+	var why := {}
+	check(Sources.resolve(off,"smb://o/film.mkv",null,why).is_empty() and why.reason=="smb_no_answer","And its film "+str(why))
+	if Sources._connect_share("127.0.0.1","","","")!=0: return
+	for user in ["","pcvr-nobody"]:
+		var gone := share("127.0.0.1/thru3d-no-such-share","x","g").merged({"user":user,"password":user},true)
+		told = Sources.smb(gone,"",false)
+		if not user.is_empty():
+			print("PCVR_SHARE_MOVED gone, by an unknown account ",told)
+			continue
+		check(told.get("reason","")=="smb_share_missing","A share that is gone "+str(told))
+		why = {}
+		check(Sources.resolve(gone,"smb://g/film.mkv",null,why).is_empty() and why.reason=="smb_share_missing","And its film "+str(why))
+
 func run() -> void:
 	for row in [["192.168.1.5","NAS",true],["192.168.1.5/films","NAS",true],["192.168.1.5","192.168.1.5",false],
 			["192.168.1.5/films","192.168.1.5/films",false],["nas","NAS",false],["192.168.1.5"," ",false]]:
@@ -121,6 +139,7 @@ func run() -> void:
 		net._keep_home("c",true,{"state":"ready"})
 		check(await until(func(): return str(net._saved.c.get("computer","")).to_lower()==computer.to_lower().left(15)),"Its own name is learnt")
 	accounts()
+	unreachable()
 	net.queue_free()
 	await process_frame
 	print("PCVR_SHARE_MOVED checks=",checks," failures=",failures)

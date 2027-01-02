@@ -214,6 +214,7 @@ func run() -> void:
 	check(why(base+"loop")=="redirect_failed","Endless redirects "+why(base+"loop"))
 	check(why(base+"denied/film.mp4")=="access_denied","Denied")
 	check(why(base+"nothing.mp4")=="not_found","Missing")
+	check(Failure.report({"kind":"source","status":429},"server").reason=="server_rate_limited" and Failure.report({"kind":"source","status":429},"cloud").reason=="download_limited","Too many questions")
 	var disc: Object = ClassDB.instantiate("VideoStreamFFmpeg")
 	disc.set_meta("pcvr_stereo",4)
 	check(not disc.prepare_source("",base+"range/film.mp4","",0,true,""),"Not every image is a Blu-ray")
@@ -320,6 +321,17 @@ func run() -> void:
 	check(results["zeros.mp4"]=="media_blank","A copy that kept the size and not the data")
 	var index_first: bool = film.slice(0,2000).get_string_from_ascii().contains("moov") # a cut copy may still play its first part
 	check(results["cut.mp4"] in (["opened","media_incomplete"] if index_first else ["media_incomplete"]),"A file that was not copied to the end")
+	# A file this account may not read, as a share gives it.
+	var kept := ProjectSettings.globalize_path(folder).path_join("kept.mp4")
+	FileAccess.open(kept,FileAccess.WRITE).store_buffer(film)
+	var me := OS.get_environment("USERNAME")
+	OS.execute("icacls",[kept.replace("/","\\"),"/deny",me+":(R)"])
+	var barred := [{}]
+	opener.open(kept,ClassDB.instantiate("VideoStreamFFmpeg"),-1,func(stream): barred[0] = {"opened":true} if stream else opener.facts)
+	while barred[0].is_empty(): await process_frame
+	OS.execute("icacls",[kept.replace("/","\\"),"/remove:d",me])
+	DirAccess.remove_absolute(kept)
+	check(Failure.report(barred[0],"smb").reason=="smb_file_denied" and Failure.report(barred[0],"file").reason=="access_denied","Kept from this account "+str(barred[0]))
 	# Only the last request counts, and closing waits for what is still being read.
 	var shown := []
 	opener.open(sample,ClassDB.instantiate("VideoStreamFFmpeg"),-1,func(_s): shown.append(1))

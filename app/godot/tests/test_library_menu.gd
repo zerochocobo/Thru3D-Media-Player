@@ -147,12 +147,12 @@ func choose_setting(menu: Node, key: String, value: Variant) -> void:
 		menu.stick_scroll(-1.0, 0.3)
 
 func check_thumbnail_prefetch_settings(menu: Node) -> void:
-	var keys := ["library_thumbnail_prefetch", "library_thumbnail_smb", "library_thumbnail_dlna", "library_thumbnail_frame_protection", "library_thumbnail_limit"]
-	var expected_titles := ["Local files", "SMB", "DLNA", "Low frame rate protection during prefetch", "Prefetch limit"]
+	var keys := ["library_thumbnail_prefetch", "library_thumbnail_smb", "library_thumbnail_dlna", "library_thumbnail_cloud", "library_thumbnail_frame_protection", "library_thumbnail_limit"]
+	var expected_titles := ["Local files", "SMB", "DLNA", "Cloud drives", "Low frame rate protection during prefetch", "Prefetch limit"]
 	var group_index: int = menu.rows.find_custom(func(row): return row.get("settings_page") == "previews")
 	check(group_index >= 0 and menu.rows[group_index].icon == "next"
 		and menu.rows[group_index].title == "Prefetch file previews", "Preview prefetch is a page of General")
-	check(not menu.rows.any(func(row): return row.get("key", "") in keys), "Collapsed group hides its five settings")
+	check(not menu.rows.any(func(row): return row.get("key", "") in keys), "Collapsed group hides its settings")
 	check(not menu.rows.any(func(row): return row.get("key", "") == "scene_body_height"), "General leaves scene height under Display")
 	if group_index < 0: return
 	menu._set_scroll(float(group_index))
@@ -165,11 +165,12 @@ func check_thumbnail_prefetch_settings(menu: Node) -> void:
 	var items: Array = menu.rows.slice(0, keys.size())
 	check(menu.rows.size() == keys.size() + 1 and menu.rows.back().title == "Preview shape", "The shape of the pictures is set where they are read")
 	if items.map(func(row): return row.get("key", "")) != keys:
-		check(false, "The prefetch page contains its five settings in order")
+		check(false, "The prefetch page contains its settings in order")
 		return
 	check(items.map(func(row): return row.title) == expected_titles, "Prefetch controls use short labels")
-	check(items[3].value == true, "Frame rate protection defaults on")
-	check(items[4].choices.map(func(option): return option.value) == [10, 20, 50, 100, 0] and items[4].choices.back().label == "No limit",
+	check(items[3].value == true, "Cloud pictures default on")
+	check(items[4].value == true, "Frame rate protection defaults on")
+	check(items[5].choices.map(func(option): return option.value) == [10, 20, 50, 100, 0] and items[5].choices.back().label == "No limit",
 		"Prefetch quantity offers four caps and none")
 	for offset in keys.size():
 		menu._set_scroll(float(offset))
@@ -180,7 +181,7 @@ func check_thumbnail_prefetch_settings(menu: Node) -> void:
 			"Pointing at %s displays its prefetch tooltip" % expected_titles[offset])
 	menu._hide_tooltip()
 	for offset in keys.size():
-		var wanted: Variant = 0 if offset == 4 else false
+		var wanted: Variant = 0 if offset == 5 else false
 		choose_setting(menu, keys[offset], wanted)
 		check(settings_events.back() == [keys[offset], wanted], "%s uses its existing setting key" % expected_titles[offset])
 	menu._activate(Menu.BACK)

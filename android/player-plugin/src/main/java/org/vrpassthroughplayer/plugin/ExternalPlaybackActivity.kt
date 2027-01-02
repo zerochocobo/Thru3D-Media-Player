@@ -2,16 +2,19 @@ package org.vrpassthroughplayer.plugin
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 
 /** NoDisplay only receives and hands off synchronously. It never hosts Godot or replays getIntent(). */
 class ExternalPlaybackActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val reader = ExternalPlaybackIntentReader(intent)
         try {
             if (savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-            val reader = ExternalPlaybackIntentReader(intent)
             val result = Intent()
             when (val position = reader.position()) {
                 is Int -> result.putExtra("position", position)
@@ -22,11 +25,11 @@ class ExternalPlaybackActivity : Activity() {
             val roots = listOfNotNull(app.dataDir, app.createDeviceProtectedStorageContext().dataDir) +
                 app.getExternalFilesDirs(null).filterNotNull() + app.externalCacheDirs.filterNotNull()
             val headers = reader.headers().accepted
-            val uri = requireNotNull(reader.mediaUri())
+            val uri = requireNotNull(reader.mediaUri()) { "NO_ADDRESS" }
             var request = ExternalPlaybackRequest.parse(intent.action, uri.toString(), reader.title(), intent.type,
                 headers, roots)
             require(request.scheme != "content" || app.packageManager.resolveContentProvider(uri.authority!!, 0)
-                ?.applicationInfo?.uid != app.applicationInfo.uid)
+                ?.applicationInfo?.uid != app.applicationInfo.uid) { "OWN_PROVIDER_DENIED" }
             // Queried only after the caller's provider has been validated, under the intent's own read grant.
             val title = ExternalPlaybackContract.title(request.title, request.scheme) {
                 StorageDocumentReader.displayName(contentResolver, uri)
@@ -49,12 +52,30 @@ class ExternalPlaybackActivity : Activity() {
                 ExternalPlaybackPending.discard(receipt)
                 throw failure
             }
-        } catch (_: Exception) {
-            // URI/header/provider errors can contain secrets. Show only a fixed, translated message.
+        } catch (failure: Exception) {
+            // URI/header/provider errors can contain secrets. Show only a fixed, translated message, and log only a fixed word.
+            runCatching {
+                ExternalPlaybackRefusals.add(applicationContext, ExternalPlaybackRefusals.entry(failure,
+                    runCatching { reader.mediaUri()?.scheme }.getOrNull(), reader.mimeLabel(), reader.actionLabel().substringAfterLast('.'),
+                    System.currentTimeMillis()))
+            }
             android.widget.Toast.makeText(this, getString(R.string.external_video_unavailable), android.widget.Toast.LENGTH_SHORT).show()
         } finally {
             finish() // Theme.NoDisplay must finish before onResume completes.
         }
+    }
+
+    companion object {
+        /** Whether other apps are offered this player. Off is Android's own state: the entry is gone from their lists, and a
+         * choice of this player as the one to always use goes with it. */
+        fun offer(context: Context, wanted: Boolean): Boolean = runCatching {
+            val entry = ComponentName(context, ExternalPlaybackActivity::class.java)
+            val state = if (wanted) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            val packages = context.packageManager
+            if (packages.getComponentEnabledSetting(entry) != state)
+                packages.setComponentEnabledSetting(entry, state, PackageManager.DONT_KILL_APP)
+            true
+        }.getOrDefault(false)
     }
 }
 

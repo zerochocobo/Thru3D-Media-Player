@@ -259,7 +259,7 @@ internal object CloudLibrary {
     private fun sourceOnly(provider: String) = provider == CloudDrive.GUANGYA
     fun sortOrders(provider: String): JSONArray {
         if (sourceOnly(provider)) return JSONArray(listOf("source"))
-        if (CloudDrive.namedByCore(provider)) return JSONArray(CloudSortedPages.NAME_ORDERS + "source")
+        if (CloudDrive.namedByCore(provider)) return JSONArray(CloudDrive.coreOrders(provider) + "source")
         val orders = (CloudSortedPages.ORDERS + "source").filter { provider != CloudDrive.QUARK || !it.startsWith("size_") }.toMutableList()
         if (provider == CloudDrive.CLIENT115) orders.addAll(CloudSortedPages.CREATION_ORDERS)
         if (provider == CloudDrive.WEBDAV) return JSONArray(orders + orders.map { "mixed_$it" })
@@ -268,7 +268,7 @@ internal object CloudLibrary {
     }
     fun effectiveOrder(provider: String, order: String): String =
         if (sourceOnly(provider) || (CloudDrive.direct115(provider) && order == "mixed_source") ||
-            CloudDrive.namedByCore(provider) && order !in CloudSortedPages.NAME_ORDERS) "source"
+            CloudDrive.namedByCore(provider) && order !in CloudDrive.coreOrders(provider)) "source"
         else if (provider == CloudDrive.QUARK && order.startsWith("size_")) "name_asc" else order
 
     fun browse(path: String, refresh: Boolean, offset: Int = 0, http: CloudTransport = CloudHttp, order: String = "", folderId: String = "", subtitlesOnly: Boolean = false, requestedSize: Int = CloudDrive.PAGE_SIZE): JSONObject = safe {
@@ -342,6 +342,7 @@ internal object CloudLibrary {
             .put("cloud_id", file.objectId).put("delete_effect", if (client.canDelete) "recycle" else "")
             .put("delete_reason", "File deletion unavailable for this source").apply {
                 if (file.created != null) put("created", file.created)
+                if (file.thumb && !file.folder && !subtitlesOnly) put("thumb", true)
                 if (file.folder && (client.canDelete || client.canRename)) put("delete_uri", CloudPaths.uri(child))
                 if (file.folder && !subtitlesOnly && BlurayFolderImage.named(file.name)) put("disc_uri", CloudPaths.uri(child))
                 if (!file.folder) put("uri", CloudPaths.uri(child)).put("kind", MediaKinds.fileNameKind(file.name))
@@ -493,6 +494,21 @@ internal object CloudLibrary {
             }
         }
         return client.findForPlayback(remote, selected)
+    }
+
+    /** The drive's own small picture of a listed file. It comes from a picture server and costs no download
+     * address, so a paused film keeps its connection. Browsing and opening still go first. */
+    fun thumbnail(job: LocalThumbnailPrefetch.Work): ByteArray? {
+        val request = job.request
+        val (id, remote) = split(CloudPaths.path(request.uri))
+        return job.givingWay(covers, CloudCancellation("cover", job.id)) { stop ->
+            val account = credentials(id)
+            val page = playbackPages.forVideo(id, identity(account), remote)
+            val file = page.pictured(remote, request) ?: return@givingWay job.skip()
+            val client = drive(account, stop, page.folderId) as? OpenListBackend.Client ?: return@givingWay job.skip()
+            stop.checkActive()
+            client.thumbnail(file).also { if (identity(credentials(id)) != identity(account)) throw CloudFailure("cloud_login_required") }
+        }
     }
 
     /** Only an unambiguous member of the last page may be read. Never use the

@@ -1,41 +1,973 @@
 {
   "source": {
     "repository": "https://github.com/dkaraush/tinyasr",
-    "revision": "388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454",
-    "path": "native/tinyasr"
+    "revision": "388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454"
   },
   "license": "Apache-2.0",
   "license_note": "Upstream README: tinyasr, including the model files in models/, is licensed under the Apache License 2.0. Trained primarily on YODAS v3 (ESPnet, CC BY 3.0).",
-  "compiler": {
-    "rustc": "1.91.0",
-    "target": "aarch64-linux-android",
-    "std": {
-      "url": "https://static.rust-lang.org/dist/2025-10-30/rust-std-1.91.0-aarch64-linux-android.tar.xz",
-      "bytes": 26281108,
-      "sha256": "da569bfa397728777a6568387a12d7fa09b0a2535b63150a69cbcae3349273b8"
-    }
-  },
   "models": {
-    "en": {
-      "file": "en-ru-uk.tzf",
-      "bytes": 38257705,
-      "sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+    "en-ru-uk": {
       "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/en-ru-uk.tzf.gz",
-      "packed_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+      "packed_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+      "languages": {
+        "en": "en",
+        "ru": "ru",
+        "uk": "uk"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33278662,
+          "sha256": "019b098e34ba00c2b30071f0eae10d7e3fd4dab655183a2778251b506d811c4f"
+        },
+        "decoder.onnx": {
+          "bytes": 4406793,
+          "sha256": "b60a95178d66aa26752d5230853979ea8e691179ad9f652a45b1f83e325d4676"
+        },
+        "joiner.en.onnx": {
+          "bytes": 605989,
+          "sha256": "f006181dd88b1d325d2ebc42b5415d7f5ed49c635b13eae4c0a0ab2d31524b4a"
+        },
+        "joiner.ru.onnx": {
+          "bytes": 1193196,
+          "sha256": "fc56a8837bb6dd2763cd5580a664f138a2dea2cd99395b95613445005ee06452"
+        },
+        "joiner.uk.onnx": {
+          "bytes": 1193028,
+          "sha256": "cb61aa93b5f59cf29b2c35d3079fa37a0470895790ea7bdf6bfbe979104cdce4"
+        }
+      }
+    },
+    "fr-de": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/fr-de.tzf.gz",
+      "packed_sha256": "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+      "languages": {
+        "fr": "fr",
+        "de": "de"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33277894,
+          "sha256": "fa2db6b3444ae37aed293ccadd5f9a40d37924ebf6d050bf0da4b36bff514e69"
+        },
+        "decoder.onnx": {
+          "bytes": 3878409,
+          "sha256": "1d8a2aa27b6573218c482001db0e64407f298c7d5d9fce6df546b3dab2b21fb4"
+        },
+        "joiner.fr.onnx": {
+          "bytes": 605971,
+          "sha256": "42b94f8f0336dacac0fa2112b11669e8831757146a07d834655285e7a3b32cbb"
+        },
+        "joiner.de.onnx": {
+          "bytes": 607071,
+          "sha256": "9ae1484fc9271278b95e6de3a69b7fda337cd667f81bc7e130aeca52d3a8693a"
+        }
+      }
+    },
+    "ar": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/ar.tzf.gz",
+      "packed_sha256": "5fe1ead077de58c3ad899b9ca8f25bf64797872ca8f8a380d41a8ed927e8cbb4",
+      "languages": {
+        "ar": "ar"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33285574,
+          "sha256": "b05e5db631662e24ada0d64d3fe2d35b7d80e66dca4dc2888fb579f90ca01b3b"
+        },
+        "decoder.onnx": {
+          "bytes": 9186942,
+          "sha256": "1599f7a2e49e30d93e04b34a04b24c2ab7449c835f7d9830697dac37a65d1363"
+        },
+        "joiner.ar.onnx": {
+          "bytes": 606644,
+          "sha256": "9de2df60623c6bc7baa9df188bf377f0ffc7fffd1875c1fff98964539c110cc3"
+        }
+      }
     },
     "ja": {
-      "file": "ja.tzf",
-      "bytes": 43302166,
-      "sha256": "a26b9d0a81371d26fd8bb53feff6488051496d9843da86a74f5838dc560b6da8",
       "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/ja.tzf.gz",
-      "packed_sha256": "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7"
+      "packed_sha256": "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
+      "languages": {
+        "ja": "ja"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42318466,
+          "sha256": "a0bcff299082ddb3a47e918afa9705bfeb94d144cfaab0d6233444bfb45b3592"
+        },
+        "decoder.onnx": {
+          "bytes": 2845725,
+          "sha256": "f8170e2f2796577fc1ac500cc0894d93585e6e39cdb0ffb258b99abca8d9413a"
+        },
+        "joiner.ja.onnx": {
+          "bytes": 2299726,
+          "sha256": "c0f4ce34bed2647abf78f604e77f37485487782e1bb201aa7a73e2bd7f0b8929"
+        }
+      }
     },
     "zh": {
-      "file": "zh.tzf",
-      "bytes": 49852403,
-      "sha256": "77e634e6b16298862169df056b9f279dc9d4fd13f982eccc4f690c86a35e1bdd",
       "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/zh.tzf.gz",
-      "packed_sha256": "5c381dab6ed388ac485c957835e3fe0d67edaebf00c98163b0666dabab478eea"
+      "packed_sha256": "5c381dab6ed388ac485c957835e3fe0d67edaebf00c98163b0666dabab478eea",
+      "languages": {
+        "zh": "zh-Hans"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33277894,
+          "sha256": "6b9662659060b35285729b99952dbf9b8f1abf11e395f8cf6b7b0247365d6754"
+        },
+        "decoder.onnx": {
+          "bytes": 10223228,
+          "sha256": "9adcf8c7e0927fef29b1033ab3314fb7c17ad4ece5dc8662960e8beab900eb9e"
+        },
+        "joiner.zh-Hans.onnx": {
+          "bytes": 3085612,
+          "sha256": "13e5e0b2b1afac4c597337f62f4d0fa9e106d8ada903879ebe71a904780e7ed1"
+        }
+      }
+    },
+    "en-es-it-pt": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/en-es-it-pt.tzf.gz",
+      "packed_sha256": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+      "languages": {
+        "es": "es",
+        "it": "it",
+        "pt": "pt"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33279430,
+          "sha256": "a94a9fed4a39a9a0c44400d0fed3ae72ef141a41f789904fde5b520301deab70"
+        },
+        "decoder.onnx": {
+          "bytes": 2418670,
+          "sha256": "089aeab2e3570d29a886cb4bfef929fb70fe8fbf07c91a3d70ba6a964e7c1612"
+        },
+        "joiner.es.onnx": {
+          "bytes": 1187241,
+          "sha256": "ec8d8119d2c62b9a5a5352c208474d38662a31dafe109e86698d82b2a69aac86"
+        },
+        "joiner.it.onnx": {
+          "bytes": 1187446,
+          "sha256": "fea3f526d418fcbc4eb2a4d7681cc49d1f0dca36160c5ea8e6bcc9292c42c667"
+        },
+        "joiner.pt.onnx": {
+          "bytes": 1187267,
+          "sha256": "0a2bbef93a2bde5c0f6d6a1fbaab5de4dfa02ae4dea060247ec08422c0cbdf14"
+        }
+      }
+    },
+    "ko": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/ko.tzf.gz",
+      "packed_sha256": "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+      "languages": {
+        "ko": "ko"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "4ddcff5d8e818d72c6c4094fa25d4b194ff72b020563708aec18bf243393b5e4"
+        },
+        "decoder.onnx": {
+          "bytes": 2315291,
+          "sha256": "e99a7e7afd3f5be5b1be07e74828c675885384edf252cc0f6ddafb9bc1e8783e"
+        },
+        "joiner.ko.onnx": {
+          "bytes": 1734587,
+          "sha256": "22fecb4c77ff933032161160b63958190a63cf0aebd93db178fbcd54b239bec2"
+        }
+      }
+    },
+    "yue": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/yue.tzf.gz",
+      "packed_sha256": "8e7cce5aed5c546930259bb7f0eb5073b72194c2a403775b5b30e00c32fec29e",
+      "languages": {
+        "yue": "yue"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "5afea22b55592e421635360f2658b46ff375a377496da10375a842b595d02837"
+        },
+        "decoder.onnx": {
+          "bytes": 3367965,
+          "sha256": "3d9211cdb4a2c2a2ab44280812b1a6acf1f399abe72a41b430247024bb101f79"
+        },
+        "joiner.yue.onnx": {
+          "bytes": 2861406,
+          "sha256": "37f31de8e3692675ff239edf9cfe30476b9f15bd622c2a709e450c75d70605f6"
+        }
+      }
+    },
+    "pl-cs-sk": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/pl-cs-sk.tzf.gz",
+      "packed_sha256": "571550b959e5214de3d8426db75cf108eda63bb532795200c32f0838fbb91849",
+      "languages": {
+        "pl": "pl",
+        "cs": "cs",
+        "sk": "sk"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33278662,
+          "sha256": "31a551df1a14b760d931e25713f32cb2868787629aebcb35b468ceba12e6ea9e"
+        },
+        "decoder.onnx": {
+          "bytes": 5205628,
+          "sha256": "c8ec1220bf52bbfa80af947dff25e46d3a0861e19937e8641e3671b530c943a9"
+        },
+        "joiner.pl.onnx": {
+          "bytes": 671968,
+          "sha256": "71c627435674826514956b4a91c2509ca5e929eb240860b8bd3440b8814cf796"
+        },
+        "joiner.cs.onnx": {
+          "bytes": 1711293,
+          "sha256": "fcc4079e1ad774c54a10daf87882503ec7ff738251b92174c07a2c959b6386c9"
+        },
+        "joiner.sk.onnx": {
+          "bytes": 1704427,
+          "sha256": "892ef5a819f4d468d4b3df91299a508e85ffb1b8628adbb61bdf4861d9a3bc30"
+        }
+      }
+    },
+    "nl-sv-no-da-is-af": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/nl-sv-no-da-is-af.tzf.gz",
+      "packed_sha256": "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234",
+      "languages": {
+        "nl": "nl",
+        "sv": "sv",
+        "nb": "no-Bokmal",
+        "da": "da",
+        "is": "is",
+        "af": "af"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42322562,
+          "sha256": "ff7b538e671313fb339d52637a0641e7b5d9aa1d2890d394e2d5addbbb0486c0"
+        },
+        "decoder.onnx": {
+          "bytes": 2590747,
+          "sha256": "83e755eb25bc0835ea4616c1f96f22d151ec029ee627c69b5f8186918bb0ec85"
+        },
+        "joiner.nl.onnx": {
+          "bytes": 1821098,
+          "sha256": "7e1e92460f3186e48b7595fcb15457f1db895008c3ffdec69f4646e7280ec32f"
+        },
+        "joiner.sv.onnx": {
+          "bytes": 1925710,
+          "sha256": "b563e8f4c672a2971740066a18ddd90651e24c690813e9ae4adcd51bc3bb26ef"
+        },
+        "joiner.no-Bokmal.onnx": {
+          "bytes": 1917368,
+          "sha256": "763acbef015f87b686c8dd9364b900fb0e2e116e19826ac041cd3a08acdad499"
+        },
+        "joiner.da.onnx": {
+          "bytes": 1917360,
+          "sha256": "7efb850f120917a96e2efd3e821649e27bafe8ba0786a5c6cae1e87ef0ae309c"
+        },
+        "joiner.is.onnx": {
+          "bytes": 1876119,
+          "sha256": "069cb5499e7fb43ee71590de79d076869776783ba7d306e530dd6901ee5ed449"
+        },
+        "joiner.af.onnx": {
+          "bytes": 1821098,
+          "sha256": "94d5d05e872ad46f29147e27492b825b653791d815b88c21c1d20f3e874490bf"
+        }
+      }
+    },
+    "hu-fi-et": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/hu-fi-et.tzf.gz",
+      "packed_sha256": "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353",
+      "languages": {
+        "hu": "hu",
+        "fi": "fi",
+        "et": "et"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42318466,
+          "sha256": "6eef1dee71bcb84007729a33796907086ebfde9e5ae68fd1c4683d9322375fb1"
+        },
+        "decoder.onnx": {
+          "bytes": 2319387,
+          "sha256": "56c6c0ea34f9d297c6efa72af29fa0d6cbcd37f74e7c0547097dbb76aee780f6"
+        },
+        "joiner.hu.onnx": {
+          "bytes": 596551,
+          "sha256": "115f2fa68f108cc13cd1bb7ac74c0f637bcc8f5c6bcd7e194b4e3b541a51ff08"
+        },
+        "joiner.fi.onnx": {
+          "bytes": 597512,
+          "sha256": "a0a31a418c015023580174495b1e1ca38f20cfa596ca0731dd210d9ec504abec"
+        },
+        "joiner.et.onnx": {
+          "bytes": 597760,
+          "sha256": "389f3c8b8a8b0e23c1eeb69ebb8110ded16a5e1a1859f717b82b9e2802821066"
+        }
+      }
+    },
+    "ro-sq": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/ro-sq.tzf.gz",
+      "packed_sha256": "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91",
+      "languages": {
+        "ro": "ro",
+        "sq": "sq"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42317442,
+          "sha256": "de61d6f6d2afe60ce7c2eb20ef558f69a7d7e125ad4766fc00238a849d5e6050"
+        },
+        "decoder.onnx": {
+          "bytes": 1791002,
+          "sha256": "8ab3d224f95122091e5e0c6469110725ad8bd132a48fbae5b8c0bfef1cb7b3cb"
+        },
+        "joiner.ro.onnx": {
+          "bytes": 596471,
+          "sha256": "1b15f2e86843c6463b41c71fa85ec363a8b6345a675807d5527963ebbd1ff81c"
+        },
+        "joiner.sq.onnx": {
+          "bytes": 597401,
+          "sha256": "3ef8976aa2dde2ae7d693b6aa38bfb2e7cbd83cdf6c8cacf689b21066a591644"
+        }
+      }
+    },
+    "el": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/el.tzf.gz",
+      "packed_sha256": "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361",
+      "languages": {
+        "el": "el"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "8aa9f6f0dfc98f50b270b9de01690f0908dfa0b93c6f9442746e91073501eced"
+        },
+        "decoder.onnx": {
+          "bytes": 1262618,
+          "sha256": "a841af3bf204923527176c2e33f54aa471a7f986f1902c1323b211f7f922cf97"
+        },
+        "joiner.el.onnx": {
+          "bytes": 598120,
+          "sha256": "f3e677078d6bab6d6890425457392e4a31cfca798de5b8764e14c0aeded75f59"
+        }
+      }
+    },
+    "bg-sr-hr-bs-sl-mk": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/bg-sr-hr-bs-sl-mk.tzf.gz",
+      "packed_sha256": "633afa5ce0d5f8395bf340c40d74135e8c688e9039d7a29b2f3793ceb1fe55a9",
+      "languages": {
+        "bg": "bg",
+        "sr-Cyrl": "sr",
+        "hr": "hr",
+        "bs": "bs",
+        "sl": "sl",
+        "mk": "mk"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42322529,
+          "sha256": "948c2ff8ec4a192dbb5bba271bb4d8273d633d4e12938488a4be6aca41a35dbd"
+        },
+        "decoder.onnx": {
+          "bytes": 1801242,
+          "sha256": "f135be74eea45626e24e9cc9986d115eab20f89311191bc14262f34a7fc5250a"
+        },
+        "joiner.bg.onnx": {
+          "bytes": 1057435,
+          "sha256": "f9609fba7f2310728fc2a49a7901de42c71965c6a1de8dc53afa02374788d764"
+        },
+        "joiner.sr.onnx": {
+          "bytes": 1057411,
+          "sha256": "1807c68ed68ae2947e575782c135a2cd59ea8ff10371bdc435e1aaf1c28ffb37"
+        },
+        "joiner.hr.onnx": {
+          "bytes": 695823,
+          "sha256": "1bbe24ee8085348bc5ae88896bcbb301f3de5e584ef36a4e354b6af56385fd78"
+        },
+        "joiner.bs.onnx": {
+          "bytes": 695823,
+          "sha256": "292486937aaa5be2b2823f0e2dddf919b8b3360503dd83bceefad9d21d2e3c6b"
+        },
+        "joiner.sl.onnx": {
+          "bytes": 682515,
+          "sha256": "bd87487f3093420fd67231b75d9ca9b6136a79ac7eb4cd891f0a35a59ae77db0"
+        },
+        "joiner.mk.onnx": {
+          "bytes": 1054625,
+          "sha256": "8c09078ad7281fea0a4f589516fa47127af943b60f2bebe0107d71702256c5fb"
+        }
+      }
+    },
+    "lt-lv": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/lt-lv.tzf.gz",
+      "packed_sha256": "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991",
+      "languages": {
+        "lt": "lt",
+        "lv": "lv"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42317442,
+          "sha256": "a5cb94b6b9794acadcd036c48661d9dd85478f86ab5581b9ad3e53825e27ff83"
+        },
+        "decoder.onnx": {
+          "bytes": 1791002,
+          "sha256": "f2309defecff68aaab702bb3bc41d5c2e67db9d4490d86a22238b97c020dbbb4"
+        },
+        "joiner.lt.onnx": {
+          "bytes": 596380,
+          "sha256": "141350b8e45049e1803b2963229eff0ffcba53bd263c7cb04d1e1a73049f4004"
+        },
+        "joiner.lv.onnx": {
+          "bytes": 597490,
+          "sha256": "3a36dd6c07e7e21b8942d41945a5fa2f628ca16efb489516d769b913b155174f"
+        }
+      }
+    },
+    "be": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/be.tzf.gz",
+      "packed_sha256": "550c75a2e67f7d9a8f9a294a30d174ea3d4e6823035ce7905581f034c406f744",
+      "languages": {
+        "be": "be"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "aa80f994eac8392799c64c6dedf34405be6496d5d9d6691df5a89e5ac7be67b4"
+        },
+        "decoder.onnx": {
+          "bytes": 1788954,
+          "sha256": "5d38d552ad71f995e1d75a5815ca66e23360a953fccbe4bef6ec79529cdeb006"
+        },
+        "joiner.be.onnx": {
+          "bytes": 1170996,
+          "sha256": "75cb59cecf33619f3f66fecdbf233bcc967910b34ecab5013679215bd399143e"
+        }
+      }
+    },
+    "tr-az": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/tr-az.tzf.gz",
+      "packed_sha256": "84120b4649fa4d0d44888ef149d03cac9e4cdfd895d3dd17739f07cc63c85f67",
+      "languages": {
+        "tr": "tr",
+        "az": "az"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33277894,
+          "sha256": "87faf2f36123392f01e4b83eeb11f340e4d88999d8a8a64c78cefe4b9c56ef73"
+        },
+        "decoder.onnx": {
+          "bytes": 3882616,
+          "sha256": "4f92f73b1b619d71ac514d157551c80740c1b1d23608ad06e84ac02c7cabf78e"
+        },
+        "joiner.tr.onnx": {
+          "bytes": 605701,
+          "sha256": "9d29fb7623e60026533b3369b1e217b4da35d4e5c2da7db51180aabc809b7518"
+        },
+        "joiner.az.onnx": {
+          "bytes": 1193481,
+          "sha256": "0ee030566cfa909ff1a44541d146eda925db35f9ff63960d8fba1e6e96df7229"
+        }
+      }
+    },
+    "he": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/he.tzf.gz",
+      "packed_sha256": "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365",
+      "languages": {
+        "he": "he"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "2d9332d77197a07afea57fd2464ac49273f353e95d01d99497011cd3a651405b"
+        },
+        "decoder.onnx": {
+          "bytes": 2315291,
+          "sha256": "8c934445d9ab0ec2c5b710c3ab4b993df4eea847dd4c8495faa3d4f1f3ac6d52"
+        },
+        "joiner.he.onnx": {
+          "bytes": 1742923,
+          "sha256": "6a08ce8f6ebc1b4cadf069c5c8f76ef4a9654928969e1ca62f4f913e2d966393"
+        }
+      }
+    },
+    "fa": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/fa.tzf.gz",
+      "packed_sha256": "aaec798b1752cac92070a21f76ade1eb5773d118990345006f92891978a81514",
+      "languages": {
+        "fa": "fa"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "c7439c03c335fdec013b8bbf4b182de8d44f338929e0e52ae66d728e3048d1f8"
+        },
+        "decoder.onnx": {
+          "bytes": 1262618,
+          "sha256": "e1717aba7e73ac2c0eb6190ef1ad5f72450b37856006e17380087926022ed132"
+        },
+        "joiner.fa.onnx": {
+          "bytes": 598760,
+          "sha256": "b445829763a0d7e3dba5744a3853ae5d6224083b8180307261c75c06bf13862f"
+        }
+      }
+    },
+    "ku": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/ku.tzf.gz",
+      "packed_sha256": "9036cad19914bbdef6e57e75632c397bfea8a38fa2c247ac07098deb73e4b04a",
+      "languages": {
+        "ku": "ku-Sorani",
+        "kmr": "ku-Kurmanji"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42317425,
+          "sha256": "70b1d831b8b600b95ecfed3d0e44d2f4041eb0a3b602e58b7003b2b539c2291a"
+        },
+        "decoder.onnx": {
+          "bytes": 1791002,
+          "sha256": "8c89b5281504ec17ea5cad7a3b1192394c6885b3d6534b7a6346a7ae4377afd8"
+        },
+        "joiner.ku-Sorani.onnx": {
+          "bytes": 599650,
+          "sha256": "8df6368b4f17d3afe0236448d56ce93239c36a9cf08af8ea8cb8908b200db14c"
+        },
+        "joiner.ku-Kurmanji.onnx": {
+          "bytes": 596739,
+          "sha256": "e6a454b0cd5c86c28e2951a15a69db6ccbb388ce09d07f9ee85989517a094bb1"
+        }
+      }
+    },
+    "hi-mr-ur": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/hi-mr-ur.tzf.gz",
+      "packed_sha256": "5f537351717b1770462a9d5b5c073e02a8f861b7610afcf517f7b7127cff3840",
+      "languages": {
+        "hi": "hi",
+        "mr": "mr",
+        "ur": "ur"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33280198,
+          "sha256": "faf35557fe45bdb388fc6bda4a8cc4bb95777ca29a13a14224a6f7f5837aceb4"
+        },
+        "decoder.onnx": {
+          "bytes": 6794876,
+          "sha256": "8afe5fb42151d06ad8345b01a477d2e5ab2816584c28b0e8a252de7af262cd4a"
+        },
+        "joiner.hi.onnx": {
+          "bytes": 646950,
+          "sha256": "204df5b46406ed8042a1b271fae6984f2d58b144b407079cbc32dd555afbf205"
+        },
+        "joiner.mr.onnx": {
+          "bytes": 1533201,
+          "sha256": "7d6fef30775c80e1bd84d55237ba1ac193818bb59e087ef72783cac625d4cba5"
+        },
+        "joiner.ur.onnx": {
+          "bytes": 1295827,
+          "sha256": "0f4e90ef5456df945811799fbcb7710f782a69b72dd804f1034daa1a98e96c0c"
+        }
+      }
+    },
+    "bn": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/bn.tzf.gz",
+      "packed_sha256": "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791",
+      "languages": {
+        "bn": "bn"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316402,
+          "sha256": "8a9066c63582a912db584118305953bb738e3997ca50a62ddc284b03d3a1cb32"
+        },
+        "decoder.onnx": {
+          "bytes": 1262618,
+          "sha256": "545801ac3bd43a718e960976cba4c3d7905f03dd2e5e158ac89983d6f033b5ee"
+        },
+        "joiner.bn.onnx": {
+          "bytes": 599917,
+          "sha256": "7880366ce1c2a4fc73eb56f66ec74b9892dbb08ace53be0e0fc8ee2610376517"
+        }
+      }
+    },
+    "gu-bn-pa-si-or-as": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/gu-bn-pa-si-or-as.tzf.gz",
+      "packed_sha256": "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d",
+      "languages": {
+        "gu": "gu",
+        "pa": "pa",
+        "si": "si",
+        "or": "or",
+        "as": "as"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42321538,
+          "sha256": "67ed5628cd85d308312a319af1fb4ad6b3446ff849fa651b708d3ad2e531c760"
+        },
+        "decoder.onnx": {
+          "bytes": 2588699,
+          "sha256": "4c7cca50b001b64a5d94ff921d6bc92bfa0109c0515a5a63d4651aba8e9a943f"
+        },
+        "joiner.gu.onnx": {
+          "bytes": 548964,
+          "sha256": "a6f5096d717502716b170f37b407a75eabda7bfc2cc6ee6ab1158f199b79d883"
+        },
+        "joiner.pa.onnx": {
+          "bytes": 546893,
+          "sha256": "67e5f4cf88b90bb1095e7f2aead06b2d99b58381299a9a9af1d54457ad3cddff"
+        },
+        "joiner.si.onnx": {
+          "bytes": 473819,
+          "sha256": "c0cf430ba084b408cf04630d790a32fa68854fd3eafdc5ededd5074177cf7194"
+        },
+        "joiner.or.onnx": {
+          "bytes": 563876,
+          "sha256": "f684f9e95f5f8df86ba77fd25ed2b6f561b1d0d6650a993b361f8629aa9f123f"
+        },
+        "joiner.as.onnx": {
+          "bytes": 686454,
+          "sha256": "892ab8eef112fb2582a19b829fbaac532ffc291411bbadafa31b2bbb71125bc8"
+        }
+      }
+    },
+    "ta-te-kn-ml": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/ta-te-kn-ml.tzf.gz",
+      "packed_sha256": "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853",
+      "languages": {
+        "ta": "ta",
+        "te": "te",
+        "kn": "kn",
+        "ml": "ml"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42319457,
+          "sha256": "289346cb8bbe645aacac38f018e7b2241f6e22bf2d161fce8dce462b30546b1d"
+        },
+        "decoder.onnx": {
+          "bytes": 2847773,
+          "sha256": "e8ab991fe2d344c1cf5c70f6347aebc6eec65f230f9196abb24ddb536fc61c9f"
+        },
+        "joiner.ta.onnx": {
+          "bytes": 602174,
+          "sha256": "f1f744aa40f6179d38362952533acb397d047b4260a4db0a8e84e2f96e1a67ef"
+        },
+        "joiner.te.onnx": {
+          "bytes": 601958,
+          "sha256": "33a2561e20aa9ec9dc6f758d0449afee4f25f45480ddab9ac8e483c28825e0b0"
+        },
+        "joiner.kn.onnx": {
+          "bytes": 601747,
+          "sha256": "7f573599143079a269a12f9cde0b540f6ba71d26ad5bc1e2206721a1d5624881"
+        },
+        "joiner.ml.onnx": {
+          "bytes": 602845,
+          "sha256": "1509f38bec49ac6bc9536751732b04b113a6f6999693bca4631d2c92cbb2bd35"
+        }
+      }
+    },
+    "th-lo": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/th-lo.tzf.gz",
+      "packed_sha256": "eb8454822468b5d6b84846cd51ad92b1714278d435cefb818f8b43de68916e5c",
+      "languages": {
+        "th": "th",
+        "lo": "lo"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42317442,
+          "sha256": "2e1bb59caf710c20b3882bc7ded955fdf52fa5b5ee8dc06c74015b123c34e5f8"
+        },
+        "decoder.onnx": {
+          "bytes": 1791002,
+          "sha256": "87d56f25a69b549bab06b804e2c44c379fd9b0feeaa1049bc36959688f87f651"
+        },
+        "joiner.th.onnx": {
+          "bytes": 674754,
+          "sha256": "96fae1facadcb81ba0975803aedce944f5dcc43b1f88405d190e8f21150ec936"
+        },
+        "joiner.lo.onnx": {
+          "bytes": 768323,
+          "sha256": "cf93a45b7e86469859084a9b66443cec038d79d6e80560feb5bf0b0ce3b474e2"
+        }
+      }
+    },
+    "vi": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/vi.tzf.gz",
+      "packed_sha256": "3181dd5e2382c447fb09e204b90dd43f5cf93d44dab32ee20bb2b162cee139bb",
+      "languages": {
+        "vi": "vi"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316401,
+          "sha256": "9791a3e65cf8c99600bdcce4f0dcd5141145c9f1a1fd39ec04576706410fc3d2"
+        },
+        "decoder.onnx": {
+          "bytes": 1788954,
+          "sha256": "838a64e99fba6359387098d036a940a1f4fdb0e4b5bdd9637cc32ff934c9cd64"
+        },
+        "joiner.vi.onnx": {
+          "bytes": 1167994,
+          "sha256": "2c6aad8cb478e3701dcba69c49022c3dadb2110c2a11001b5952d92967607b4f"
+        }
+      }
+    },
+    "id-ms": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/id-ms.tzf.gz",
+      "packed_sha256": "6182c427226c7ac59e92690fb86cde8414eba8ecb41af1d048bfb19d0e552756",
+      "languages": {
+        "id": "id",
+        "ms": "ms"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33277894,
+          "sha256": "2fa2ee9d796470d9e6ec5a59bf3b56be971cf6a14fb81be437b8be87f5284241"
+        },
+        "decoder.onnx": {
+          "bytes": 3882616,
+          "sha256": "7d5b980caf3ee77ac4e63e36290082c9ed2ef6ff894c174e60eb2bb73e655ed4"
+        },
+        "joiner.id.onnx": {
+          "bytes": 606089,
+          "sha256": "29b481ca34ddb374c73b084c01ff7634c699645c542384e868354d3eb21c9e5b"
+        },
+        "joiner.ms.onnx": {
+          "bytes": 1193869,
+          "sha256": "b9467b46c87596a7ae198876ed6c47f531aa52afef84d889c9eb259c7913b021"
+        }
+      }
+    },
+    "en-km": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/en-km.tzf.gz",
+      "packed_sha256": "3c967ecf85208ef859f8610084df306b844f01a82f072aeda1413f960774d590",
+      "languages": {
+        "km": "km"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33277894,
+          "sha256": "854cd9bc57882f9a2f63e92f5f9502b9a0e2c76e59a3bd4e5fbd6907100859e5"
+        },
+        "decoder.onnx": {
+          "bytes": 1361897,
+          "sha256": "72d6050cd16c8a7d16b05c7be7e8725471593c5103276bec840054e607d15bda"
+        },
+        "joiner.km.onnx": {
+          "bytes": 1189377,
+          "sha256": "914e2d7872bbe636f4ab5a4daf8ad4decfdb41a532f2fbd9d55cadf4813b7679"
+        }
+      }
+    },
+    "my": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/my.tzf.gz",
+      "packed_sha256": "d0deec7b8c745e5f66424c3b98e745d300b0c5f881372a040216dfcbdffda7ce",
+      "languages": {
+        "my": "my"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "bd2614b90f3d7abf7db156f55063ccbe22a0e3a878e6952e3054ee85602f2b84"
+        },
+        "decoder.onnx": {
+          "bytes": 1262618,
+          "sha256": "876557762c08bd59d7da2f30f98a4f82330770054c02f0a5c9721ba98d6b0908"
+        },
+        "joiner.my.onnx": {
+          "bytes": 601374,
+          "sha256": "cc9c314c3c3e0ac2279e1d4c666e93fb97d3a99462a607bc20c2c5bdb33672de"
+        }
+      }
+    },
+    "mn": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/mn.tzf.gz",
+      "packed_sha256": "4ad0c074a4996f2e7de27a96504b5967fb53dc218b1c701c7c7b34d87f50f295",
+      "languages": {
+        "mn-Cyrl": "mn"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "499777eebd2b0282effffdbf6bf367ad34c14d02fb7457fa8796dcd786b3812b"
+        },
+        "decoder.onnx": {
+          "bytes": 1788954,
+          "sha256": "c0b17ce787b901e97c6a7133cf1ef9cfadd0f4303ebd093cf1a88d56d2f97cce"
+        },
+        "joiner.mn.onnx": {
+          "bytes": 1172622,
+          "sha256": "5f5720d1317e0e45d90dd5e9076a84665ebf03c37f61b654f76c5072b22740a7"
+        }
+      }
+    },
+    "ka-hy": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/ka-hy.tzf.gz",
+      "packed_sha256": "28977ea8f4dae34968e1bc8f717dc8c34773fdbad97e5991c4fa369e22e5d73b",
+      "languages": {
+        "ka": "ka",
+        "hy": "hy"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42317442,
+          "sha256": "a814545dcbbdb51d3794ddc05993d826a219c728078f88ea647bded2cb239efe"
+        },
+        "decoder.onnx": {
+          "bytes": 1791002,
+          "sha256": "2047440ffb67f5c6c1db4ffe041c4ae5d1b3fb10697261d5f4407694190a7693"
+        },
+        "joiner.ka.onnx": {
+          "bytes": 601622,
+          "sha256": "d3f45fc0a5e9160bef390ce8ae6da38a75b11dbd495f983bdb81516b365af583"
+        },
+        "joiner.hy.onnx": {
+          "bytes": 599731,
+          "sha256": "5573b40ac4d05825f70563ac7e54ee3008c72efefe7032056c5930a1247ed030"
+        }
+      }
+    },
+    "kk-ky": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/kk-ky.tzf.gz",
+      "packed_sha256": "8cebf29c2f128fbbeed46a93681f47303dc80d0418a723671ba56fe2c2da1f06",
+      "languages": {
+        "kk": "kk",
+        "ky": "ky"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42317442,
+          "sha256": "1100f116b0fc597d8d095c00d65d3d621d5e9daa979dd8a4896f85fe5bb5006f"
+        },
+        "decoder.onnx": {
+          "bytes": 2317339,
+          "sha256": "1ab9ed650da96cf7a0ed41c42df078221e730f0519d99c897b8824ff512978a8"
+        },
+        "joiner.kk.onnx": {
+          "bytes": 1742424,
+          "sha256": "3936c0501d611b0376e22f08f821a8318d71b40a27a84924027ae1d3e7f0a4c1"
+        },
+        "joiner.ky.onnx": {
+          "bytes": 1527799,
+          "sha256": "35eca4c97f1ecfa01149720b298d3d7a2efdfcf99d6cbf90ebca0544694bae4c"
+        }
+      }
+    },
+    "uz": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/uz.tzf.gz",
+      "packed_sha256": "525696fb30a35ca5adb5615faec55553f451b9c2aa5401b33fa15bec2ae833b6",
+      "languages": {
+        "uz": "uz-Latn"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 33279430,
+          "sha256": "a88f14399dfd0105353f9df2ca8d3351defe5af56c11f96d037fbe501ff0ec17"
+        },
+        "decoder.onnx": {
+          "bytes": 4935181,
+          "sha256": "21fe7eaf852cd46ad4bfdc5cfd3e29483d54f54a738b91705474c766703ff7be"
+        },
+        "joiner.uz-Latn.onnx": {
+          "bytes": 1190600,
+          "sha256": "7bc8462cf91191eee93f1849849f7fd575c21b100655a0c7154a3857ee06569b"
+        }
+      }
+    },
+    "tg": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/tg.tzf.gz",
+      "packed_sha256": "33eaf337b15c98673606e8865be06aa5847c329aed16fd623ac80cdf46592785",
+      "languages": {
+        "tg": "tg"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "fa6a124b9709705efd9d527f768eb0257f4ce27b84a017a5d9c4b164534edaa7"
+        },
+        "decoder.onnx": {
+          "bytes": 1788954,
+          "sha256": "fe0a600848aeaf41c0064c444efbf320c8e63003decf06d08d69416f97cbfca4"
+        },
+        "joiner.tg.onnx": {
+          "bytes": 1170976,
+          "sha256": "34ddd19993c83519d722988385946b807ca6615397f30cb28c8a839a58ae7afc"
+        }
+      }
+    },
+    "tk": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/tk.tzf.gz",
+      "packed_sha256": "17c8a03f92f6a80f3d20536fea81b685b8fe801f7b2226c767cf0f27fb27c967",
+      "languages": {
+        "tk": "tk"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "686c1b64e3d9cd60b58da074444544e4e3bc1f60ef9dc459589a83d30a5531e1"
+        },
+        "decoder.onnx": {
+          "bytes": 1788954,
+          "sha256": "78a2ae76fa49efd82e5a236058e6176dfbf0f69e2af4111abe7d091c0ca9ea92"
+        },
+        "joiner.tk.onnx": {
+          "bytes": 1167031,
+          "sha256": "a9a3520e24227e824c7cef70c9105639b120bd308bcbc08ce7da312abe99b806"
+        }
+      }
+    },
+    "tt-ba": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/tt-ba.tzf.gz",
+      "packed_sha256": "ef115fb5378a2dfed47504c39383fb64a57561fdc417044e1732a2959b7feb7c",
+      "languages": {
+        "tt": "tt",
+        "ba": "ba"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42317442,
+          "sha256": "c978b24d356cbb0c0be45a2b8c092d721254ca834ffb343c4c8a4307483fa97f"
+        },
+        "decoder.onnx": {
+          "bytes": 2317339,
+          "sha256": "d66e2e175a70f79165fea3b303b86018491d7d2900d673828bd26d513866df0c"
+        },
+        "joiner.tt.onnx": {
+          "bytes": 1644733,
+          "sha256": "7cc6fd59dfe83f912d8530b40c1a63799d4e6523e8f967a31efcb1aa93780bcf"
+        },
+        "joiner.ba.onnx": {
+          "bytes": 1734642,
+          "sha256": "23f72e60c8f9ba5512b260f15c4f227186a93e0f3430bd92ab036bd601349767"
+        }
+      }
+    },
+    "am": {
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/388ffb2eb7d3ba39d9c6b39272f2d6a47b1dc454/models/am.tzf.gz",
+      "packed_sha256": "51a75b6df8bdc1b1d220015c5a9849499dfe63b8e1c59b7e9d4fa5777f6bb827",
+      "languages": {
+        "am": "am"
+      },
+      "files": {
+        "encoder.onnx": {
+          "bytes": 42316418,
+          "sha256": "3b335fb7f32d6cd7767f2eeac368780f72bcba60be85f1b0ee1632443f1b80aa"
+        },
+        "decoder.onnx": {
+          "bytes": 1788954,
+          "sha256": "25695b703e7383ac85301a6efd542fc0cf00668305eef513218ce23e70bdd9b6"
+        },
+        "joiner.am.onnx": {
+          "bytes": 1170404,
+          "sha256": "048afccaa7f3d629e675bf8c3bd9843f7fcf20bf0d7523e5baff9de8f5d96a9e"
+        }
+      }
     }
-  }
+  },
+  "converter": "tools/tinyasr/export_onnx.py"
 }

@@ -48,4 +48,12 @@ foreach ($name in @('grand_cinema','scope_cinema','studio_cinema','vhs_cinema','
     }
 }
 Invoke-CinemaHallImport 'mobile'
+# The importer can write a texture's settings anew while it refreshes a model. Without mipmaps the
+# ceiling felt turned into coarse grain; that must not pass unseen into a package.
+$plain = @(foreach ($name in @('grand_cinema','scope_cinema','studio_cinema','vhs_cinema','cinema_materials')) {
+    Get-ChildItem -LiteralPath (Join-Path $project "environments/$name") -Filter '*.import' |
+        Where-Object { $_.Name -match '\.(jpg|png)\.import$' -and [IO.File]::ReadAllText($_.FullName) -match 'mipmaps/generate=false' } |
+        ForEach-Object { "$name/$($_.Name)" }
+})
+if ($plain.Count) { throw "Imported without mipmaps, restore their settings and import again: $($plain -join ', ')" }
 Write-Output 'Imported the three additional cinema rooms.'

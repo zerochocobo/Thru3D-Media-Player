@@ -67,7 +67,7 @@ func _run() -> void:
 	menu._activate(Menu.NAV_BASE + Menu.Section.TOOLBOX)
 	var page: RefCounted = menu.translation_settings
 	var card: int = Menu.ToolCards.BASE + Menu.ToolCards.ITEMS.find_custom(func(item): return item.kind == "translation")
-	check(card == Menu.ToolCards.BASE + 1 and menu.rows.is_empty(), "subtitle translation follows Connect to PC")
+	check(card == Menu.ToolCards.BASE + 2 and menu.rows.is_empty(), "subtitle translation follows the two streaming cards")
 	menu._activate(card)
 	# Home is a tool of its own: add films, one card per task, the translator beneath.
 	check(page.opened and page.page == "home" and page.title() == "Subtitle translation", "the card opens the subtitle home")
@@ -92,7 +92,7 @@ func _run() -> void:
 		tasks_state.merge({"listening_model_available": true, "listening_model": "sensevoice", "listening_speech": {"language": "ja", "needed": false, "busy": state == "loading",
 			"languages": [{"value": "ja", "ready": state == "current"}, {"value": "en", "ready": false}],
 			"versions": [{"id": "sensevoice", "state": state, "bytes": 239549735, "percent": percent, "recommended": true, "removable": false, "problem": ""},
-				{"id": "moonshine", "state": "missing", "bytes": 28000000, "percent": 0, "recommended": false, "removable": false, "problem": ""}]}}, true)
+				{"id": "tinyasr", "state": "missing", "bytes": 28000000, "percent": 0, "recommended": false, "removable": false, "problem": ""}]}}, true)
 	var press := func(key: String, value: String) -> bool:
 		for target in menu.choices.targets:
 			var item: Dictionary = menu.choices.targets[target]
@@ -183,12 +183,15 @@ func _run() -> void:
 	for phase in ["", "models", "model_load", "audio_open"]: states.append({"state": "listening", "progress": 100, "speed": 12.3, "phase": phase})
 	for reason in ["source_unavailable", "source_incomplete", "source_changed", "model_missing", "model_changed", "cache_write_error", "cache_full", "translation_error"]:
 		states.append({"state": "error", "reason": reason})
-	for row: Dictionary in home.Live.LANGUAGES:
-		for target: Dictionary in home.target_choices():
-			states.append({"state": "complete", "language": row.value, "target": target.value, "saved": "a.srt"})
 	for language in I18n.ids():
 		I18n.use(language)
-		var cut := states.filter(func(job): return menu.text_width(home.detail(job), home.line_size(home.detail(job))) > home.BAR_WIDTH)
+		# A finished film names both languages: the widest spoken one with the widest target.
+		var done := {"state": "complete", "language": "en", "target": "en", "saved": "a.srt"}
+		for side: Array in [["language", home.Live.offered()], ["target", home.target_choices().map(func(row): return row.value)]]:
+			var wide := func(value: String) -> float: return menu.text_width(home.detail(done.merged({side[0]: value}, true)), menu.TEXT_AUX)
+			done[side[0]] = side[1].reduce(func(a, b): return b if wide.call(b) > wide.call(a) else a)
+		var cut := (states + [done]).filter(func(job): return menu.text_width(home.line_of(job), home.line_size(home.line_of(job))) > home.BAR_WIDTH)
+		check(home.line_of(done).contains(" → ") and home.line_of(done.merged({"language": "ja", "target": "en"}, true)) == home.detail(done.merged({"language": "ja", "target": "en"}, true)), "both languages are named in " + language)
 		check(cut.is_empty(), "no state line is cut off in %s: %s" % [language, cut.map(func(job): return home.detail(job))])
 	I18n.use("en")
 	var long_line := {"state": "error", "reason": "model_changed"}

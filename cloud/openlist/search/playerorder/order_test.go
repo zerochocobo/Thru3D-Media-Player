@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -92,6 +93,46 @@ func TestCursorDriveListsNumbersInOrderFromOneReading(t *testing.T) {
 		if want := map[bool]int{false: 3, true: 5}[hollow]; s.asked != want {
 			t.Fatal("requests", s.asked)
 		}
+	}
+}
+
+func TestTimesComeFromTheSameReadingWithFoldersFirstAndUnknownLast(t *testing.T) {
+	at := func(day int) time.Time { return time.Date(2026, 12, day, 8, 0, 0, 0, time.UTC) }
+	rows := []model.Obj{
+		&model.Object{ID: "1", Name: "b10.mp4", Modified: at(3)}, &model.Object{ID: "2", Name: "none.mp4"},
+		&model.Object{ID: "3", Name: "old folder", Modified: at(1), IsFolder: true}, &model.Object{ID: "4", Name: "b2.mp4", Modified: at(3)},
+		&model.Object{ID: "5", Name: "a.mp4", Modified: at(9)}, &model.Object{ID: "6", Name: "new folder", Modified: at(8), IsFolder: true},
+	}
+	d, asked := &drive{}, 0
+	for order, want := range map[string][]string{
+		"modified_desc": {"new folder", "old folder", "a.mp4", "b2.mp4", "b10.mp4", "none.mp4"},
+		"modified_asc":  {"old folder", "new folder", "b2.mp4", "b10.mp4", "a.mp4", "none.mp4"},
+		"name_asc":      {"new folder", "old folder", "a.mp4", "b2.mp4", "b10.mp4", "none.mp4"},
+	} {
+		for _, size := range []int{1, 4, 100} {
+			var got []string
+			for cursor := ""; ; {
+				page, next, total, err := Cursor(context.Background(), d, "times", cursor, order, size, 100, 1000, func(context.Context, string, int) ([]model.Obj, string, int64, error) {
+					asked++
+					return rows, "", -1, nil
+				})
+				if err != nil || total != 6 {
+					t.Fatal(order, size, total, err)
+				}
+				for _, row := range page {
+					got = append(got, row.GetName())
+				}
+				if cursor = next; cursor == "" {
+					break
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatal(order, size, got)
+			}
+		}
+	}
+	if asked != 1 {
+		t.Fatal("every order should share one reading", asked)
 	}
 }
 

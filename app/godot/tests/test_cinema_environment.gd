@@ -209,7 +209,12 @@ func run() -> void:
 	environment.set_lighting("off", true); environment._process(2.0)
 	check(environment._light_mix == 0, "Manual lights off overrides the selected viewing brightness")
 	environment.set_lighting("off", false); environment._process(2.0)
-	check(is_equal_approx(environment._light_mix, CinemaEnvironment.OFF_IDLE_LEVEL), "Manual off with no film keeps a little house light")
+	check(environment._light_mix == 0, "Manual off with no film leaves only the aisle lamps and the exits")
+	var hall: String = environment.hall_id
+	environment.hall_id = CinemaEnvironment.Halls.VHS; environment.set_lighting("off", false)
+	check(is_equal_approx(environment._light_target, CinemaEnvironment.OFF_IDLE_LEVEL), "The lounge has no aisle lamps and keeps a little light of its own")
+	environment.set_lighting("off", true); check(environment._light_target == 0, "The lounge goes dark for the film")
+	environment.hall_id = hall
 	environment.set_lighting("on", false); environment._process(2.0)
 	environment.set_viewing_brightness("dim", true)
 	check(environment._light_mix == .08, "Preview applies immediately even while manual lights are on")

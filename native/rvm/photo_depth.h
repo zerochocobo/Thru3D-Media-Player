@@ -11,6 +11,17 @@ namespace quest {
 // Still-photo range: cap the 100% base first, then apply strength. Capping after strength
 // made large photographs hit 96px before 100%, leaving the 100..200% rail ineffective.
 // Video retains its own realtime cap. Fractional strengths must not snap to a 2px minimum.
+// 2D->3D "eye shift" (depth_eyes.gd): what each eye takes of the parallax, in halves of it. 0: both eyes move half each.
+// 1, 2: the left or the right eye moves all of it and the other one shows the picture as it is. The places on the
+// screen plane are the same ones in all three, and so is the distance between the eyes' pictures of anything.
+struct EyeShares {
+    float left = 1.f, right = 1.f;
+    float operator[](int eye) const { return eye == 0 ? left : right; }
+    float most() const { return left > right ? left : right; }
+    bool operator==(const EyeShares& o) const { return left == o.left && right == o.right; }
+    bool operator!=(const EyeShares& o) const { return !(*this == o); }
+};
+inline EyeShares eye_shares(int mode) { return mode == 1 ? EyeShares{2.f, 0.f} : mode == 2 ? EyeShares{0.f, 2.f} : EyeShares{}; }
 inline float photo_half_shift(int width, float strength) {
     if (width < 1 || !std::isfinite(strength) || strength < 0.f || strength > 2.f)
         throw std::invalid_argument("Invalid photo disparity strength");

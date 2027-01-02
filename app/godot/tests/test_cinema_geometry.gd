@@ -71,7 +71,9 @@ func _initialize() -> void:
 		and is_equal_approx(data.design.row_pitch, 1.8), "The same 22.9 degree rake as the other halls preserves the 1.8m row pitch")
 	check(is_equal_approx(vector(_seat(data, "A02").eye_position).x - vector(_seat(data, "A01").eye_position).x, 0.9),
 		"Premium chairs sharing wide consoles keep a 0.9m pitch")
-	for hall in ["grand_cinema", "scope_cinema", "studio_cinema"]: _check_open_rows(hall)
+	for hall in ["grand_cinema", "scope_cinema", "studio_cinema"]:
+		_check_open_rows(hall)
+		_check_handrail(hall)
 	var ids := {}
 	# The picture sits 35 mm in front of the backing. At maximum curvature its
 	# bottom corners are closer than any other point along the bottom edge.
@@ -229,7 +231,7 @@ func _initialize() -> void:
 					"Runtime multiplies every scanned finish by the light bake in one unlit shader")
 			if "Fixtures" in names:
 				var fixtures: MeshInstance3D = meshes[names.find("Fixtures")]
-				check(fixtures.mesh.get_surface_count() >= 6, "Step, sconce, exit and screen fixtures keep their distinct colours")
+				check(fixtures.mesh.get_surface_count() >= 6, "Step, wall, exit and screen fixtures keep their distinct colours")
 				var black_surfaces := 0
 				var black_points := PackedVector3Array()
 				for surface in fixtures.mesh.get_surface_count():
@@ -318,33 +320,38 @@ func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictio
 	for node: MeshInstance3D in [hall, fixtures]:
 		for surface in node.mesh.get_surface_count():
 			var key := node.mesh.surface_get_material(surface).resource_name.get_slice(".", 0)
-			if key not in ["HallCloud", "Star"]: continue
+			if key not in ["HallCloud", "Star", "Sconce"]: continue
 			var arrays: Array = node.mesh.surface_get_arrays(surface)
 			var vertices: PackedVector3Array = node.transform * arrays[Mesh.ARRAY_VERTEX]
 			if key == "Star":
-				# Three kinds share this draw: strips and can lights in the rafts, and the two
-				# long housings that wash the side walls.
-				var strips := PackedVector3Array()
+				# Three kinds share this draw: a fine line round each raft, can lights in it, and a line under every step.
+				var lines := PackedVector3Array()
 				var cans := 0
-				var washers := 0
+				var steps := 0
 				for piece: PackedVector3Array in _pieces(vertices, arrays[Mesh.ARRAY_INDEX]):
-					var box := AABB(piece[0], Vector3.ZERO)
-					for p: Vector3 in piece: box = box.expand(p)
-					if box.size.z > 5.0: washers += 1
+					var box := _bounds(piece)
+					if box.size.z < .01:
+						steps += 1
+						check(box.size.x > 1.4 and box.size.y < .015, "A line under a step is as fine as the lamps beside it: %s" % box.size)
 					elif box.size.x < .2: cans += 1
-					else: strips.append_array(piece)
-				check(cans == 30 and washers == 2, "Two can lights in each raft and one lamp housing along either wall %d/%d" % [cans, washers])
-				points.append_array(vertices)
-				vertices = strips
-			else:
-				var fill: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
-				var lit := false
-				var shaded := false
-				for color in fill:
-					if color.r > .75: lit = true
-					if color.r < .20: shaded = true
-				check(fill.size() == vertices.size() and lit and shaded, "Felt retains lit and shaded bevels after GLB export")
-				points.append_array(vertices)
+					else: lines.append_array(piece)
+					if box.size.z >= .01: points.append_array(piece)
+				check(cans == 30 and steps == 2 * (int(data.design.front_steps) + 56), "Two can lights in each raft and a line under every step %d/%d" % [cans, steps])
+				vertices = lines
+			elif key == "Sconce":
+				# Upright lines in every other fold of the walls, set back from the edge of the panel before them,
+				# and one under each capping. None of the old wall lamps.
+				var folds := 0
+				var lips := 0
+				for piece: PackedVector3Array in _pieces(vertices, arrays[Mesh.ARRAY_INDEX]):
+					var box := _bounds(piece)
+					if box.size.y > 3.0 and box.size.z < .01:
+						folds += 1
+						check(absf(box.get_center().x) > data.design.room_half_width - .25, "A lit fold keeps its lamp behind the panel: %s" % box)
+					elif box.size.z > 20.0: lips += 1
+				check(folds == 12 and lips == 2, "Six lit folds a side and a lamp under either capping %d/%d" % [folds, lips])
+				continue
+			else: points.append_array(vertices)
 			for p: Vector3 in vertices:
 				var z: float = p.z - data.design.room_front
 				var row := roundi(z / pitch) - 2
@@ -352,27 +359,20 @@ func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictio
 				# Measure drop from the sloped roof so bounds do not conflate rake and thickness.
 				var point := Vector3(p.x, roof - p.y, p.z)
 				# The middle panel is wider. Split inside the gap (5.63 to 6.49 m).
-				var lane := 0 if absf(p.x) < 6.0 else int(signf(p.x))
-				var cell := Vector2i(lane, row)
-				if key == "HallCloud":
-					var bounds: AABB = panels.get(cell, AABB(point, Vector3.ZERO))
-					panels[cell] = bounds.expand(point)
-				else:
-					var slot := Vector3i(lane, row, -1 if p.x < lane * 11.05 else 1)
-					var bounds: AABB = lights.get(slot, AABB(point, Vector3.ZERO))
-					lights[slot] = bounds.expand(point)
-	check(panels.size() == 15 and lights.size() == 20, "Five rows of three rafts and twenty outer light strips")
+				var cell := Vector2i(0 if absf(p.x) < 6.0 else int(signf(p.x)), row)
+				var found: Dictionary = panels if key == "HallCloud" else lights
+				found[cell] = (found.get(cell, AABB(point, Vector3.ZERO)) as AABB).expand(point)
+	check(panels.size() == 15 and lights.size() == 15, "Five rows of three rafts, each with its line of light")
 	for row in 5:
 		var middle: AABB = panels.get(Vector2i(0, row), AABB())
 		check(middle.size.x > 11 and middle.position.z > Blueprint.SCREEN_Z + 7, "Clear apron and wide centre raft %d" % row)
-		for side in [-1, 1]:
-			var outer: AABB = panels.get(Vector2i(side, row), AABB())
-			check(outer.size.x > 9 and outer.position.z > Blueprint.SCREEN_Z + 7 and
-				absf(outer.end.y - middle.end.y - .47) < .005, "Raised centre and clear outer raft %s/%s" % [row, side])
-			for half in [-1, 1]:
-				var strip: AABB = lights.get(Vector3i(side, row, half), AABB())
-				check(strip.size.x > 2 and strip.size.z < .1 and strip.size.y < .002 and absf(strip.get_center().x) > 8
-					and absf(strip.end.y - outer.end.y - .03) < .002, "Paired flush lights clear the felt %s/%s/%s" % [row, side, half])
+		for side in [-1, 0, 1]:
+			var raft: AABB = panels.get(Vector2i(side, row), AABB())
+			check(raft.size.x > 9 and raft.position.z > Blueprint.SCREEN_Z + 7 and (side == 0 or
+				absf(raft.end.y - middle.end.y - .47) < .005), "Raised centre and clear outer raft %s/%s" % [row, side])
+			var line: AABB = lights.get(Vector2i(side, row), AABB())
+			check(absf(raft.size.x - line.size.x - .68) < .01 and absf(raft.size.z - line.size.z - .68) < .01
+				and absf(line.end.y - raft.end.y - .03) < .002, "An even line of light clears the felt %s/%s" % [row, side])
 
 	# Extend the closest top corner across the whole width. Each vertex must
 	# clear this plane, which also bounds every point of its triangle.
@@ -386,6 +386,59 @@ func _check_ceiling(hall: MeshInstance3D, fixtures: MeshInstance3D, data: Dictio
 				clearance = minf(clearance, p.y - (eye.y + (eye.z - p.z) * slope))
 		print("Minimum ceiling clearance above sightlines at screen z=%.3f: %.3f m" % [screen_z, clearance])
 		check(clearance > 0.0 and clearance < INF, "All seats see the full upper screen below the suspended panels")
+
+func _bounds(points: PackedVector3Array) -> AABB:
+	var box := AABB(points[0], Vector3.ZERO)
+	for p in points: box = box.expand(p)
+	return box
+
+## One round bar a hand can close on runs beside each aisle from the foot to the top, clear of a metal
+## capping, and nothing of it narrows the steps (the old rails were thin, broke off and had no supports to see).
+func _check_handrail(id: String) -> void:
+	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://environments/%s/manifest.json" % id))
+	var d: Dictionary = manifest.design
+	var model: Node = (load("res://environments/%s/cinema.glb" % id) as PackedScene).instantiate()
+	var hall: MeshInstance3D = model.find_children("Hall", "MeshInstance3D", true, false)[0]
+	var metal := PackedVector3Array()
+	for surface in hall.mesh.get_surface_count():
+		if hall.mesh.surface_get_material(surface).resource_name.get_slice(".", 0) != "HallRail": continue
+		var arrays := hall.mesh.surface_get_arrays(surface)
+		var vertices: PackedVector3Array = hall.transform * arrays[Mesh.ARRAY_VERTEX]
+		for index: int in arrays[Mesh.ARRAY_INDEX]: metal.append(vertices[index])
+		var normals: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		check(normals.size() == vertices.size() and range(normals.size()).all(func(i: int) -> bool:
+			return absf((Vector3(normals[i].r, normals[i].g, normals[i].b) * 2.0 - Vector3.ONE).length() - 1.0) < .03), id + " metal carries its own normals")
+		# A tube is thinner than a texel: it takes its light from the top of the capping, never from what
+		# lies beside it on the map, which showed as dark blots along the rail (tools/cinema/rail_light.py).
+		var lit: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+		for side in [-1.0, 1.0]:
+			var spots: Array = range(lit.size()).filter(func(i: int) -> bool: return vertices[i].x * side > 0.0)
+			var box := Rect2(lit[spots[0]], Vector2.ZERO)
+			for i: int in spots: box = box.expand(lit[i])
+			check(minf(box.size.x, box.size.y) < .012, id + " metal is lit from the face of its capping %s" % box.size)
+	model.free()
+	check(not metal.is_empty(), id + " has metal handrails")
+	var slope: float = d.row_riser / d.row_pitch
+	for side in [-1.0, 1.0]:
+		for row in int(d.row_count):
+			# Between two supports. The heights are those above the line through the row edges.
+			var z: float = d.stair_start_z + (row + (.25 if row else .4)) * d.row_pitch
+			var nosing: float = d.first_level + (z - d.first_row_z - d.tier_front_offset) * slope
+			var bar := AABB(); var cap := AABB(); var found := [false, false]
+			for i in range(0, metal.size(), 3):
+				if signf(metal[i].x) != side: continue
+				for k in 3:
+					var a := metal[i + k]; var b := metal[i + (k + 1) % 3]
+					if (a.z - z) * (b.z - z) >= 0.0: continue
+					var p := a.lerp(b, (z - a.z) / (b.z - a.z)) - Vector3(0, nosing, 0)
+					if p.y > .80 and p.y < .95:
+						bar = bar.expand(p) if found[0] else AABB(p, Vector3.ZERO); found[0] = true
+					elif p.y > .60 and p.y <= .80:
+						cap = cap.expand(p) if found[1] else AABB(p, Vector3.ZERO); found[1] = true
+			check(found[0] and bar.size.x > .043 and bar.size.x < .047 and bar.size.y < .052, "%s row %d side %d: one round bar of 45 mm %s" % [id, row + 1, side, bar])
+			check(found[1] and bar.position.y - cap.end.y > .08, "%s row %d side %d: room for a hand above the capping" % [id, row + 1, side])
+			check(minf(absf(bar.position.x), absf(bar.end.x)) > d.aisle_outer_x and minf(absf(cap.position.x), absf(cap.end.x)) > d.aisle_outer_x - .05,
+				"%s row %d side %d: the aisle keeps its width" % [id, row + 1, side])
 
 ## Nothing stands between the rows: ahead a viewer sees the chairs, behind the next row. A low wall there
 ## closed both views (user, 2026-12-29). Nor may the deck behind come up to the back of the head.

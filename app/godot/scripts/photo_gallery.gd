@@ -706,6 +706,7 @@ func activate(index: int) -> void:
 		focus = -1
 		photo._select(index); _reflow = true
 	else:
+		_size_for_focus()
 		photo.finish_transition()
 		if photo.pending_index != index and (photo.index != index or photo.loading or photo._texture == null): photo._select(index)
 		photo.changed.emit()
@@ -716,6 +717,15 @@ func _place_focus() -> void:
 		focus_pose = photo.constrain_layout_pose(head * _viewing_offsets[mode]); return
 	focus_pose = head * Transform3D(Basis.IDENTITY, Vector3(0, 0, -maxf(1.5, photo.screen_distance)))
 	_viewing_offsets[mode] = head.affine_inverse() * focus_pose
+
+## A layout opens its pictures where the last one was left, which may be nearer or farther than the
+## distance the picture has its size from.
+func _size_for_focus() -> void:
+	if not photo.push_grows: return
+	var distance := focus_pose.origin.distance_to(_focus_eye())
+	var before: float = photo.screen_distance
+	photo.set_screen_distance(distance)
+	photo.grow(before, photo.screen_distance)
 
 func _view_head() -> Transform3D:
 	if photo and is_instance_valid(photo.view_camera):
@@ -973,7 +983,9 @@ func set_focus_distance(value: float) -> void:
 	var eye: Vector3 = photo.view_camera.global_position if is_instance_valid(photo.view_camera) else anchor.origin
 	var direction := (focus_pose.origin-eye).normalized()
 	if direction.length_squared() < 0.001: direction = -focus_pose.basis.z
+	var before := focus_pose.origin.distance_to(eye)
 	photo.set_screen_distance(value)
+	photo.grow(before, photo.screen_distance)
 	focus_pose.origin = eye + direction * photo.screen_distance
 	photo.flat_pose = photo.global_transform.affine_inverse() * focus_pose
 	remember_focus_pose(focus_pose)

@@ -29,11 +29,20 @@ func _init(owner: Node3D) -> void: photo = owner
 
 func locked() -> bool: return frame_size != Vector2.ZERO
 func busy() -> bool: return waiting or fading
+## An immersive picture stays as it is until the next one is ready. It has no window to lock or copy.
+func holding() -> bool: return waiting and not is_instance_valid(outgoing)
 
 func begin(value: String, by_hand: bool = false) -> bool:
-	if value == "slide" or photo.geometry != 0 or photo.gallery.overview() or photo.gallery.focus >= 0 \
-		or photo.auto_portrait or photo.portrait_requested or photo.spatial_requested or photo.spatial_preferred \
+	if value == "slide" or photo.gallery.overview() or photo.gallery.focus >= 0 \
+		or photo.auto_portrait or photo.portrait_requested or photo.spatial_requested \
 		or photo.animation.available() or photo._texture == null or not photo.panel.visible: return false
+	if photo.geometry != 0:
+		if value != "cut" or (waiting and not holding()): return false
+		# Pressed again before the next one came: the same picture goes on waiting.
+		if not waiting: clear()
+		effect = value; waiting = true
+		return true
+	if photo.spatial_preferred: return false
 	# A picture still on its way has nothing finished to copy; the switch falls back to the slide.
 	if waiting: return false
 	finish()
@@ -103,7 +112,7 @@ func present() -> void:
 	target.set_shader_parameter("slideshow_old_size", Vector2(texture.get_width(), texture.get_height()) if generated else source_size)
 	target.set_shader_parameter("slideshow_old_depth", not generated and not stereo and bool(old.get_shader_parameter("photo_depth")))
 	target.set_shader_parameter("slideshow_old_disparity", float(old.get_shader_parameter("spatial_disparity")) if bool(old.get_shader_parameter("native_stereo")) and stereo and not bool(old.get_shader_parameter("top_bottom")) else 0.0)
-	for key in ["slideshow_mapping", "edge_feather", "depth_texture", "depth_rect", "depth_strength", "depth_convergence", "sharpness", "comic_overlay_enabled", "comic_overlay_texture"]:
+	for key in ["slideshow_mapping", "edge_feather", "depth_texture", "depth_rect", "depth_strength", "depth_convergence", "depth_eyes", "sharpness", "comic_overlay_enabled", "comic_overlay_texture"]:
 		target.set_shader_parameter("slideshow_old_" + key.trim_prefix("slideshow_"), old.get_shader_parameter(key))
 	# The outgoing picture filled its own panel; the shared window keeps it at that size.
 	if manual: target.set_shader_parameter("slideshow_old_mapping", _map(_manual_base.x / _manual_base.y, 0.0, _manual_base.y))

@@ -10,7 +10,8 @@ uniform vec3 focus_centre = vec3(0.0);
 uniform bool separate_subtitles = false;
 uniform bool projection_uv_packed = false;
 
-uniform int chroma_preset = 0;
+uniform int chroma_preset = 0; // 0 green screen, 1 blue screen, 2 the colour in chroma_key
+uniform vec3 chroma_key = vec3(0.0);
 uniform float chroma_similarity = 0.55;
 uniform float chroma_smoothness = 0.10;
 uniform float chroma_despill = 0.55;
@@ -50,6 +51,43 @@ vec3 chroma_apply_despill(vec3 c, int preset, float dist, float similarity, floa
 		c = clamp(c + vec3(old_luma - new_luma) * 0.65, vec3(0.0), vec3(1.0));
 	}
 	return c;
+}
+
+// Any other colour (preset 2, chroma_key): by hue as the screens are, and by brightness too the greyer it
+// is. Black, white and grey share one hue, so hue alone never tells a black backdrop from the person.
+float key_greyness(vec2 key_uv) {
+	return 1.0 - smoothstep(0.05, 0.15, length(key_uv - vec2(0.5)));
+}
+float key_distance(vec3 c) {
+	vec2 key_uv = chroma_cbcr(chroma_key);
+	float grey = key_greyness(key_uv);
+	c = clamp(c, vec3(0.0), vec3(1.0));
+	float hue = length(chroma_cbcr(c) - key_uv) / mix(length(key_uv - vec2(0.5)), 0.25, grey);
+	float light = 2.0 * dot(c - chroma_key, vec3(0.2126, 0.7152, 0.0722));
+	return sqrt(hue * hue + grey * light * light);
+}
+// An outline pixel is a mixture of the person and the backdrop, and over black it would stay as a dark rim.
+// Beside the backdrop (least: the closest of four pixels around it) its share is how far it stands from the
+// key against the farthest of them (most); the key's part is then taken out of its colour.
+vec4 key_outline(vec3 c, float dist, float least, float most, float alpha) {
+	float beside = chroma_despill * (1.0 - chroma_alpha_from_dist(least, chroma_similarity, chroma_smoothness));
+	float share = clamp(dist / max(most, 0.001), 0.0, 1.0);
+	vec3 own = clamp((c - (1.0 - share) * chroma_key) / max(share, 0.02), vec3(0.0), vec3(1.0));
+	return vec4(mix(c, own, beside), alpha * mix(1.0, share, beside));
+}
+// The key's own hue taken out near the outline, brightness unchanged. Nothing to take for a grey key.
+vec3 key_despill(vec3 c, float dist) {
+	vec2 key_uv = chroma_cbcr(chroma_key);
+	float edge_end = chroma_similarity + max(chroma_smoothness, 0.002);
+	float strength = chroma_despill * (1.0 - key_greyness(key_uv)) * (1.0 - smoothstep(edge_end, edge_end + max(0.04, 0.28 * chroma_despill), dist));
+	if (strength <= 0.001) { return c; }
+	vec2 along = normalize(key_uv - vec2(0.5));
+	vec2 spill = along * max(0.0, dot(chroma_cbcr(c) - vec2(0.5), along)) * strength;
+	return clamp(c - vec3(1.792742 * spill.y, -0.213249 * spill.x - 0.532909 * spill.y, 2.112402 * spill.x), vec3(0.0), vec3(1.0));
+}
+// How far from a pixel its outline is looked for, in source pixels: soft edges are wider in larger pictures.
+float key_reach(float eye_width) {
+	return clamp(eye_width / 1000.0, 2.0, 4.0);
 }
 
 vec3 chroma_clarity_sample(vec2 p, vec2 lo, vec2 hi) {
@@ -112,9 +150,48 @@ void fragment() {
 	else if (stereo_sbs) { lo.x += float(eye) * 0.5; hi.x -= float(1 - eye) * 0.5; }
 
 	bool outside = (!projection_mesh && outside_lens(media_direction)) || outside_alignment(shown_uv);
+#ifdef KEY_PICK
+	// The eyedropper (key_color_picker.gd) reads the film's own colour here: not keyed, not graded.
+	// keep_dark_levels: what reaches the picture is the value written, near black as well.
+	ALBEDO = outside ? vec3(0.0) : keep_dark_levels(CHROMA_SAMPLE_COLOR(color_p));
+	ALPHA = outside ? 0.0 : 1.0;
+#else
 	vec3 rgb = vec3(0.0);
 	float alpha = 0.0;
-	if (!outside) {
+	if (!outside && chroma_preset == 2) {
+		rgb = CHROMA_SAMPLE_COLOR(color_p);
+		if (!projection_mesh) {
+			rgb = chroma_footprint_color(color_p, color_dx, color_dy, lo, hi, rgb);
+		}
+		float dist = key_distance(rgb);
+		alpha = chroma_alpha_from_dist(dist, chroma_similarity, chroma_smoothness);
+		if (alpha > 0.0) {
+			float least = dist;
+			if (chroma_despill > 0.001) {
+				vec2 reach = max(vec2(key_reach(eye_size.x)) / source_size, fwidth(color_p));
+				vec4 around = vec4(key_distance(chroma_clarity_sample(color_p + reach, lo, hi)),
+					key_distance(chroma_clarity_sample(color_p - reach, lo, hi)),
+					key_distance(chroma_clarity_sample(color_p + vec2(reach.x, -reach.y), lo, hi)),
+					key_distance(chroma_clarity_sample(color_p + vec2(-reach.x, reach.y), lo, hi)));
+				least = min(min(around.x, around.y), min(around.z, around.w));
+				vec4 cut = key_outline(rgb, dist, least, max(dist, max(max(around.x, around.y), max(around.z, around.w))), alpha);
+				rgb = cut.rgb;
+				alpha = cut.a;
+			}
+			rgb = key_despill(rgb, dist);
+			// Clear of the outline only: sharpening against the backdrop would draw it again.
+			if (sharpness > 0.0 && !projection_mesh && least > chroma_similarity + chroma_smoothness) {
+				vec2 step_uv = max(vec2(1.0) / source_size, fwidth(color_p));
+				rgb = sharpen_rgb(rgb, chroma_clarity_sample(color_p + vec2(0.0, step_uv.y), lo, hi),
+					chroma_clarity_sample(color_p - vec2(0.0, step_uv.y), lo, hi),
+					chroma_clarity_sample(color_p + vec2(step_uv.x, 0.0), lo, hi),
+					chroma_clarity_sample(color_p - vec2(step_uv.x, 0.0), lo, hi));
+			}
+			rgb = color_grade(rgb, FRAGCOORD.xy);
+		} else {
+			rgb = vec3(0.0);
+		}
+	} else if (!outside) {
 		rgb = CHROMA_SAMPLE_COLOR(color_p);
 		if (!projection_mesh) {
 			rgb = chroma_footprint_color(color_p, color_dx, color_dy, lo, hi, rgb);
@@ -144,4 +221,5 @@ void fragment() {
 		ALBEDO = composited.rgb;
 		ALPHA = composited.a;
 	}
+#endif
 }

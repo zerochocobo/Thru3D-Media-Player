@@ -2,6 +2,7 @@ shader_type spatial;
 // Keep UI layer ordering, but let nearer controllers/hands occlude the surface.
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 #include "res://shaders/qiyu_menu_decode.gdshaderinc"
+#include "res://shaders/menu_glass.gdshaderinc"
 
 uniform vec4 surface_color : source_color = vec4(0.07, 0.08, 0.10, 0.97);
 uniform vec2 surface_size = vec2(1.0);
@@ -47,6 +48,13 @@ const int TRANSPORT = 8;
 uniform int finish = 0;
 uniform bool modern_surface = false;
 uniform vec4 accent : source_color;
+// Surfaces of the interface (RayMenu._quad). Subtitle plates and colour samples never turn to glass.
+uniform bool glass = false;
+varying vec3 glass_at;
+
+void vertex() {
+    glass_at = glass ? menu_glass_at((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz) : vec3(0.0);
+}
 
 void fragment() {
     float radius = min(corner_radius, min(surface_size.x, surface_size.y) * 0.5);
@@ -55,7 +63,7 @@ void fragment() {
     vec2 q = abs((UV - vec2(0.5)) * surface_size) - (surface_size * 0.5 - vec2(radius));
     float distance = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
     float edge = max(fwidth(distance), 0.0003);
-    ALBEDO = surface_color.rgb;
+    ALBEDO = glass && marker_outline.a <= 0.0 && !swatch_split ? menu_glass_face(surface_color.rgb, glass_at) : surface_color.rgb;
     if (swatch_split) {
         float seam = max(fwidth(UV.x), 0.0001);
         ALBEDO = mix(ALBEDO, swatch_accent.rgb, smoothstep(0.5 - seam, 0.5 + seam, UV.x));
@@ -111,6 +119,7 @@ void fragment() {
     // Layers 16-19 are the menu slots and 14-15 the text bands.
     bool capture = (CAMERA_VISIBLE_LAYERS & 0xFC000u) != 0u && (CAMERA_VISIBLE_LAYERS & 0x3FFFu) == 0u;
     float opacity = !keep_opacity && (capture || solid) && surface_color.a > 0.0 ? 1.0 : surface_color.a;
+    if (glass && finish == SHELL) opacity *= 1.0 - menu_glass.y;
     ALPHA = opacity * (1.0 - smoothstep(-edge, edge, distance));
     if (marker_outline.a > 0.0) {
         float marker_edge = smoothstep(-marker_outline_width - edge, -marker_outline_width + edge, distance);

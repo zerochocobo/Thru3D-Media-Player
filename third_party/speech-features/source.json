@@ -1,0 +1,38 @@
+{
+  "sources": {
+    "kaldi-native-fbank": "https://github.com/csukuangfj/kaldi-native-fbank",
+    "kissfft": "https://github.com/mborgerding/kissfft"
+  },
+  "vendored_by": "https://github.com/moonshine-ai/moonshine/tree/234f60faa0eb388b01cdf7e60aca232af37aefda/core/third-party",
+  "base": "https://raw.githubusercontent.com/moonshine-ai/moonshine/234f60faa0eb388b01cdf7e60aca232af37aefda/core/third-party/",
+  "files": {
+    "kissfft/_kiss_fft_guts.h": "dd1731891d0fff0e297198847de39216c5c8b9677ea4fe53160d1f6c74218d40",
+    "kissfft/kiss_fft.c": "3e8af99313c7e94f952ac12db46d3d5c5dd4a9bf93e0c32d43efa5fe39724051",
+    "kissfft/kiss_fft.h": "9d6c7ddf520932c0aad669c86c064a24e571e594681be9f1491c14c9c9c75693",
+    "kissfft/kiss_fft_log.h": "f954cb6890ec999f7fbc80cdd1c8c0194bbaeb0f1c27e11bd23450f53871cf8c",
+    "kissfft/kiss_fftr.c": "128b651120725e8d55f6b9edf5d44b06dc022b260894eac078c6ff8aa7159561",
+    "kissfft/kiss_fftr.h": "a0f72c1bddc3126d7a51ad80e965b58f6af77e4419aa882a0b11951e783632a8",
+    "kaldi-native-fbank/csrc/feature-fbank.cc": "6c9edabf3b2479f31392aec9490688f59262e6f86c85cc648cfa8987387814c1",
+    "kaldi-native-fbank/csrc/feature-fbank.h": "4be90549f3df404c71cab527fa9ef7fcc3ec14883c33235dfddde234be36a8ce",
+    "kaldi-native-fbank/csrc/feature-functions.cc": "a95d7563981e4b416597a00758d9da1d51c5351e254c35bb58578acf4ead923f",
+    "kaldi-native-fbank/csrc/feature-functions.h": "b3730eb6c4134f87a4b237773634cfd57482702114262362acd33656055f310b",
+    "kaldi-native-fbank/csrc/feature-mfcc.cc": "0dc0c7594723efa880c9d707dd66515893e58f0badc0132b25b0f971732706a4",
+    "kaldi-native-fbank/csrc/feature-mfcc.h": "960d6223eb103cfb94a8bed9776f02e5b3c556b2205e361ad1cb2a2fae750067",
+    "kaldi-native-fbank/csrc/feature-raw-audio-samples.cc": "3631bf7eb29dbefd6653321d5b69c9ad31cd541ef2761d8e587dbcc03cbd4b95",
+    "kaldi-native-fbank/csrc/feature-raw-audio-samples.h": "b4a630af8a5e691ea8a93cc8da76b023328bc527607b9465e53567db9913d2e0",
+    "kaldi-native-fbank/csrc/feature-window.cc": "cac43e0def16acb3032491ea65d4cdfc9e2523ef18d8202524a58b43b7fe67d2",
+    "kaldi-native-fbank/csrc/feature-window.h": "8a181e9111ed9c31b3d2c3fcc14cb52ef106294e0edb78ed69788300c3992a59",
+    "kaldi-native-fbank/csrc/kaldi-math.cc": "11b57da15d691a94e61b8a3471c7dbad5318125412b00456aa10e4f6af30d47d",
+    "kaldi-native-fbank/csrc/kaldi-math.h": "f4aed12e9e1932b97e47a2b8c33d75b6ab96e31c8d4687ebb61c6ab1783011a8",
+    "kaldi-native-fbank/csrc/log.cc": "22c195182e9f09dddec4a54b5b2038111d1957c09d06824e9f9b6a77444e0e93",
+    "kaldi-native-fbank/csrc/log.h": "7c0d903d24a2e82c04082379f6b3c86dcc48898d6cceec94f81597790cb97260",
+    "kaldi-native-fbank/csrc/mel-computations.cc": "8d02d0edc209295bfa76d1a1a08def51f634a1458fac4408fefd4bdbb7b57e43",
+    "kaldi-native-fbank/csrc/mel-computations.h": "3a85adb8f7e51598f6f46a0d2b6bdef4c0836efbc925dd0a5e1983598f3f4341",
+    "kaldi-native-fbank/csrc/online-feature.cc": "d74de946a0ccdeec7b5d44bf31d7038d72d5c36b7aa328f842ac89ebfa86ccd1",
+    "kaldi-native-fbank/csrc/online-feature.h": "9cc145593df3fa9725cdd8a2860236ce95cbd43624c275195bb15912d642792b",
+    "kaldi-native-fbank/csrc/rfft.cc": "7b4497124cad27d1f1324a3c944c9cbe98b022aa27ef6b0ef011987a07d025cb",
+    "kaldi-native-fbank/csrc/rfft.h": "ee5d1aa7a992447097843acee74926f5354ac2fb6f441c6e3c15e461dcd0a3f5",
+    "kaldi-native-fbank/csrc/whisper-feature.cc": "191a0ffb1fbeaf8da31094bdc3a7dc1de9ae72b33ac711b224612f4981e27cb7",
+    "kaldi-native-fbank/csrc/whisper-feature.h": "cefee5c8568de7a0185bdc1117c1ff6f8251bdd48da006391e20ffbfa60b0dc0"
+  }
+}

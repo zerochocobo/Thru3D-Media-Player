@@ -18,7 +18,9 @@ const EARLIER := ENTRY + 9
 const RESET := ENTRY + 10
 const LATER := ENTRY + 11
 const RESTORE := ENTRY + 12
+const RECENT := ENTRY + 13  # what was searched before
 const FIRST := ENTRY + 20
+const DROP := FIRST + 20 # forget one of them
 const SHOWS := 4
 const COLUMNS := 10
 const GRID := 50         # numbered episodes on a page
@@ -32,6 +34,8 @@ var query := ""
 var page := 0
 ## The show whose episodes are listed; -1 lists the shows.
 var show := -1
+## The earlier searches are listed in place of what was found.
+var recent := false
 var _media := ""
 var _from_panel := false
 var _asked := false
@@ -45,6 +49,7 @@ func close() -> void:
 	opened = false
 	query = ""
 	show = -1
+	recent = false
 	page = 0
 	_media = ""
 
@@ -60,6 +65,7 @@ func back() -> void:
 	elif show >= 0:
 		page = show / SHOWS
 		show = -1
+	elif recent and not player.api.shows.is_empty(): _list_searches(false)
 	else: _leave()
 	menu.refresh()
 
@@ -114,8 +120,12 @@ func _edit() -> void:
 
 func _search() -> void:
 	if query.strip_edges().is_empty(): return
-	page = 0; show = -1; _asked = true
-	player.api.search(query)
+	page = 0; show = -1; _asked = true; recent = false
+	player.api.search(query, true)
+
+func _list_searches(on: bool) -> void:
+	recent = on
+	page = 0
 
 func _enable() -> void:
 	if not player.enabled: menu.setting_requested.emit("danmaku_enabled", true)
@@ -136,6 +146,8 @@ func activate(target: int) -> bool:
 		_media = api.media_key
 		query = api.title()
 		_asked = not api.shows.is_empty()
+		# A film without a name, and nothing looked for yet: start from what was.
+		recent = query.is_empty() and not api.searches.is_empty()
 	elif target == ACT:
 		_enable()
 		if api.phase() == "suggest": api.choose(api.suggestion)
@@ -156,6 +168,7 @@ func _on_page(target: int, api: Node) -> void:
 	if editor.active(): query = editor.finish(editor.context, query)
 	match target:
 		FIND: _search()
+		RECENT: _list_searches(not recent)
 		PREV: page -= 1
 		NEXT: page += 1
 		EARLIER, LATER, RESET:
@@ -166,12 +179,23 @@ func _on_page(target: int, api: Node) -> void:
 			_leave()
 		_:
 			var index := target - FIRST
-			if show < 0:
+			if recent: _on_search(target, api)
+			elif show < 0:
 				index += page * SHOWS
 				if index < 0 or index >= api.shows.size(): return
 				if api.shows[index].episodes.size() == 1: _take(api, index, 0)
 				else: _open_show(api, index)
 			else: _take(api, show, index + page * _page_size(api.shows[show]))
+
+func _on_search(target: int, api: Node) -> void:
+	if target >= DROP:
+		api.drop_search(target - DROP + page * SHOWS)
+		if api.searches.is_empty(): _list_searches(false)
+		return
+	var index := target - FIRST + page * SHOWS
+	if index >= api.searches.size(): return
+	query = str(api.searches[index].text)
+	_search()
 
 func _open_show(api: Node, index: int) -> void:
 	show = index
@@ -213,6 +237,7 @@ func draw() -> void:
 	if not _asked and not api.busy():
 		_asked = true
 		if api.shows.is_empty() and not api.discreet and not query.is_empty(): api.search.call_deferred(query)
+	if api.searches.is_empty(): recent = false
 	var top: float = menu._settings_frame()
 	var cards: RefCounted = menu.cards
 	cards.open()
@@ -227,13 +252,18 @@ func draw() -> void:
 
 func _draw_shows(api: Node, y: float) -> void:
 	var cards: RefCounted = menu.cards
-	var typed: Dictionary = cards.button(QUERY, "", y, true, NAN, -0.51, 0.30)
-	cards._put_row(typed, query if query != "" else I18n.t("Enter a title or ID"), 0.72)
+	var known: bool = not api.searches.is_empty()
+	var typed: Dictionary = cards.button(QUERY, "", y, true, NAN, -0.51, 0.22 if known else 0.30)
+	cards._put_row(typed, query if query != "" else I18n.t("Enter a title or ID"), 0.64 if known else 0.72)
 	cards._lead(typed, "search")
 	if query.is_empty(): typed.node.get_child(0).modulate = menu.MUTED
+	if known: _small(RECENT, "history", y, 0.22, 0.30, I18n.t("Recent searches"), recent)
 	_key(FIND, I18n.t("Search"), y, not query.strip_edges().is_empty(), 0.30, 0.51)
 	cards.close()
 	y -= ROW + 0.008
+	if recent:
+		_draw_searches(api, y)
+		return
 	var count: int = api.shows.size()
 	page = clampi(page, 0, maxi(0, ceili(count / float(SHOWS)) - 1))
 	if count == 0:
@@ -262,6 +292,27 @@ func _draw_shows(api: Node, y: float) -> void:
 		_key(RESET, I18n.t("Danmaku timing") + ("  %+d s" % api.offset if api.offset != 0 else "  0 s"), y, true, -0.31, -0.03)
 		_key(LATER, I18n.t("1 s later"), y, true, -0.03, 0.17)
 		_key(RESTORE, I18n.t("Back to automatic"), y, true, 0.17, 0.51)
+
+func _draw_searches(api: Node, y: float) -> void:
+	var cards: RefCounted = menu.cards
+	var count: int = api.searches.size()
+	page = clampi(page, 0, ceili(count / float(SHOWS)) - 1)
+	for index in mini(SHOWS, count - page * SHOWS):
+		var line := y - ROW * index
+		var row: Dictionary = cards.button(FIRST + index, "", line, true, NAN, -0.51, 0.43)
+		cards._put_row(row, str(api.searches[page * SHOWS + index].text), 0.84)
+		cards._lead(row, "history")
+		_small(DROP + index, "close", line, 0.43, 0.51, I18n.t("Remove from recent"))
+	cards.close()
+	if count > SHOWS: _draw_pager(y - ROW * SHOWS, ceili(count / float(SHOWS)))
+
+## A square of a row that holds an icon alone; its name is in the tip.
+func _small(target: int, icon: String, y: float, from: float, to: float, tip: String, on := false) -> void:
+	var row: Dictionary = menu.cards.button(target, "", y, true, NAN, from, to)
+	if on: row.base_color = menu.SELECTED
+	menu._icon(icon, Vector3(0, 0, 0.004), 0.034, menu.MUTED if not on else UiTheme.color("text"), row.node)
+	row["fixed_ink"] = true
+	menu._tips[target] = tip
 
 ## A small button on a line shared with others: its name in its middle.
 func _key(target: int, text: String, y: float, enabled: bool, from: float, to: float) -> void:

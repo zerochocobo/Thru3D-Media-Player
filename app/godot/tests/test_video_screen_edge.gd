@@ -28,6 +28,10 @@ class Host extends RefCounted:
 	func release_layer_image(_slot: int, _mips: bool) -> bool:
 		releases += 1
 		return true
+	# What picture quality asks of the plugin.
+	func set_layer_picture_quality(_on: bool) -> void: pass
+	func enhance_frame_texture() -> int: return 0
+	func enhance_layer_texture() -> int: return 0
 
 func check(ok: bool, message: String) -> void:
 	checks += 1
@@ -99,6 +103,26 @@ func run() -> void:
 	var style := Vector2(0.06, 0.0)
 	video.set_screen_style(style, true)
 	check(video._layer_wanted(), "Hard rounded corners keep the decoder layer")
+	# Space Pro's December system loses the mask under a film picture quality draws.
+	video.picture_quality = true
+	layer.picture_quality = true
+	check(video._quality_wanted() and video._layer_wanted(), "Rounded corners and picture quality stay on the layer on every other headset")
+	video._alpha_picture_allowed = true
+	video._sync_window_mask(origin, false)
+	check(video._quality_wanted() and not video._layer_wanted() and video.layer_block_reason() == "round",
+		"Space Pro draws rounded corners with picture quality in the eye buffers")
+	check(layer.window_mask_owner == null and video.material.get_shader_parameter("screen_edge") == video._screen_edge, "without a mask: the movie itself is rounded")
+	video._layer_session = false
+	check(video.picture_quality_available() and not video._layer_wanted(), "and keeps both there")
+	video._layer_session = true
+	video.set_screen_style(style, false)
+	check(video._layer_wanted(), "Over scenery the pair stays on the layer")
+	video.set_screen_style(Vector2.ZERO, true)
+	check(video._layer_wanted(), "So does picture quality on a plain screen")
+	video.set_screen_style(style, true)
+	video.picture_quality = false
+	check(video._layer_wanted(), "and rounded corners without picture quality")
+	video._alpha_picture_allowed = false
 	video._layer_alpha_allowed = true
 	video.set_screen_style(feather, true)
 	check(video._layer_wanted(), "A runtime supporting destination alpha keeps hardware playback and interpolation")

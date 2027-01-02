@@ -222,7 +222,7 @@ internal object OpenListBackend {
             require(CloudSortedPages.validOrder(order) && (!order.startsWith("mixed_") || provider in setOf(CloudDrive.OPEN115, CloudDrive.CLIENT115, CloudDrive.WEBDAV))) { "directory.request: invalid sort order" }
             val byCreation = order.removePrefix("mixed_") in CloudSortedPages.CREATION_ORDERS
             require(!byCreation || provider == CloudDrive.CLIENT115) { "directory.request: creation time order unavailable" }
-            require(!CloudDrive.namedByCore(provider) || order == "source" || order in CloudSortedPages.NAME_ORDERS) { "directory.request: invalid sort order" }
+            require(!CloudDrive.namedByCore(provider) || order == "source" || order in CloudDrive.coreOrders(provider)) { "directory.request: invalid sort order" }
             absolutePath(path)
             val started = System.nanoTime()
             val data = if (canDelete) call("POST", "/list115", JSONObject().put("mount", mount).put("path", path)
@@ -264,7 +264,8 @@ internal object OpenListBackend {
                     modified = if (item.has("modified_ms")) item.optLong("modified_ms", -1) else runCatching { java.time.OffsetDateTime.parse(item.optString("modified")).toInstant().toEpochMilli() }.getOrDefault(-1),
                     objectId = if (item.isNull("id")) child else ids[i], canDelete = canDelete && item.optBoolean("can_delete"),
                     canRename = canRename && item.optBoolean("can_rename"),
-                    created = if (byCreation) item.optLong("created_ms", -1) else null)
+                    created = if (byCreation) item.optLong("created_ms", -1) else null,
+                    thumb = !directory && item.optBoolean("thumb"))
             }
             val files = slots.filterNotNull()
             // A drive can hold different objects under one name (115; Quark in ). Keep their
@@ -277,6 +278,17 @@ internal object OpenListBackend {
             return CloudPage(files, next, total, pageSize, items.length(),
                 ids.mapIndexed { i, id -> cloudPageKey(id, slots[i]?.name, offset, i) },
                 ListingFreshness.fromCacheHit(cacheHit))
+        }
+        /** The small picture the drive keeps of a listed file. Null: it has none worth showing. A failure says
+         * nothing about the file. */
+        fun thumbnail(file: CloudFile): ByteArray? {
+            val data = call("POST", "/thumbnail", JSONObject().put("mount", mount).put("id", file.objectId)
+                .put("size", file.size).put("modified_ms", file.modified)).getJSONObject("data")
+            return when (val result = data.optString("result")) {
+                "ready" -> java.util.Base64.getDecoder().decode(data.getString("picture"))
+                "none" -> null
+                else -> throw CloudThumbnailFailure(result)
+            }
         }
         /** 115 object IDs are unique. Elsewhere the ID may be absent, so the name stays part of the key:
          * two rows are one repeated row only when both match (no valid name holds a slash). */

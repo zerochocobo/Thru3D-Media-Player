@@ -25,10 +25,10 @@ internal class ExternalInputProbe private constructor(
     private val positions = HashMap<Int, Pair<Float, Float>>()
     private val touchpads = HashMap<Int, PcTouchpad>()
     private val pressed = HashMap<Int, Int>()
-    private val capture = MouseCapture(window) { touchpad(it) || captured(it) }
+    private val capture = MouseCapture(window) { pc.ps5Pad.capture(it) || touchpad(it) || captured(it) }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (gamepad.capture(event) || keyboard.capture(event)) return true
+        if (pc.ps5Pad.capture(event) || gamepad.capture(event) || keyboard.capture(event)) return true
         // Android also synthesizes Back/Forward keys for some mouse buttons.
         if (keyboard.routing() && (event.isFromSource(InputDevice.SOURCE_MOUSE) ||
                 event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
@@ -38,6 +38,7 @@ internal class ExternalInputProbe private constructor(
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (pc.ps5Pad.capture(event)) return true
         if (gamepad.capture(event)) return true
         if (touchpad(event)) return true
         runCatching { motion(event) }
@@ -257,6 +258,7 @@ internal class ExternalInputProbe private constructor(
                 .put("keyboard", when (device.keyboardType) {
                     InputDevice.KEYBOARD_TYPE_ALPHABETIC -> "alphabetic"
                     InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC -> "non_alphabetic"; else -> "none" })
+            if (PadLayout.misnamed(device)) record.put("keys","renamed")
             // Built-in names identify hardware ("gpio-keys"); paired devices may carry a person's name.
             if (!device.isExternal) record.put("name", device.name)
             return record
@@ -267,6 +269,7 @@ internal class ExternalInputProbe private constructor(
             val current = window.callback ?: return@runOnUiThread
             if (current is ExternalInputProbe) return@runOnUiThread
             val probe = ExternalInputProbe(window, current, pc, emit)
+            pc.ps5Pad.capture = { on -> activity.runOnUiThread { probe.capture.touchpad(on) } }
             val keyboard = pc.keyboard
             val gamepad = pc.gamepad
             window.callback = probe
@@ -283,6 +286,7 @@ internal class ExternalInputProbe private constructor(
                 override fun onInputDeviceAdded(id: Int) = note(id,"added")
                 override fun onInputDeviceRemoved(id: Int) {
                     gamepad.device(id,false)
+                    PadLayout.forget(id)
                     keyboard.device(id,false)
                     probe.capture.device(id,false)
                     probe.pressed.remove(id)

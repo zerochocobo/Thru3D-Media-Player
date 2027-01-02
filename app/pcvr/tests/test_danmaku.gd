@@ -89,6 +89,10 @@ func run() -> void:
 	check(await until(func(): return host.eligible and video.media.frame_counter>0),"Plays again")
 	await rest(3.0)
 	check(service.asked.is_empty(),"Off stays off: "+str(service.asked))
+	# A film a page of the browser handed over can be looked up as well.
+	check(video.open_local("file://"+folder.path_join("Long Way S01E02.mp4").uri_encode().replace("%2F","/").replace("%3A",":"),"Long Way S01E02",0,false,false,"",{"web_handoff":true,"external_temporary":true}),"Opens from a page")
+	check(await until(func(): return video._web_handoff and video.media.frame_counter>0),"Plays from a page")
+	check(host.eligible and app._menu_state().danmaku.available,"Its comments can be searched for")
 	video.close_video()
 	check(not host.eligible,"Closed")
 	api.configure("",false)

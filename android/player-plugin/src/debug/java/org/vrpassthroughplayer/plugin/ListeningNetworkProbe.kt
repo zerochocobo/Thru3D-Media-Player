@@ -25,7 +25,8 @@ internal object ListeningNetworkProbe {
                 val file=File(context.filesDir,"fixtures/listening_runtime_ja.mkv")
                 require(file.length() in 1..20_000_000)
                 val bytes=file.readBytes()
-                val models=ListeningModels.prepareMoonshine(context,"ja",{true})
+                val model=ListeningModels.prepare(context,"ja",{true})
+                val vad=NarrationAssets.prepareVad(context) {true}
                 val results=JSONArray()
                 for(shared in listOf(false,true)) {
                     val active=AtomicInteger();val peak=AtomicInteger();val rejected=AtomicInteger();val requests=AtomicInteger()
@@ -68,7 +69,7 @@ internal object ListeningNetworkProbe {
                             val first=ByteArray(1024);check(playback.read(0,first,first.size)>0)
                             check(active.get()==1)
                             if(shared)server.shareReadAhead(url)
-                            val engine=ListeningNative.create(models.path,"ja")
+                            val engine=ListeningNative.create(model.folder.path,model.code,vad.path)
                             check(engine>0)
                             try {
                                 try {

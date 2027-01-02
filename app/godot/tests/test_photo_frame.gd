@@ -76,7 +76,7 @@ func run() -> void:
 		main._process_sticks(Vector2.ZERO, Vector2.ZERO, 0.05)
 		for step in 4: main._process_sticks(Vector2.ZERO, Vector2(0, 1), 0.05)
 		main._on_controller_release("grip_click", "right_hand")
-		check(is_equal_approx(world(photo).origin.distance_to(main._eye()), radius + 0.3) and not main.view_follow.enabled, "Grip plus stick changes distance and leaves follow off")
+		check(is_equal_approx(world(photo).origin.distance_to(main._eye()), main.InterfaceMove.pushed(radius, 0.3)) and not main.view_follow.enabled, "Grip plus stick changes distance and leaves follow off")
 		var fixed := world(photo)
 		photo.gallery.synchronize()
 		var rail: Transform3D = photo.gallery.anchor

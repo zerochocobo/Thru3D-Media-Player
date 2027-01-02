@@ -120,10 +120,11 @@ struct Map {
         bool fade=options["fade"];
         float exponent=quest::near_foreground_exponent(float(options["foreground"]));
         float plane=options["plane"];
-        bool changed = (content_rect!=content || depth_trim!=crop || fade!=edge_fade || exponent!=foreground_exponent ||
+        const auto shares=quest::eye_shares(int(options.get("eyes",0)));
+        bool changed = (shares!=eyes || content_rect!=content || depth_trim!=crop || fade!=edge_fade || exponent!=foreground_exponent ||
             width!=old_width || height!=old_height);
         old_width=width;old_height=height;
-        content_rect=content;depth_trim=crop;edge_fade=fade;edge_plane=plane;
+        content_rect=content;depth_trim=crop;edge_fade=fade;edge_plane=plane;eyes=shares;
         near_limit_shift=options["shift"];view_turns=int(options["turns"])&3;
         foreground_exponent=exponent;
         foreground_table=quest::near_foreground_table(exponent,plane);

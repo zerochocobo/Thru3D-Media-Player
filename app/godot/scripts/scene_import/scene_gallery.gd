@@ -9,6 +9,9 @@ const PREVIEWS := "res://scene_library/previews/"
 ## Public builds have no bundled download origins. Set sites for a self-hosted catalog.
 const WORLD: Array = []
 const MAINLAND: Array = []
+## A hub is a site whose fifth entry is true; optional models ask it before the others.
+const HUB: Array = []
+const HUB_MAINLAND: Array = []
 ## A lost connection is tried again this many times round all the sites before the card says so.
 const ROUNDS := 3
 const RETRY_WAIT_MS := 2000
@@ -21,12 +24,17 @@ const WITHDRAWN := "withdrawn"
 const FAILED := "failed"
 const CHUNK := 256 * 1024
 const STALL_MS := 30000
+## A hub, a site whose fifth entry is true, may send on to another address, and has to keep up this pace (bytes a second)
+## over every stretch of this length. One that does not is left for the next site, which carries on where it stopped.
+const HUB_MS := 15000
+const HUB_PACE := 256 * 1024
 const MAX_CATALOG_BYTES := 1024 * 1024
 var directory := "user://scene_gallery"
 ## Set to use these sites and no others; tests point this at a local server.
 var sites: Array = []
 var connect_ms := CONNECT_MS
 var retry_wait_ms := RETRY_WAIT_MS
+var hub_ms := HUB_MS
 ## The site that last delivered: asked first from then on, so one that never answers costs its wait once.
 var _good: Array = []
 var rows: Array[Dictionary] = []
@@ -234,10 +242,11 @@ func _gather(job: Dictionary, partial: String) -> Dictionary:
 
 ## One request to one site. Returns {} when the body ended normally, otherwise what stopped it.
 func _transfer(job: Dictionary, partial: String, held: int, site: Array) -> Dictionary:
-	return _transfer_path(job, partial, held, site, str(site[3]) + str(job.file).uri_encode())
+	var hub: bool = site.size() > 4 and site[4]
+	return _transfer_path(job, partial, held, site, str(site[3]) + str(job.file).uri_encode(), 4 if hub else 0, hub_ms if hub else 0)
 
-# Only the optional, pinned upstream ASR files opt into HTTPS redirects.
-func _transfer_path(job: Dictionary, partial: String, held: int, site: Array, path: String, redirects: int = 0) -> Dictionary:
+# Only the optional, pinned models opt into HTTPS redirects. `hurry` is the stretch the pace is taken over, 0 for any pace.
+func _transfer_path(job: Dictionary, partial: String, held: int, site: Array, path: String, redirects: int = 0, hurry: int = 0) -> Dictionary:
 	var client := HTTPClient.new()
 	var proxy := OS.get_environment("HTTPS_PROXY") if OS.has_environment("HTTPS_PROXY") else OS.get_environment("https_proxy")
 	if bool(site[2]) and proxy.begins_with("http://") and OS.has_feature("pc"):
@@ -258,7 +267,7 @@ func _transfer_path(job: Dictionary, partial: String, held: int, site: Array, pa
 	while client.get_status() == HTTPClient.STATUS_REQUESTING:
 		client.poll()
 		if _stopped(): return {"cancelled": true}
-		if Time.get_ticks_msec() - waited > STALL_MS: return {"error": "No connection", "detail": "no answer"}
+		if Time.get_ticks_msec() - waited > (hurry if hurry > 0 else STALL_MS): return {"error": "No connection", "detail": "no answer"}
 		OS.delay_msec(10)
 	if not client.has_response(): return {"error": "No connection", "detail": "status %d after request" % client.get_status()}
 	var code := client.get_response_code()
@@ -268,13 +277,15 @@ func _transfer_path(job: Dictionary, partial: String, held: int, site: Array, pa
 			if line.to_lower().begins_with("location:"): location = line.substr(9).strip_edges()
 		client.close()
 		if location.begins_with("/") and not location.begins_with("//"):
-			return _transfer_path(job, partial, held, site, location, redirects - 1)
+			return _transfer_path(job, partial, held, site, location, redirects - 1, hurry)
 		if location.begins_with("https://"):
 			var host := location.trim_prefix("https://").get_slice("/", 0)
-			if host in ["huggingface.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co", "cdn-lfs.hf.co"] or host.ends_with(".cdn.hf.co"):
-				return _transfer_path(job, partial, held, [host, 443, true], location.substr(8 + host.length()), redirects - 1)
+			if host == "huggingface.co" or host.ends_with(".hf.co"):
+				return _transfer_path(job, partial, held, [host, 443, true], location.substr(8 + host.length()), redirects - 1, hurry)
 		return {"error": "Download failed"}
-	if code in [404, 410]: return {"state": WITHDRAWN}
+	if code in [404, 410]:
+		# A hub may simply not have it yet; only our own servers say what was taken down.
+		return {"error": "Download failed", "detail": "http %d" % code} if hurry > 0 else {"state": WITHDRAWN}
 	if code == 416: return {"error": "Download failed", "restart": true}
 	if code not in [200, 206]: return {"error": "Download failed", "detail": "http %d" % code}
 	# 200 to a ranged request is the whole file again: start over rather than append to it.
@@ -287,6 +298,8 @@ func _transfer_path(job: Dictionary, partial: String, held: int, site: Array, pa
 	_received = held
 	_lock.unlock()
 	waited = Time.get_ticks_msec()
+	var since := waited
+	var brought := 0
 	while client.get_status() == HTTPClient.STATUS_BODY:
 		client.poll()
 		var chunk := client.read_response_body_chunk()
@@ -301,6 +314,11 @@ func _transfer_path(job: Dictionary, partial: String, held: int, site: Array, pa
 			_lock.lock()
 			_received += chunk.size()
 			_lock.unlock()
+			brought += chunk.size()
+		if hurry > 0 and Time.get_ticks_msec() - since >= hurry:
+			if brought < HUB_PACE * hurry / 1000: return {"error": "No connection", "detail": "slow"}
+			since = Time.get_ticks_msec()
+			brought = 0
 		if _stopped(): return {"cancelled": true}
 	file.close()
 	# The server closing early leaves a short file: say so, so the rest is asked for again.

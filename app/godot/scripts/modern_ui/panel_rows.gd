@@ -129,6 +129,7 @@ func plate(y: float, height: float = NAN, from: float = NAN, to: float = NAN) ->
 	var node: MeshInstance3D = menu._decoration(Vector2(span.y - span.x, tall), Vector2((span.x + span.y) * 0.5, y), card_color(menu))
 	node.position.z = 0.002
 	node.material_override.render_priority = 11
+	node.sorting_offset = -1.0 # under the controls of the same priority, or it covers their hover
 	node.set_meta("card_row", true)
 	_card.append({"node": node, "rect": Rect2(span.x, y - tall * 0.5, span.y - span.x, tall)})
 	return node

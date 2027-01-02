@@ -24,7 +24,7 @@ func _initialize() -> void:
 	check(is_equal_approx(float(strong.get_value("video", "depth_strength")), 1.0), "Old values above 50% stop at the new 100%")
 	var fresh := ConfigFile.new()
 	check(DepthStrength.migrate_video_scale(fresh) and not fresh.has_section_key("video", "depth_strength")
-		and is_equal_approx(DepthStrength.load_preference(fresh, false), 0.5), "A new install starts at the new 50%")
+		and is_equal_approx(DepthStrength.load_preference(fresh, false), 1.0), "A new install starts at 100%")
 	var boosted := ConfigFile.new()
 	boosted.set_value("video", "depth_strength_scale", 2)
 	boosted.set_value("video", "depth_strength", 1.8)
@@ -32,10 +32,34 @@ func _initialize() -> void:
 	check(not DepthStrength.migrate_video_scale(boosted) and is_equal_approx(DepthStrength.load_preference(boosted, false), 1.8), "Boosted video strength survives restart without another migration")
 	check(is_equal_approx(DepthStrength.load_preference(boosted, true), 1.5), "Photo preference remains independent of video boost")
 	boosted.set_value("video", "depth_strength", 5.0)
-	check(DepthStrength.load_preference(boosted, false) == 2.5, "Video preference clamps at 250%")
+	check(DepthStrength.load_preference(boosted, false) == 3.0, "Video preference clamps at 300%")
+	check(is_equal_approx(DepthStrength.video_from_fraction(.5), 1.0) and is_equal_approx(DepthStrength.video_from_fraction(1.0), 2.0) and is_equal_approx(DepthStrength.video_to_fraction(.5), .25)
+		and is_equal_approx(DepthStrength.video_to_fraction(2.6), 1.0), "The rail without its boost runs evenly from 0 to 200%")
+	# A web page's or stream's other 3D choices must not fix the strength at today's default.
+	var page := preload("res://scripts/web_browser_depth.gd").new()
+	page.config_path = "user://test_depth_strength_page.cfg"
+	page.change("position", 20)
+	var kept := ConfigFile.new(); kept.load(page.config_path)
+	check(page.strength == 1.0 and not kept.has_section_key("depth", "strength"), "Another choice leaves the strength unwritten")
+	page.change("strength", .7); page.change("position", 30); kept.load(page.config_path)
+	var again := preload("res://scripts/web_browser_depth.gd").new(); again.config_path = page.config_path; again.load_preferences(); again.change("position", 10)
+	kept.load(page.config_path)
+	check(is_equal_approx(float(kept.get_value("depth", "strength", 0.0)), .7) and is_equal_approx(again.strength, .7), "A chosen strength is kept through later choices")
+	var row: Dictionary = page.rows()[0]
+	check(row.span.y == 300.0 and row.ticks == [100, 200] and row.reset_value == 100.0, "Its slider reaches 300% and resets to 100%")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(page.config_path))
+	# Which eye moves (depth_eyes.gd): one choice everywhere, both eyes until another is chosen.
+	const DepthEyes := preload("res://scripts/depth_eyes.gd")
+	check(DepthEyes.load_value(fresh) == "both" and DepthEyes.normalize(2) == "both" and DepthEyes.mode() == 0 and DepthEyes.shares() == Vector2.ONE, "Both eyes move by default")
+	DepthEyes.current = "left"
+	check(DepthEyes.mode() == 1 and DepthEyes.shares() == Vector2(2, 0) and DepthEyes.mode(true) == 2 and DepthEyes.shares(true) == Vector2(0, 2), "A picture shown flipped hands its eyes over")
+	DepthEyes.current = "both"
 	# The player bar's Settings page offers the same global video choice, edge stretching by default.
 	var menu: Node = load("res://scripts/player_menu.gd").new()
 	menu._state = {"has_video": true}
+	var eye_choice: Dictionary = menu._setting_choices("depth_eyes")
+	check("depth_eyes" in menu.OPERATIONS[1] and "depth_eyes" in menu.DEPTH_GROUP_SETTINGS and menu._enabled("depth_eyes") and eye_choice.get("value", "") == "both"
+		and eye_choice.choices.map(func(o): return o.value) == ["both", "left", "right"] and menu._caption_text("depth_eyes") == "Both eyes", "Player settings offer the eye that moves")
 	var choice: Dictionary = menu._setting_choices("depth_render")
 	check("depth_render" in menu.OPERATIONS[1] and choice.get("key", "") == "depth_render" and choice.get("value", "") == "stretch"
 		and choice.choices.map(func(o): return o.value) == ["fill", "stretch"], "Player settings offer the video 2D-to-3D view")
